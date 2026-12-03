@@ -39,6 +39,8 @@ android {
 
     // shared/chats.js reads the chat list on both platforms; Android ships it as an asset
     sourceSets["main"].assets.srcDir("../../shared")
+    // debug builds only: the made-up Gem Space chat the demo mode shows (Demo.kt, UI screenshots)
+    sourceSets["debug"].assets.srcDir("../../docs/demo")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

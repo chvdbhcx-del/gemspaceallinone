@@ -179,13 +179,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        if (demo) Demo.fill(store, chats, feed, unread, attention, intent.getStringExtra("demo") == "empty")
         Notifier.ensureChannels(this)
         buildUi()
 
-        if (Build.VERSION.SDK_INT >= 33 && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
+        if (!demo && Build.VERSION.SDK_INT >= 33 && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (!multiProfile && store.accounts.size > 1) {
+        if (!demo && !multiProfile && store.accounts.size > 1) {
             AlertDialog.Builder(this)
                 .setTitle("Обновите Android System WebView")
                 .setMessage("Для нескольких аккаунтов нужен Android System WebView версии 128 или новее. Пока работает только первый аккаунт. Обновите его в Google Play.")
@@ -207,7 +208,8 @@ class MainActivity : AppCompatActivity() {
             ?: store.accounts.firstOrNull()?.id
         if (start != null) switchTo(start) else render()
         // cloud updates: a newer release is offered once (Updater.kt)
-        pages.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
+        if (!demo) pages.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
+        if (demo) pages.postDelayed({ if (!isFinishing) demoScreen(intent.getStringExtra("screen").orEmpty()) }, 900)
         updateKeepAlive()
         bcHandler.postDelayed(remindTick, 3_000)
         openChatFrom(intent)
@@ -250,6 +252,36 @@ class MainActivity : AppCompatActivity() {
         views.clear()
         stopService(Intent(this, KeepAliveService::class.java))
         super.onDestroy()
+    }
+
+    /** Debug builds: made-up accounts for UI screenshots on an emulator (Demo.kt, .github/workflows/ui-shots.yml). */
+    private val demo by lazy { BuildConfig.DEBUG && intent?.getStringExtra("demo") != null }
+
+    /** Opens one screen of the demo for its screenshot. */
+    private fun demoScreen(screen: String) {
+        val a = store.accounts.getOrNull(0) ?: return
+        val b = store.accounts.getOrNull(1) ?: a
+        when (screen) {
+            "list" -> { feedTab = "all"; openList() }
+            "feed" -> { feedTab = "new"; openList() }
+            "settings" -> openSettings()
+            "add" -> editAccount(null)
+            "edit" -> editAccount(b)
+            "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
+            "remove" -> confirmRemove(b)
+            "templates" -> templatesDialog()
+            "template" -> editTemplate(meta.templates.firstOrNull())
+            "pick" -> pickTemplate(a.id, "Ирина Морозова")
+            "broadcast" -> { feedTab = "all"; openList(); broadcastDialog() }
+            "bcwarn" -> bcWarn { }
+            "actions" -> { feedTab = "all"; openList(); chatActions(a, "Ирина Морозова") }
+            "labels" -> chatLabelsDialog(a, "Ирина Морозова")
+            "label" -> editLabel(store.labels.firstOrNull(), null)
+            "status" -> statusDialog("${a.id}|Ирина Морозова")
+            "editstatus" -> editStatus(meta.statuses.firstOrNull(), null)
+            "remind" -> remindDialog("${a.id}|Ирина Морозова", "Ирина Морозова")
+            "note" -> noteDialog("${a.id}|Ирина Морозова", "Ирина Морозова", a)
+        }
     }
 
     // ---------- UI ----------
@@ -2128,6 +2160,7 @@ class MainActivity : AppCompatActivity() {
         }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) {
+                if (demo) return
                 val n = Store.unreadFromTitle(title)
                 if (unread[id] != n) {
                     // everything read in Gem Space: the account's messages leave the feed. Only on a drop
@@ -2172,7 +2205,7 @@ class MainActivity : AppCompatActivity() {
         }
         pages.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         views[id] = wv
-        wv.loadUrl(GEM_URL)
+        wv.loadUrl(if (demo) "file:///android_asset/chat.html?phone" else GEM_URL)
         return wv
     }
 
