@@ -165,6 +165,37 @@ function chatTime(label) {
 const CHAT_COLORS = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
 const chatColor = (n) => { let h = 0; for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0; return CHAT_COLORS[h % CHAT_COLORS.length]; };
 const chatIni = (n) => initials(n.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim() || n);
+// the account dot on an avatar: dark or white letter, whichever reads better on the account colour,
+// and two letters when another account starts with the same one (Продажи / Поддержка: Пр / По)
+function inkOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if (!m) return '#fff';
+  const lin = (i) => { const c = parseInt(m[1].slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+  return L > 0.2 ? '#18181b' : '#fff'; // above 0.2 the dark letter has the higher contrast
+}
+function accMark(a) {
+  const n = String(a.name).replace(/[^\p{L}\p{N}]/gu, '') || '?';
+  const twin = state.accounts.some((o) => o.id !== a.id && String(o.name).replace(/[^\p{L}\p{N}]/gu, '')[0]?.toLowerCase() === n[0].toLowerCase());
+  return twin && n.length > 1 ? n[0].toUpperCase() + n[1].toLowerCase() : n[0].toUpperCase();
+}
+const accDot = (a) => { const t = accMark(a); return `<i class="acc-dot${t.length > 1 ? ' two' : ''}" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(t)}</i>`; };
+// search matches in a row, so it is clear why the row is there
+function hl(text, q) {
+  const s = String(text);
+  if (!q) return esc(s);
+  const low = s.toLowerCase(); let out = ''; let i = 0; let j;
+  while ((j = low.indexOf(q, i)) !== -1) { out += esc(s.slice(i, j)) + '<mark>' + esc(s.slice(j, j + q.length)) + '</mark>'; i = j + q.length; }
+  return out + esc(s.slice(i));
+}
+// the filter chips scroll sideways with the ordinary mouse wheel; the fade shows only while more is to the right
+function chipsEdge(redrawn) {
+  const c = $('#feed-chips'); const on = redrawn === true && c.querySelector('.chip.on');
+  // the chosen filter stays in view after a redraw
+  if (on && (on.offsetLeft < c.scrollLeft || on.offsetLeft + on.offsetWidth > c.scrollLeft + c.clientWidth)) c.scrollLeft = on.offsetLeft - 8;
+  c.classList.toggle('more-r', c.scrollLeft + c.clientWidth < c.scrollWidth - 1);
+}
+let rclickTipShown = (() => { try { return localStorage.getItem('gs-tip-rclick') === '1'; } catch (e) { return false; } })();
 
 function renderChats() {
   const box = $('#feed-list');
@@ -207,14 +238,21 @@ function renderChats() {
     if (c.dataset.s) c.oncontextmenu = (e) => { e.preventDefault(); statusMenu(c.dataset.s); };
   });
   $('#feed-clear').hidden = true;
-  const missing = state.accounts.filter((a) => !(lists[a.id] || []).length).map((a) => a.name).join(', ');
-  // the help part hides in a short window (style.css), the accounts without a list always show
+  chipsEdge(true);
+  // one line that asks for an action: sleeping accounts have no list until opened (their names open them);
+  // the right-click tip shows once, with a ×
+  const missing = state.accounts.filter((a) => !(lists[a.id] || []).length);
+  const asleep = missing.filter((a) => a.awake === false);
+  const loading = missing.filter((a) => a.awake !== false);
+  const names = (as) => as.map((a) => `<button type="button" class="fn-link" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join(', ');
   const note = $('#feed-note');
-  note.textContent = '';
-  if (missing) note.appendChild(Object.assign(document.createElement('span'), { className: 'fn-miss',
-    textContent: `Пока без списка: ${missing}${missing.endsWith('.') ? '' : '.'} Их чаты появятся, когда аккаунт загрузится. ` }));
-  note.appendChild(Object.assign(document.createElement('span'), { className: 'fn-help',
-    textContent: 'Правый клик по чату: шаблон, статус, напоминание, заметка и метки, они видны только вам. Список берётся со страниц Gem Space и никуда не отправляется.' }));
+  note.innerHTML = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${names(asleep)} — откройте, чтобы загрузить чаты</span>` : '')
+    + (loading.length ? `<span class="fn-miss">Загружаются: ${names(loading)}</span>` : '')
+    + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку">✕</button></span>');
+  note.hidden = !note.childElementCount;
+  note.querySelectorAll('.fn-link').forEach((b) => { b.onclick = () => invoke('switch_account', { id: b.dataset.id }).catch(alertErr); });
+  const x = note.querySelector('.fn-x');
+  if (x) x.onclick = () => { rclickTipShown = true; try { localStorage.setItem('gs-tip-rclick', '1'); } catch (e) {} renderFeed(); };
   const q = chatQuery.trim().toLowerCase();
   const keyOf = (r) => r.account + '|' + r.name;
   rows = rows.filter((r) => (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
@@ -226,9 +264,11 @@ function renderChats() {
   if (!rows.length) {
     const narrowed = labelFilter || statusFilter || remindOnly;
     box.innerHTML = q || chatUnreadOnly || narrowed
-      ? `<div class="feed-empty"><b>${q ? 'Ничего не найдено' : chatUnreadOnly ? (narrowed ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : 'С этой меткой чатов нет'}</b>${narrowed && !q && !chatUnreadOnly ? '<span>Ставится правым кликом по чату.</span>' : ''}</div>`
+      ? (q ? `<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" id="q-reset">Сбросить поиск</button></div>`
+        : `<div class="feed-empty"><b>${chatUnreadOnly ? (narrowed ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : 'С этой меткой чатов нет'}</b>${narrowed && !chatUnreadOnly ? '<span>Ставится правым кликом по чату.</span>' : ''}</div>`)
       : `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <b>Список чатов ещё не загрузился</b><span>Он появится, когда откроются страницы аккаунтов. Если его нет и после входа, значит Gem Space поменял страницу: сохраните «Отчёт о входе» в настройках и пришлите его.</span></div>`;
+    const qr = $('#q-reset'); if (qr) qr.onclick = clearQuery;
     return;
   }
   box.innerHTML = rows.map((c) => {
@@ -239,9 +279,9 @@ function renderChats() {
     const ava = c.avatar ? `<span class="cav img"><img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
       : `<span class="cav" style="background:${chatColor(c.name)}">${esc(ci)}</span>`;
     return `<button class="gs-row${fresh ? ' new' : ''}${c.unread ? ' unread' : ''}${selectedChat === key ? ' selected' : ''}" data-a="${esc(c.account)}" data-n="${esc(c.name)}" title="${esc(c.name)} · ${esc(a.name)}${esc(metaTitle(key))}">
-      <span class="cav-wrap">${ava}<i class="acc-dot" style="background:${esc(a.color)}">${esc(initials(a.name).slice(0, 1))}</i></span>
-      <span class="gs-main"><span class="gs-top"><span class="gs-name">${esc(c.name)}</span>${tagsHtml(c.account, c.name)}${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span>
-      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${esc(c.preview || (c.unread ? 'Новое сообщение' : ''))}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span></button>`;
+      <span class="cav-wrap">${ava}${accDot(a)}</span>
+      <span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span>${tagsHtml(c.account, c.name)}<span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
+      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span></button>`;
   }).join('');
   rows.forEach((c) => chatSeen.add(c.account + '|' + c.name));
   box.querySelectorAll('.cav.img img').forEach((im) => { im.onerror = () => { const sp = im.parentNode; sp.classList.remove('img'); sp.style.background = chatColor(sp.closest('.gs-row').dataset.n); sp.textContent = im.dataset.i; }; });
@@ -292,6 +332,7 @@ function renderFeed() {
   if (!box) return;
   $('#p-q').parentNode.hidden = feedTab !== 'all';
   if (feedTab === 'all') { renderChats(); return; }
+  $('#feed-note').hidden = false;
   $('#feed-note').textContent = 'Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.';
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
@@ -302,6 +343,10 @@ function renderFeed() {
   $('#feed-chips').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { feedFilter = c.dataset.a || null; renderFeed(); }; });
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
   $('#feed-clear').hidden = !items.length;
+  const fa = feedFilter && accounts.get(feedFilter);
+  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить';
+  $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» из ленты. В чатах они останутся` : 'Убрать все сообщения из ленты. В чатах они останутся';
+  chipsEdge(true);
   if (!rows.length) {
     box.innerHTML = `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 12h-4a3 3 0 0 1-6 0H5V5h14z"/></svg>
       <b>Новых сообщений нет</b><span>Здесь появятся сообщения всех аккаунтов, как только придут.</span></div>`;
@@ -310,10 +355,11 @@ function renderFeed() {
   box.innerHTML = rows.map((i) => {
     const a = accounts.get(i.account);
     const fresh = !feedSeen.has(i.key);
+    const who = i.title || a.name;
     return `<button class="feed-row${fresh ? ' new' : ''}" data-key="${i.key}">
-      <span class="ava" style="background:${esc(a.color)}">${esc(initials(a.name))}</span>
-      <span class="fr-main"><span class="fr-top"><span class="fr-acc">${esc(a.name)}</span><span class="fr-time">${esc(when(i.time))}</span></span>
-      <span class="fr-title">${esc(i.title || a.name)}</span>${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
+      <span class="cav-wrap"><span class="cav" style="background:${chatColor(who)}">${esc(chatIni(who))}</span>${accDot(a)}</span>
+      <span class="fr-main"><span class="fr-top"><span class="fr-title">${esc(who)}</span><span class="fr-meta"><span class="fr-acc">${esc(a.name)}</span> · <span class="fr-time">${esc(when(i.time))}</span></span></span>
+      ${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
   }).join('');
   rows.forEach((i) => feedSeen.add(i.key));
   box.querySelectorAll('.feed-row').forEach((r) => {
@@ -601,7 +647,7 @@ async function openOverlay(kind, a) {
       <div class="af-hero">
         <span class="af-ava set-ava">${icon(GEAR_PATH)}</span>
         <h1>Настройки</h1>
-        <p>Hovi Space ${esc(state.version || '')}. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет.</p>
+        <p>Hovi Space ${esc(state.version || '')}. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
       </div>
       <div class="set-label">Уведомления</div>
       <div class="af-card set-card">
@@ -736,7 +782,15 @@ $('#gear').onclick = () => openOverlay('settings');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);
 $('#p-close').onclick = () => setPanel(false);
-$('#p-q').oninput = (e) => { chatQuery = e.target.value; chatSeen.clear(); renderFeed(); };
+$('#p-q').oninput = (e) => { chatQuery = e.target.value; $('#p-q-x').hidden = !chatQuery; chatSeen.clear(); renderFeed(); };
+function clearQuery() { $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
+$('#p-q-x').onclick = (e) => { e.preventDefault(); clearQuery(); };
+$('#feed-chips').addEventListener('wheel', (e) => {
+  const c = e.currentTarget;
+  if (!e.deltaY || e.shiftKey || c.scrollWidth <= c.clientWidth) return;
+  c.scrollLeft += e.deltaY; e.preventDefault();
+}, { passive: false });
+$('#feed-chips').addEventListener('scroll', () => chipsEdge(), { passive: true });
 $('#feed-clear').onclick = () => invoke('feed_clear', { account: feedFilter }).catch(alertErr);
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
@@ -746,6 +800,7 @@ $('#p-tabs').querySelectorAll('button').forEach((b) => {
     $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
     segPill($('#p-tabs'));
     feedFilter = null; chatSeen.clear(); feedSeen.clear();
+    $('#feed-chips').scrollLeft = 0;
     renderFeed();
   };
 });
@@ -777,7 +832,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Tab') key = e.shiftKey ? 'prev' : 'next';
   if (key && !overlayKind) { e.preventDefault(); invoke('hotkey', { key }); }
 });
-window.addEventListener('resize', () => { const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
+window.addEventListener('resize', () => { if (panelOpen) chipsEdge(true); const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
 // the bar follows its tile while the account list scrolls, without the slide animation
 $('#tiles').addEventListener('scroll', () => {
   const ind = $('#indicator');

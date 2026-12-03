@@ -15,7 +15,8 @@
     settings: { sleep_enabled: true, max_awake: 8, notifications: true, notify_preview: true, close_to_tray: true, ui_scale: 100, bc_limit: 50, bc_pause_min: 25, bc_pause_max: 70, bc_warned: false },
     total_unread: 19,
     feed: (function () {
-      var t = Date.now();
+      // one clock with the chat list below: its newest chat is 12:42 today, the feed counts back from it
+      var t = new Date().setHours(12, 42, 0, 0);
       var m = function (min) { return t - min * 60000; };
       return [
         { key: 9, account: 'a2', title: 'Денис Карпов', body: 'Добрый вечер! Когда будет возврат по заказу 2231?', time: m(0) },
@@ -24,7 +25,7 @@
         { key: 6, account: 'a2', title: 'Светлана', body: 'Не приходит код подтверждения, что делать?', time: m(6) },
         { key: 5, account: 'a4', title: 'Ольга', body: 'Спасибо, всё пришло! Оставлю отзыв', time: m(9) },
         { key: 4, account: 'a7', title: 'Склад, смена 2', body: 'Паллеты на утро собраны, ждём машину', time: m(14) },
-        { key: 3, account: 'a1', title: 'Кафе «Терраса»', body: 'Можно перенести доставку на среду?', time: m(23) },
+        { key: 3, account: 'a1', title: 'Кафе «Терраса»', body: 'Можно перенести доставку на среду?', time: m(24) },
         { key: 2, account: 'a2', title: 'Павел', body: 'Фото брака прикрепил, посмотрите', time: m(31) },
       ];
     })(),
@@ -55,7 +56,7 @@
       ],
     },
     // labels the user put on chats ("Все чаты", right click)
-    labels: [{ id: 'l1', name: 'Клиенты', color: '#26a69a' }, { id: 'l2', name: 'Ждут оплату', color: '#ffa726' }],
+    labels: [{ id: 'l1', name: 'Клиенты', color: '#26a69a' }, { id: 'l2', name: 'Ждут оплату', color: '#ab47bc' }],
     chat_labels: { 'a1|Ирина Морозова': ['l2'], 'a2|Денис Карпов': ['l1'], 'a1|Кафе «Терраса»': ['l1', 'l2'], 'a3|Опт: заявки': ['l1'] },
     // notes, statuses and reminders of chats, and the quick-reply templates (right click on a chat)
     statuses: [{ id: 's-open', name: 'Открыт', color: '#3aa0ff' }, { id: 's-wait', name: 'Ждёт клиента', color: '#ffa726' }, { id: 's-done', name: 'Готово', color: '#66bb6a' }],
