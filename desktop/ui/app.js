@@ -55,8 +55,9 @@ function renderRail() {
         if (idx >= 0) accountMenu(state.accounts[idx], idx);
       };
     }
-    if (tiles.children[i + 1] !== b) tiles.insertBefore(b, tiles.children[i + 1] || null); // child 0 is the indicator
-    b.className = 'tile' + (a.id === state.active ? ' active' : '') + (a.awake ? '' : ' sleeping');
+    if (tiles.children[i] !== b) tiles.insertBefore(b, tiles.children[i] || null);
+    // while "Все чаты" is open the feed tile is the selected one, not the account behind it
+    b.className = 'tile' + (a.id === state.active && !panelOpen ? ' active' : '') + (a.awake ? '' : ' sleeping');
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${a.proxy}` : '');
     b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
@@ -78,12 +79,13 @@ function renderRail() {
     if (!a.awake) b.insertAdjacentHTML('beforeend', `<span class="moon" title="спит">${MOON_SVG}</span>`);
     if (a.pinned) b.insertAdjacentHTML('beforeend', `<span class="pin" title="не усыпляется">${PIN_SVG}</span>`);
   });
-  moveIndicator();
+  tiles.classList.toggle('scrolls', tiles.scrollHeight > tiles.clientHeight + 1);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
   $('#feed').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
+  moveIndicator(); // after renderFeedButton, which marks the feed tile active
 }
 
 function renderUpdateButton() {
@@ -92,14 +94,10 @@ function renderUpdateButton() {
   if (state.update) b.title = `Доступна версия ${state.update.version}. Нажмите, чтобы обновить`;
 }
 
-function unreadChats() {
-  const lists = state.chats || {};
-  return state.accounts.reduce((n, a) => n + (lists[a.id] || []).filter((c) => c.unread).length, 0);
-}
-
 function renderFeedButton() {
   const b = $('#feed');
-  const n = unreadChats() || (state.feed || []).length;
+  // unread messages, the same unit as the account badges below it (the per-chat count is on the «Непрочитанные» chip)
+  const n = state.total_unread || state.accounts.reduce((s, a) => s + (a.unread || 0), 0);
   b.classList.toggle('active', panelOpen);
   b.querySelectorAll('.badge').forEach((x) => x.remove());
   if (n > 0) {
@@ -210,8 +208,13 @@ function renderChats() {
   });
   $('#feed-clear').hidden = true;
   const missing = state.accounts.filter((a) => !(lists[a.id] || []).length).map((a) => a.name).join(', ');
-  $('#feed-note').textContent = (missing ? `Пока без списка: ${missing}${missing.endsWith('.') ? '' : '.'} Их чаты появятся, когда аккаунт загрузится. ` : '')
-    + 'Правый клик по чату: шаблон, статус, напоминание, заметка и метки, они видны только вам. Список берётся со страниц Gem Space и никуда не отправляется.';
+  // the help part hides in a short window (style.css), the accounts without a list always show
+  const note = $('#feed-note');
+  note.textContent = '';
+  if (missing) note.appendChild(Object.assign(document.createElement('span'), { className: 'fn-miss',
+    textContent: `Пока без списка: ${missing}${missing.endsWith('.') ? '' : '.'} Их чаты появятся, когда аккаунт загрузится. ` }));
+  note.appendChild(Object.assign(document.createElement('span'), { className: 'fn-help',
+    textContent: 'Правый клик по чату: шаблон, статус, напоминание, заметка и метки, они видны только вам. Список берётся со страниц Gem Space и никуда не отправляется.' }));
   const q = chatQuery.trim().toLowerCase();
   const keyOf = (r) => r.account + '|' + r.name;
   rows = rows.filter((r) => (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
@@ -322,9 +325,15 @@ function renderFeed() {
 
 function moveIndicator() {
   const ind = $('#indicator');
-  const active = $('#tiles .tile.active');
-  if (!active) { ind.style.opacity = '0'; return; }
-  ind.style.transform = `translateY(${active.offsetTop + (active.offsetHeight - 28) / 2}px)`;
+  const active = $('#feed.active, #tiles .tile.active');
+  if (!active || active.hidden) { ind.style.opacity = '0'; return; }
+  const rail = $('#rail').getBoundingClientRect();
+  const r = active.getBoundingClientRect();
+  // a tile scrolled out of the account list gets no bar
+  const list = $('#tiles').getBoundingClientRect();
+  const mid = r.top + r.height / 2;
+  if (active.id !== 'feed' && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
+  ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
   ind.style.opacity = '1';
 }
 
@@ -753,7 +762,7 @@ async function setPanel(open) {
     chatSeen.clear(); feedSeen.clear();
     renderFeed();
   }
-  renderFeedButton();
+  renderRail();
   await invoke('set_panel', { open });
   if (open && feedTab === 'all') $('#p-q').focus();
 }
@@ -768,7 +777,13 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Tab') key = e.shiftKey ? 'prev' : 'next';
   if (key && !overlayKind) { e.preventDefault(); invoke('hotkey', { key }); }
 });
-window.addEventListener('resize', moveIndicator);
+window.addEventListener('resize', () => { const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
+// the bar follows its tile while the account list scrolls, without the slide animation
+$('#tiles').addEventListener('scroll', () => {
+  const ind = $('#indicator');
+  ind.style.transition = 'none'; moveIndicator();
+  requestAnimationFrame(() => { ind.style.transition = ''; });
+}, { passive: true });
 window.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
 
 function apply(s) {
