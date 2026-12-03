@@ -9,6 +9,7 @@ const COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a'
 const COLOR_NAMES = ['Голубой', 'Бирюзовый', 'Фиолетовый', 'Красный', 'Оранжевый', 'Зелёный', 'Розовый', 'Коричневый'];
 let state = { accounts: [], active: null, settings: {}, total_unread: 0 };
 let overlayKind = null; // null | 'welcome' | 'add' | 'edit' | 'remove' | 'settings' | 'update' | 'label' | 'broadcast' | one of CRM_KINDS
+let saveOnDismiss = null; // set by the settings sheet: × and Esc keep its unsaved changes instead of dropping them
 const CRM_KINDS = new Set(['note', 'remind', 'status', 'templates', 'template', 'notice']); // crm.js
 let panelOpen = false; // the chat list column next to the rail
 let chatQuery = '';
@@ -423,6 +424,7 @@ const TEXT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2
 const LAYERS_PATH = 'M12 16.5 4.6 10.8 3 12l9 7 9-7-1.6-1.2zM12 14l9-7-9-7-9 7z';
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
+const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
 const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-9 3h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z';
 const SIZE_PATH = 'M9 4v3h5v12h3V7h5V4zm-6 8h3v7h3v-7h3V9H3z';
 const SCALES = [80, 90, 100, 110, 125, 150];
@@ -492,6 +494,7 @@ function formValues() {
 
 async function openOverlay(kind, a) {
   overlayKind = kind;
+  saveOnDismiss = null;
   await invoke('set_overlay', { open: true });
   $('#overlay').hidden = false;
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
@@ -647,7 +650,7 @@ async function openOverlay(kind, a) {
       <div class="af-hero">
         <span class="af-ava set-ava">${icon(GEAR_PATH)}</span>
         <h1>Настройки</h1>
-        <p>Hovi Space ${esc(state.version || '')}. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
+        <p>Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
       </div>
       <div class="set-label">Уведомления</div>
       <div class="af-card set-card">
@@ -656,32 +659,33 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Память</div>
       <div class="af-card set-card">
-        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
-        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Открытый и «Не усыплять» не считаются</small></span>
+        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно неоткрытые аккаунты выгружаются из памяти')}
+        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не считая открытого аккаунта и аккаунтов «Не усыплять»</small></span>
           <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
-        ${row(REFRESH_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'По очереди ненадолго будит их, чтобы обновить счётчики и сообщить о новых сообщениях')}
+        ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
       </div>
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
-        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Крестик прячет окно, уведомления продолжают приходить')}
+        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale">${SCALES.map((v) => `<button type="button" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Аккаунты, настройки, метки и шаблоны</b><small id="s-backup-res">Аккаунты с прокси и порядком, метки, статусы, заметки, напоминания и шаблоны. Входы в файл не попадают: на новом компьютере в аккаунты нужно войти заново</small></span></div>
+        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново</small></span></div>
         <div class="set-row set-btns"><button class="btn small" id="s-export">Сохранить в файл</button><button class="btn small" id="s-import">Восстановить из файла</button></div>
       </div>
-      <div class="set-label">Вход не проходит?</div>
+      <div class="set-label">Диагностика</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">Попробуйте войти в аккаунт, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки</small></span>
-          <button class="btn small" id="s-report">Сохранить</button></div>
+        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">Если вход не проходит: попробуйте войти, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки</small></span>
+          <button class="btn small" id="s-report">Сохранить отчёт</button></div>
       </div>
       <div class="set-label">Обновления</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Проверяются сами раз в несколько часов</small></span>
+        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hovi Space проверяет обновления автоматически каждые несколько часов</small></span>
           <button class="btn small" id="s-check">Проверить</button></div>
       </div>
+      <div class="set-label">Клавиатура</div>
       <details class="af-card af-more">
         <summary><span class="af-ic">${icon(KEYS_PATH)}</span><span class="af-txt"><b>Горячие клавиши</b><small>Переключение аккаунтов с клавиатуры</small></span><span class="af-chev"></span></summary>
         <div class="keys-list">
@@ -693,8 +697,7 @@ async function openOverlay(kind, a) {
         </div>
       </details>
       <div class="err"></div>
-      <button class="btn primary big wide" id="f-ok">Сохранить</button>
-      <button class="btn ghost wide" id="f-cancel">Отмена</button>
+      <div class="set-footer"><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
     const seg = $('#s-scale');
     const movePill = () => segPill(seg);
@@ -703,32 +706,52 @@ async function openOverlay(kind, a) {
     });
     requestAnimationFrame(movePill);
     const max = $('#s-max');
+    const OFF_HINT = 'Работает при включённом спящем режиме';
     const syncMax = () => {
-      $('#s-max-row').classList.toggle('off', !$('#s-sleep').checked);
-      $('#s-patrol').closest('.set-row').classList.toggle('off', !$('#s-sleep').checked);
+      const off = !$('#s-sleep').checked;
+      [$('#s-max-row'), $('#s-patrol').closest('.set-row')].forEach((r) => {
+        r.classList.toggle('off', off);
+        const sm = r.querySelector('small');
+        if (!sm.dataset.on) sm.dataset.on = sm.textContent;
+        sm.textContent = off ? OFF_HINT : sm.dataset.on;
+      });
     };
     $('#s-sleep').addEventListener('change', syncMax); syncMax();
-    body.querySelectorAll('.stepper button').forEach((btn) => {
+    const clampMax = () => Math.max(1, Math.min(60, parseInt(max.value, 10) || 8));
+    const steps = body.querySelectorAll('.stepper button');
+    const syncSteps = () => { const v = clampMax(); steps.forEach((b) => { b.disabled = Number(b.dataset.d) < 0 ? v <= 1 : v >= 60; }); };
+    steps.forEach((btn) => {
       btn.onclick = () => {
-        max.value = Math.max(1, Math.min(60, (parseInt(max.value, 10) || 8) + Number(btn.dataset.d)));
+        max.value = Math.max(1, Math.min(60, clampMax() + Number(btn.dataset.d)));
         max.classList.remove('bump'); void max.offsetWidth; max.classList.add('bump');
+        syncSteps();
       };
     });
-    $('#f-ok').onclick = async () => {
-      const settings = {
-        ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
-        notifications: $('#s-notif').checked,
-        notify_preview: $('#s-preview').checked,
-        sleep_enabled: $('#s-sleep').checked,
-        max_awake: Math.max(1, Math.min(60, parseInt($('#s-max').value, 10) || 8)),
-        patrol: $('#s-patrol').checked,
-        close_to_tray: $('#s-tray').checked,
-        ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
-      };
-      try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return; }
+    max.addEventListener('input', syncSteps);
+    max.addEventListener('change', () => { max.value = clampMax(); syncSteps(); });
+    syncSteps();
+    const formSettings = () => ({
+      ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
+      notifications: $('#s-notif').checked,
+      notify_preview: $('#s-preview').checked,
+      sleep_enabled: $('#s-sleep').checked,
+      max_awake: clampMax(),
+      patrol: $('#s-patrol').checked,
+      close_to_tray: $('#s-tray').checked,
+      ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
+    });
+    // only the fields of this sheet: a value the sheet does not show never counts as a change
+    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : state.settings[k]));
+    const save = async () => {
+      const settings = formSettings();
+      if (!dirty(settings)) return true;
+      try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return false; }
       state.settings = settings;
-      closeOverlay();
+      return true;
     };
+    saveOnDismiss = save;
+    $('#f-ok').onclick = async () => { if (await save()) closeOverlay(); };
     $('#s-export').onclick = async () => {
       try {
         const path = await invoke('backup_export');
@@ -737,6 +760,7 @@ async function openOverlay(kind, a) {
     };
     $('#s-import').onclick = async () => {
       try {
+        if (!(await save())) return; // reopening the sheet below would drop switches changed but not saved yet
         const res = await invoke('backup_import');
         if (!res) return;
         apply(await invoke('get_state'));
@@ -756,7 +780,7 @@ async function openOverlay(kind, a) {
       try {
         const v = await invoke('check_update');
         res.textContent = v ? `Есть версия ${v}` : 'Это последняя версия';
-        if (v) openOverlay('update');
+        if (v && (await save())) openOverlay('update'); // the update sheet replaces this one: keep its changes
       } catch (e) { res.textContent = 'Не удалось проверить: ' + (typeof e === 'string' ? e : (e && e.message) || e); }
     };
   }
@@ -767,6 +791,7 @@ async function openOverlay(kind, a) {
 async function closeOverlay(restore = true) {
   if (!state.accounts.length) { openOverlay('welcome'); return; }
   overlayKind = null;
+  saveOnDismiss = null;
   renderFeedButton();
   const ov = $('#overlay');
   ov.classList.add('closing');
@@ -776,7 +801,12 @@ async function closeOverlay(restore = true) {
   if (restore) await invoke('set_overlay', { open: false });
 }
 
-$('#ov-close').onclick = () => closeOverlay();
+// × and Esc: the settings sheet keeps what was changed (Отмена is the way to drop it)
+async function dismissOverlay() {
+  if (saveOnDismiss && !(await saveOnDismiss())) return;
+  closeOverlay();
+}
+$('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
 $('#gear').onclick = () => openOverlay('settings');
 $('#upd').onclick = () => openOverlay('update');
@@ -823,7 +853,7 @@ async function setPanel(open) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && overlayKind && overlayKind !== 'welcome') { closeOverlay(); return; }
+  if (e.key === 'Escape' && overlayKind && overlayKind !== 'welcome') { dismissOverlay(); return; }
   // F12 / Ctrl+Shift+I here too open the developer tools of the open account's page, not of this rail
   if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyI')) { e.preventDefault(); invoke('hotkey', { key: 'devtools' }); return; }
   if (!e.ctrlKey || e.altKey) return;
