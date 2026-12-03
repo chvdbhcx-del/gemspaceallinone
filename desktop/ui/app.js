@@ -405,6 +405,17 @@ async function accountMenu(a, i) {
 
 function alertErr(e) {
   const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
+  // a bad proxy address is shown under the proxy field itself, with the card opened if it was folded
+  const proxy = overlayKind && $('#f-proxy');
+  if (proxy && /прокси/i.test(msg)) {
+    const more = proxy.closest('details');
+    if (more) more.open = true;
+    const hint = $('#f-proxy-hint');
+    proxy.setAttribute('aria-invalid', 'true');
+    if (hint) { hint.textContent = msg; hint.classList.add('bad'); }
+    proxy.focus();
+    return;
+  }
   if (overlayKind) {
     const el = $('.err');
     if (el) { el.textContent = msg; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); return; }
@@ -430,6 +441,8 @@ const SIZE_PATH = 'M9 4v3h5v12h3V7h5V4zm-6 8h3v7h3v-7h3V9H3z';
 const SCALES = [80, 90, 100, 110, 125, 150];
 const GEAR_PATH = 'M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z';
 const REPORT_PATH = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM8 13h8v2H8zm0 4h8v2H8zm0-8h3v2H8z';
+const CHECK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.4 14.2L6.4 12l1.4-1.4 2.8 2.8 5.6-5.6 1.4 1.4z';
+const INFO_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z';
 const UPDATE_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.6-2.6L17 12l-5 5-5-5 1.4-1.4 2.6 2.6z';
 const TAG_PATH = 'M21.4 11.6 12.4 2.6A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8zM6.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z';
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
@@ -449,23 +462,24 @@ function wireColors(root) {
   if (name && ava) name.addEventListener('input', () => { ava.textContent = name.value.trim() ? initials(name.value) : '+'; });
 }
 
+const PROXY_HINT = 'SOCKS5 или HTTP. Прокси с паролем пока не поддерживаются.';
 function accountForm(a) {
   const color = a ? a.color : COLORS[state.accounts.length % COLORS.length];
   return `<div class="acc-form">
     <div class="af-hero">
       <span class="af-ava" id="af-ava" style="background:${esc(color)}">${a ? esc(initials(a.name)) : '+'}</span>
-      <h1>${a ? 'Аккаунт' : 'Новый аккаунт'}</h1>
-      <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space, войдите так же, как в браузере'}</p>
+      <h1>${a ? esc(a.name) : 'Новый аккаунт'}</h1>
+      <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space&nbsp;— войдите так же, как в браузере.'}</p>
     </div>
     <div class="af-card">
       <label class="af-field"><span>Название</span>
-        <input type="text" id="f-name" maxlength="40" value="${esc(a ? a.name : '')}" placeholder="Например, Продажи или +7 900…"></label>
+        <input type="text" id="f-name" maxlength="40" value="${esc(a ? a.name : '')}" placeholder="Например, Продажи. Можно оставить пустым"></label>
       <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
     </div>
     <details class="af-card af-more"${a && a.proxy ? ' open' : ''}>
       <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>Необязательно. С ним аккаунт выходит в сеть только через этот адрес</small></span><span class="af-chev"></span></summary>
       <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://1.2.3.4:1080 или http://1.2.3.4:8080">
-      <div class="hint">SOCKS5 или HTTP. Прокси с логином и паролем WebView2 не поддерживает.</div>
+      <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
       <input type="checkbox" id="f-pin" ${a.pinned ? 'checked' : ''}><span class="switch"></span></label>` : ''}
@@ -479,6 +493,17 @@ function accountForm(a) {
 function submitOnEnter(root) {
   root.querySelectorAll('input[type=text]').forEach((el) => {
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#f-ok').disabled) { e.preventDefault(); $('#f-ok').click(); } });
+  });
+}
+
+// typing in the proxy field takes back its error
+function wireProxy(root) {
+  const proxy = root.querySelector('#f-proxy');
+  const hint = root.querySelector('#f-proxy-hint');
+  if (proxy) proxy.addEventListener('input', () => {
+    if (proxy.getAttribute('aria-invalid') !== 'true') return;
+    proxy.removeAttribute('aria-invalid');
+    if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad'); }
   });
 }
 
@@ -575,6 +600,7 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     body.innerHTML = accountForm(null);
     wireColors(body);
+    wireProxy(body);
     $('#f-name').focus();
     $('#f-ok').onclick = async () => {
       const v = formValues();
@@ -587,18 +613,29 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     body.innerHTML = accountForm(a);
     wireColors(body);
+    wireProxy(body);
     $('#f-ok').onclick = async () => {
       const v = formValues();
+      $('#f-ok').disabled = true;
       try {
         const restart = await invoke('update_account', { id: a.id, ...v });
         if (restart) {
-          $('.err').textContent = 'Новый прокси заработает после перезапуска Hovi Space: нажмите «Выйти» в меню значка в трее и откройте Hovi Space снова.';
+          // already saved: a neutral note, the fields locked and no «Отмена» that looks like an undo
+          const form = body.querySelector('.acc-form');
+          form.querySelectorAll('input, .swatch').forEach((x) => { x.disabled = true; });
+          form.querySelectorAll('.af-more summary').forEach((x) => { x.inert = true; });
+          $('.err').textContent = '';
+          $('.err').insertAdjacentHTML('beforebegin', `<div class="af-card af-note" role="status"><span class="af-ic">${icon(INFO_PATH)}</span>
+            <span>Сохранено. Новый прокси заработает после перезапуска: «Выйти» в меню значка в трее, затем откройте Hovi Space снова.</span></div>`);
+          $('#f-cancel').hidden = true;
           $('#f-ok').textContent = 'Готово';
           $('#f-ok').onclick = () => closeOverlay();
+          $('#f-ok').disabled = false;
+          $('#f-ok').focus();
           return;
         }
         closeOverlay();
-      } catch (e) { alertErr(e); }
+      } catch (e) { $('#f-ok').disabled = false; alertErr(e); }
     };
     submitOnEnter(body);
   } else if (kind === 'remove') {
@@ -620,15 +657,15 @@ async function openOverlay(kind, a) {
     const notes = u && u.notes && !/^\s*(gemspace|hovi space)\s+v?[\d.]+\s*$/i.test(u.notes) ? u.notes : '';
     body.innerHTML = u ? `<div class="acc-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(UPDATE_PATH)}</span>
-        <h1>Версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hovi Space скачает обновление, проверит подпись, установит его и перезапустится. Аккаунты и входы сохранятся.</p></div>
+        <h1>Доступна версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hovi Space скачает и установит обновление, затем перезапустится. Аккаунты и входы сохранятся.</p></div>
       ${notes ? `<div class="af-card notes">${esc(notes)}</div>` : ''}
       <div class="progress" hidden><span></span></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Обновить сейчас</button>
       <button class="btn ghost wide" id="f-cancel">Позже</button></div>`
-      : `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava">${icon(UPDATE_PATH)}</span>
+      : `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava ok">${icon(CHECK_PATH)}</span>
         <h1>Обновлений нет</h1><p>У вас последняя версия Hovi Space ${esc(state.version || '')}.</p></div>
-        <button class="btn ghost wide" id="f-cancel">Закрыть</button></div>`;
+        <button class="btn primary big wide" id="f-cancel">Понятно</button></div>`;
     if (u) {
       $('#f-ok').onclick = async () => {
         $('#f-ok').disabled = true; $('#f-cancel').disabled = true;
