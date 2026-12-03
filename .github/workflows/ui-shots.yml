@@ -48,10 +48,10 @@ jobs:
           export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
           yes | sdkmanager --install "system-images;android-34;google_apis;x86_64" emulator platform-tools > /dev/null
           echo no | avdmanager create avd -n ui -k "system-images;android-34;google_apis;x86_64" -d pixel_6
-          nohup emulator -avd ui -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb wait-for-device
+          nohup emulator -avd ui -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device || { echo "emulator did not start"; cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
-          adb shell getprop sys.boot_completed
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { echo "emulator did not boot"; tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
       - name: Screenshots
         run: bash .github/ui/android-shots.sh "$RUNNER_TEMP/shots"
