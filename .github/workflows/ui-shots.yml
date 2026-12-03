@@ -40,16 +40,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # the runner's own Android SDK (the emulator-runner action fails on current images)
+      - name: Emulator
+        run: |
+          SDK="$ANDROID_HOME"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"; echo "$SDK/emulator" >> "$GITHUB_PATH"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          yes | sdkmanager --install "system-images;android-34;google_apis;x86_64" emulator platform-tools > /dev/null
+          echo no | avdmanager create avd -n ui -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          nohup emulator -avd ui -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
+          adb shell getprop sys.boot_completed
+          for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
       - name: Screenshots
-        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash .github/ui/android-shots.sh "$RUNNER_TEMP/shots"
+        run: bash .github/ui/android-shots.sh "$RUNNER_TEMP/shots"
       - name: Publish to the ui-shots-android branch
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
