@@ -41,7 +41,7 @@ const SHOTS = [
   ['status', desk + '?chats', ovIn('status', { key: 'a1|Ирина Морозова' })],
   ['remind', desk + '?chats', ovIn('remind', { key: 'a1|Ирина Морозова', account: 'a1', name: 'Ирина Морозова' })],
   ['note', desk + '?chats', ovIn('note', { key: 'a1|Ирина Морозова', account: 'a1', name: 'Ирина Морозова' })],
-  ['notice', rail, ov('notice', { title: 'Шаблон не вставлен', text: 'В поле уже есть черновик.' })],
+  ['notice', rail, ov('notice', { title: 'Шаблон не вставлен', text: 'Откройте чат, в который вставить шаблон.' })],
 ];
 const SIZES = [['', { width: 1440, height: 900 }], ['small-', { width: 1024, height: 640 }]];
 

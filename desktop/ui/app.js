@@ -563,9 +563,9 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
       <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)}">${icon(TAG_PATH)}</span>
-        <h1>${l ? 'Метка' : 'Новая метка'}</h1><p>Метки видны только вам, в этом окне. По ним можно отфильтровать «Все чаты».</p></div>
+        <h1>${l ? 'Метка' : 'Новая метка'}</h1><p>Метки видны только вам. По ним можно отфильтровать список «Все чаты».</p></div>
       <div class="af-card">
-        <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(l ? l.name : '')}" placeholder="Например, Клиенты или Ждут оплату"></label>
+        <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(l ? l.name : '')}" placeholder="Например, Опт или Постоянные"></label>
         <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
       </div>
       <div class="err"></div>
