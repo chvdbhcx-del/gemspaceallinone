@@ -46,8 +46,10 @@ jobs:
           SDK="$ANDROID_HOME"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"; echo "$SDK/emulator" >> "$GITHUB_PATH"
           export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           yes | sdkmanager --install "system-images;android-34;google_apis;x86_64" emulator platform-tools > /dev/null
-          echo no | avdmanager create avd -n ui -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          echo no | avdmanager create avd -n ui -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/ui.avd"
+          emulator -list-avds
           nohup emulator -avd ui -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 adb wait-for-device || { echo "emulator did not start"; cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
