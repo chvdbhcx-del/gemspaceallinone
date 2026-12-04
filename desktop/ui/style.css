@@ -585,3 +585,23 @@ input[type=datetime-local] { width: 100%; padding: 12px 14px; border-radius: 12p
 .btn.ghost.danger { color: var(--danger-text); }
 .btn.danger.confirm { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 #overlay { z-index: 10; } /* over the "Все чаты" column, which stays open behind a form opened from it */
+
+/* ---------- focus rings and hover states that fit their control (cycle 9) ---------- */
+/* scrollers leave room for the 2px ring + 2px offset, so it is not cut flat at their edges */
+#tiles { padding-block: 4px; margin-block: -4px; }
+#tiles.scrolls { mask-image: linear-gradient(transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%); }
+#panel .chips { padding: 5px 8px 5px 4px; margin: -5px 0 -5px -4px; scroll-padding-inline: 4px 32px; }
+.chip:hover:not(.on) { background: color-mix(in srgb, var(--fg) 6%, var(--card)); border-color: color-mix(in srgb, var(--muted) 40%, transparent); }
+/* segmented controls: the ring is rounded and inside the track; on the red pill it is white */
+.seg button { border-radius: 9px; }
+.seg button:focus-visible { outline-offset: -2px; }
+.seg button.on:focus-visible { outline-color: #fff; }
+/* the stepper shows focus on its whole track, like .p-search */
+.stepper:has(input:focus) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.stepper input:focus { box-shadow: none; }
+.stepper button:focus-visible { outline-offset: -2px; }
+.stepper input:disabled { color: var(--muted); }
+.af-more summary { border-radius: 10px; }
+.af-more summary:focus-visible { outline-offset: 4px; }
+/* a disabled ghost button does not light up on hover */
+.btn.ghost:disabled:hover { background: none; color: var(--muted); }

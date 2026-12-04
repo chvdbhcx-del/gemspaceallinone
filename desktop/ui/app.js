@@ -139,6 +139,16 @@ function segPill(seg) {
   const on = seg.querySelector('.on'); const pill = seg.querySelector('.seg-pill');
   if (on && pill) { pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`; }
 }
+// a segmented control is one Tab stop (the selected button); ←/→ move to the neighbour and select it
+function segArrows(seg) {
+  seg.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const bs = [...seg.querySelectorAll('button')]; const i = bs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const n = bs[(i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length];
+    e.preventDefault(); n.focus(); n.click();
+  });
+}
 
 // Rough time of a chat's last message from the label Gem Space shows ("18:05", "Вчера", "Пн", "23.11.2026"),
 // only to merge the lists of several accounts in order.
@@ -523,11 +533,20 @@ function formValues() {
   };
 }
 
+// the control that opened the sheet gets the focus back when it closes (a sheet opened from a sheet keeps the first one)
+let overlayOpener = null;
+const FIELD_SEL = 'input:not([type=checkbox]):not([type=radio]):not([type=number]):not(:disabled), textarea:not(:disabled)';
 async function openOverlay(kind, a) {
+  if ($('#overlay').hidden) {
+    const f = document.activeElement;
+    overlayOpener = f && f !== document.body && !$('#overlay').contains(f) ? f : null;
+  }
   overlayKind = kind;
   saveOnDismiss = null;
   await invoke('set_overlay', { open: true });
   $('#overlay').hidden = false;
+  // the rail and the panel stay visible under the sheet but leave the Tab order
+  $('#rail').inert = true; $('#panel').inert = true;
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
   $('#overlay').classList.toggle('form-mode', kind !== 'welcome');
   const body = $('#ov-body');
@@ -562,6 +581,7 @@ async function openOverlay(kind, a) {
     bcForm(body);
   } else if (CRM_KINDS.has(kind)) {
     crmOverlay(kind, body, a); // binds its own buttons, Отмена included
+    focusSheet();
     return;
   } else if (kind === 'label') {
     const l = a && a.label;
@@ -711,7 +731,7 @@ async function openOverlay(kind, a) {
       <div class="af-card set-card">
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
-          <div class="seg" id="s-scale">${SCALES.map((v) => `<button type="button" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
+          <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
@@ -744,9 +764,11 @@ async function openOverlay(kind, a) {
     </div>`;
     const seg = $('#s-scale');
     const movePill = () => segPill(seg);
+    const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
     seg.querySelectorAll('button').forEach((btn) => {
-      btn.onclick = () => { seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); movePill(); };
+      btn.onclick = () => { seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill(); };
     });
+    segSync(); segArrows(seg);
     requestAnimationFrame(movePill);
     const max = $('#s-max');
     const OFF_HINT = 'Работает при включённом спящем режиме';
@@ -758,11 +780,13 @@ async function openOverlay(kind, a) {
         if (!sm.dataset.on) sm.dataset.on = sm.textContent;
         sm.textContent = off ? OFF_HINT : sm.dataset.on;
       });
+      // dimmed rows are off for the keyboard too, not only for the mouse
+      max.disabled = off; $('#s-patrol').disabled = off;
+      syncSteps();
     };
-    $('#s-sleep').addEventListener('change', syncMax); syncMax();
     const clampMax = () => Math.max(1, Math.min(60, parseInt(max.value, 10) || 8));
     const steps = body.querySelectorAll('.stepper button');
-    const syncSteps = () => { const v = clampMax(); steps.forEach((b) => { b.disabled = Number(b.dataset.d) < 0 ? v <= 1 : v >= 60; }); };
+    const syncSteps = () => { const v = clampMax(); const off = !$('#s-sleep').checked; steps.forEach((b) => { b.disabled = off || (Number(b.dataset.d) < 0 ? v <= 1 : v >= 60); }); };
     steps.forEach((btn) => {
       btn.onclick = () => {
         max.value = Math.max(1, Math.min(60, clampMax() + Number(btn.dataset.d)));
@@ -772,7 +796,7 @@ async function openOverlay(kind, a) {
     });
     max.addEventListener('input', syncSteps);
     max.addEventListener('change', () => { max.value = clampMax(); syncSteps(); });
-    syncSteps();
+    $('#s-sleep').addEventListener('change', syncMax); syncMax();
     const formSettings = () => ({
       ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
       notifications: $('#s-notif').checked,
@@ -829,6 +853,14 @@ async function openOverlay(kind, a) {
   }
   const cancel = $('#f-cancel');
   if (cancel) cancel.onclick = () => closeOverlay();
+  focusSheet();
+}
+// the focus moves into the sheet: its first text field, else × (or the first button of the welcome page)
+function focusSheet() {
+  if ($('#overlay').contains(document.activeElement)) return;
+  const body = $('#ov-body');
+  const to = body.querySelector(FIELD_SEL) || (!$('#ov-close').hidden ? $('#ov-close') : body.querySelector('button:not(:disabled)'));
+  if (to) to.focus({ preventScroll: true });
 }
 
 async function closeOverlay(restore = true) {
@@ -840,7 +872,12 @@ async function closeOverlay(restore = true) {
   ov.classList.add('closing');
   await new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150));
   ov.classList.remove('closing');
+  if (overlayKind) return; // another sheet opened while this one faded out
   ov.hidden = true;
+  $('#rail').inert = false; $('#panel').inert = false;
+  const back = overlayOpener; overlayOpener = null;
+  if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
+  else if (panelOpen) $('#p-q').focus({ preventScroll: true });
   if (restore) await invoke('set_overlay', { open: false });
 }
 
@@ -864,33 +901,44 @@ $('#feed-chips').addEventListener('wheel', (e) => {
   c.scrollLeft += e.deltaY; e.preventDefault();
 }, { passive: false });
 $('#feed-chips').addEventListener('scroll', () => chipsEdge(), { passive: true });
+// a chip reached with Tab comes out from under the right-edge fade
+$('#feed-chips').addEventListener('focusin', (e) => {
+  const c = e.currentTarget; const t = e.target;
+  if (!t.matches(':focus-visible')) return;
+  if (t.offsetLeft - 8 < c.scrollLeft) c.scrollLeft = t.offsetLeft - 8;
+  else if (t.offsetLeft + t.offsetWidth + 36 > c.scrollLeft + c.clientWidth) c.scrollLeft = t.offsetLeft + t.offsetWidth + 36 - c.clientWidth;
+});
 $('#feed-clear').onclick = () => invoke('feed_clear', { account: feedFilter }).catch(alertErr);
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
     if (feedTab === b.dataset.t) return;
     feedTab = b.dataset.t;
     try { localStorage.setItem('gs-feed-tab', feedTab); } catch (e) {}
-    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
+    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
     segPill($('#p-tabs'));
     feedFilter = null; chatSeen.clear(); feedSeen.clear();
     $('#feed-chips').scrollLeft = 0;
     renderFeed();
   };
 });
+segArrows($('#p-tabs'));
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panelOpen && !overlayKind) setPanel(false); });
 
 // "Все чаты" opens as a column next to the rail; the account pages move right and stay visible.
 async function setPanel(open) {
+  // closing with the focus inside the column: it goes back to the «Все чаты» tile, not to the page start
+  const refocus = !open && $('#panel').contains(document.activeElement);
   panelOpen = open;
   document.body.classList.toggle('panel-open', open);
   $('#panel').hidden = !open;
   if (open) {
-    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x.dataset.t === feedTab); x.setAttribute('aria-selected', String(x.dataset.t === feedTab)); });
+    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x.dataset.t === feedTab); x.setAttribute('aria-selected', String(x.dataset.t === feedTab)); x.tabIndex = x.dataset.t === feedTab ? 0 : -1; });
     requestAnimationFrame(() => segPill($('#p-tabs')));
     chatSeen.clear(); feedSeen.clear();
     renderFeed();
   }
   renderRail();
+  if (refocus) $('#feed').focus({ preventScroll: true });
   await invoke('set_panel', { open });
   if (open && feedTab === 'all') $('#p-q').focus();
 }
