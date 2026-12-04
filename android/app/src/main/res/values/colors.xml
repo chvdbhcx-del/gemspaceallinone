@@ -12,4 +12,6 @@
     <color name="danger">#C62828</color>
     <!-- the off track of a switch: 3:1 and more on the card (WCAG 1.4.11) -->
     <color name="switchOff">#8A8990</color>
+    <!-- fill of a destructive button under white text: 5.6:1 -->
+    <color name="dangerFill">#C62828</color>
 </resources>

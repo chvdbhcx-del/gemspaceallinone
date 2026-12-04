@@ -13,6 +13,8 @@
     <!-- the account menu (androidx PopupMenu): card fill, R_MD corners, a hairline -->
     <style name="Gemspace.PopupMenu" parent="Widget.AppCompat.PopupMenu">
         <item name="android:popupBackground">@drawable/popup_bg</item>
+        <!-- starts a little below the anchor tile, clear of the neighbouring tiles' labels -->
+        <item name="android:dropDownVerticalOffset">6dp</item>
     </style>
 
     <!-- AlertDialogs in the sheets' look: card fill with 24dp corners and a hairline, Nunito ExtraBold
@@ -32,6 +34,11 @@
         <item name="android:fontFamily">@font/nunito</item>
         <item name="fontFamily">@font/nunito</item>
         <item name="android:windowAnimationStyle">@style/Gemspace.DialogAnimation</item>
+        <!-- list items, messages and checkbox labels in the app's tokens, not AppCompat's #FFFFFF / #212121 -->
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColorAlertDialogListItem">@color/fg</item>
+        <item name="textColorAlertDialogListItem">@color/fg</item>
     </style>
 
     <!-- the font is set on the style itself: the theme's android:fontFamily (Nunito) is applied to the

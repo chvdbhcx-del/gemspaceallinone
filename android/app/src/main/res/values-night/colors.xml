@@ -10,4 +10,6 @@
     <color name="accentText">#FF6B6B</color>
     <color name="danger">#FF6B6B</color>
     <color name="switchOff">#6E6D73</color>
+    <!-- fill of a destructive button under white text: 5.6:1 -->
+    <color name="dangerFill">#C62828</color>
 </resources>

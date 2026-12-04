@@ -383,6 +383,8 @@ class MainActivity : AppCompatActivity() {
             isHorizontalFadingEdgeEnabled = true
             setFadingEdgeLength(dp(24))
             addView(strip)
+            // re-space the tiles whenever the strip or its room changes (render, rotation, font scale)
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.post { spaceTiles() } }
         }
         feedSlot = FrameLayout(this)
         bar.addView(feedSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -490,6 +492,25 @@ class MainActivity : AppCompatActivity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
             }
             false
+        }
+    }
+
+    /** When the tiles overflow the strip, spreads them by a small gap so the last visible tile is cut about in
+     *  half: a tile ending flush with the strip (as at 130% font) hides that more accounts scroll in. */
+    private fun spaceTiles() {
+        val w = (strip.parent as? View)?.width ?: return
+        val n = strip.childCount
+        val tw = tileW()
+        if (w <= 0 || n == 0 || tw <= 0) return
+        var gap = 0
+        if (n * tw > w) {
+            val k = (w - tw / 2) / tw
+            if (k >= 1) gap = ((w - tw / 2) / k - tw).coerceIn(0, tw / 2)
+        }
+        for (i in 0 until n) {
+            val child = strip.getChildAt(i)
+            val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+            if (lp.marginEnd != gap) { lp.marginEnd = gap; child.layoutParams = lp }
         }
     }
 
@@ -662,8 +683,18 @@ class MainActivity : AppCompatActivity() {
             addView(listChips)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), 0, dp(4), dp(12)) }
+        // a hairline under the fixed chips while rows scroll under them, as over the sheets' sticky footer;
+        // INVISIBLE (not GONE) keeps the rows from jumping by 1dp
+        val chipsLine = View(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.line)); visibility = View.INVISIBLE }
+        listPanel.addView(chipsLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         listScroll = ScrollView(this).apply { addView(listRows) }
         listPanel.addView(listScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        fun syncChipsLine() {
+            val v = if (listScroll.canScrollVertically(-1)) View.VISIBLE else View.INVISIBLE
+            if (chipsLine.visibility != v) chipsLine.visibility = v
+        }
+        listScroll.setOnScrollChangeListener { _, _, _, _, _ -> syncChipsLine() }
+        listScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncChipsLine() }
         pages.addView(listPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
@@ -833,9 +864,9 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_close); setColorFilter(muted); contentDescription = "Скрыть подсказку"
-                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setPadding(dp(16), dp(16), dp(16), dp(16))
                 setOnClickListener { ui.edit().putBoolean(TIP_LONG_PRESS, true).apply(); fillList() }
-            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
         })
         listRows.addView(TextView(this).apply {
             text = "Список берётся со страниц Gem Space и никуда не отправляется."
@@ -895,7 +926,7 @@ class MainActivity : AppCompatActivity() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun pill(t: String, color: Int, filled: Boolean) = bottom.addView(TextView(this).apply {
             text = t; textSize = 11f; typeface = fontHeavy; setTextColor(labelInk(color)); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(96)
+            ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(120)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = GradientDrawable().apply {
                 cornerRadius = dp(R_PILL).toFloat()
@@ -917,8 +948,13 @@ class MainActivity : AppCompatActivity() {
             meta.status(key)?.let { st -> dot(st.color, true, "Статус: " + st.name) }
             if (tags.isNotEmpty()) dot(tags[0].color, false, "Метки: " + tags.joinToString(", ") { it.name })
         } else {
-            meta.status(key)?.let { st -> pill("● " + st.name, st.color, false) }
-            if (tags.isNotEmpty()) pill(tags[0].name + (if (tags.size > 1) "  +${tags.size - 1}" else ""), tags[0].color, true)
+            // one readable status pill; a label next to it is a square dot, so the last message keeps its room
+            val st = meta.status(key)
+            if (st != null) pill("● " + st.name, st.color, false)
+            if (tags.isNotEmpty()) {
+                if (st != null) dot(tags[0].color, false, "Метки: " + tags.joinToString(", ") { it.name })
+                else pill(tags[0].name + (if (tags.size > 1) "  +${tags.size - 1}" else ""), tags[0].color, true)
+            }
         }
         bottom.addView(TextView(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -1000,7 +1036,8 @@ class MainActivity : AppCompatActivity() {
             addChip(TextView(this).apply {
                 text = "Очистить ленту"; textSize = 14f; typeface = fontHeavy
                 setTextColor(ContextCompat.getColor(context, R.color.accentText))
-                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+                // the text starts at the avatars' edge (chips' 12dp + 2dp = the rows' 4dp + 10dp)
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), 0, dp(12), 0)
                 setOnClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Очистить ленту?")
@@ -1092,7 +1129,12 @@ class MainActivity : AppCompatActivity() {
     /** A destructive neutral button ("Удалить", "Снять напоминание") in the danger colour; the theme keeps
      *  Cancel and other neutral buttons muted and only the positive one in the accent. Call after show(). */
     private fun AlertDialog.dangerNeutral(): AlertDialog {
-        getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+        getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+            // danger and accentText are the same red (the brand accent is red), so weight tells them apart:
+            // "Удалить" regular, the positive button keeps the bold
+            ResourcesCompat.getFont(this@MainActivity, R.font.nunito_regular)?.let { typeface = it }
+        }
         return this
     }
 
@@ -1111,14 +1153,18 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
         fun paint() {
             for (i in 0 until row.childCount) {
-                val ring = (row.getChildAt(i) as FrameLayout).getChildAt(0).background as GradientDrawable
-                ring.setStroke(dp(3), if (Store.COLORS[i] == chosen) fg else Color.TRANSPARENT)
+                val sw = (row.getChildAt(i) as FrameLayout).getChildAt(0) as ImageView
+                val on = Store.COLORS[i] == chosen
+                (sw.background as GradientDrawable).setStroke(dp(3), if (on) fg else Color.TRANSPARENT)
+                // the ring and a white tick, as on the account sheet's swatches
+                sw.setImageResource(if (on) R.drawable.ic_check else 0)
             }
         }
         Store.COLORS.forEach { c ->
             row.addView(FrameLayout(this).apply {
-                addView(View(context).apply {
+                addView(ImageView(context).apply {
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+                    setPadding(dp(7), dp(7), dp(7), dp(7)); setColorFilter(Color.WHITE)
                 }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
                 setOnClickListener { chosen = c; paint(); onPick(c) }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -1192,12 +1238,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** "сегодня в 18:00", "завтра в 9:00", "28 нояб. в 9:00" */
+    /** "сегодня в 18:00", "завтра в 09:00", "28 нояб. в 09:00" (HH:mm, as in the feed) */
     private fun remindText(at: Long): String {
         val day = { ms: Long -> java.util.Calendar.getInstance().apply { timeInMillis = ms; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis }
         val diff = Math.round((day(at) - day(System.currentTimeMillis())) / 86_400_000.0).toInt()
         val ru = java.util.Locale.forLanguageTag("ru")
-        val hm = java.text.SimpleDateFormat("H:mm", ru).format(java.util.Date(at))
+        val hm = java.text.SimpleDateFormat("HH:mm", ru).format(java.util.Date(at))
         return when (diff) {
             0 -> "сегодня в $hm"
             1 -> "завтра в $hm"
@@ -1220,8 +1266,8 @@ class MainActivity : AppCompatActivity() {
     private val remindQuick: List<Pair<String, () -> Long>> get() = listOf(
         "Через 1 час" to { System.currentTimeMillis() + 3_600_000L },
         "Через 3 часа" to { System.currentTimeMillis() + 3 * 3_600_000L },
-        "Завтра в 9:00" to { at9(1) },
-        "В понедельник в 9:00" to { nextMonday9() },
+        "Завтра в 09:00" to { at9(1) },
+        "В понедельник в 09:00" to { nextMonday9() },
     )
 
     /** Long press on a chat of "Все чаты": what to do with it. */
@@ -1229,13 +1275,14 @@ class MainActivity : AppCompatActivity() {
         val key = "${a.id}|$name"
         val st = meta.status(key)
         val at = meta.reminders[key]
-        val labelsN = labelIds(a.id, name).size
+        val labelNames = labelIds(a.id, name).mapNotNull { id -> store.labels.firstOrNull { it.id == id }?.name }
         val items = arrayOf(
             "Ответить шаблоном",
             if (st != null) "Статус: ${st.name}" else "Статус",
             if (at != null) "Напоминание: ${remindText(at)}" else "Напомнить",
             if (meta.notes[key].isNullOrEmpty()) "Заметка" else "Изменить заметку",
-            if (labelsN > 0) "Метки: $labelsN" else "Метки",
+            // the first label by name ("Метки: Ждут оплату +1"), not a bare count
+            if (labelNames.isNotEmpty()) "Метки: " + labelNames[0] + (if (labelNames.size > 1) " +${labelNames.size - 1}" else "") else "Метки",
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, i ->
             when (i) {
@@ -1343,7 +1390,7 @@ class MainActivity : AppCompatActivity() {
             addView(input)
             addView(TextView(context).apply {
                 text = "Видна только вам — в списке «Все чаты»."; textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(4), dp(6), 0, 0)
+                setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
             })
         }
         val b = AlertDialog.Builder(this).setTitle("Заметка · $name").setView(box)
@@ -1362,7 +1409,8 @@ class MainActivity : AppCompatActivity() {
     private fun pickTemplate(account: String?, name: String?) {
         if (meta.templates.isEmpty()) { templatesDialog(); return }
         AlertDialog.Builder(this).setTitle(if (name != null) "Шаблон · $name" else "Вставить в открытый чат")
-            .setItems(meta.templates.map { it.title }.toTypedArray()) { _, i -> insertTemplate(meta.templates[i].text, account, name) }
+            // title and the start of the text, so it is clear what will be inserted
+            .setAdapter(templateAdapter(meta.templates, edit = false, textLines = 1)) { _, i -> insertTemplate(meta.templates[i].text, account, name) }
             .setNeutralButton("Изменить шаблоны…") { _, _ -> templatesDialog() }
             .setNegativeButton("Отмена", null).show()
     }
@@ -1418,29 +1466,39 @@ class MainActivity : AppCompatActivity() {
                     templatesDialog()
                 }
         } else {
-            // the title strong, the text muted in two lines with an ellipsis, not cut at 60 characters mid-word
-            val fg = ContextCompat.getColor(this, R.color.fg)
-            val muted = ContextCompat.getColor(this, R.color.muted)
-            b.setAdapter(object : android.widget.BaseAdapter() {
-                override fun getCount(): Int = list.size
-                override fun getItem(i: Int): Any = list[i]
-                override fun getItemId(i: Int): Long = i.toLong()
-                override fun getView(i: Int, convertView: View?, parent: ViewGroup?): View = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(24), dp(12), dp(24), dp(12))
-                    addView(TextView(context).apply {
-                        text = list[i].title.ifEmpty { "Без названия" }; textSize = 15f; typeface = fontHeavy; setTextColor(fg)
-                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                    })
-                    addView(TextView(context).apply {
-                        text = list[i].text.replace('\n', ' '); textSize = 13f; setTextColor(muted)
-                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0)
-                    })
-                }
-            }) { _, i -> editTemplate(list[i]) }
+            b.setAdapter(templateAdapter(list, edit = true, textLines = 2)) { _, i -> editTemplate(list[i]) }
         }
         b.setPositiveButton("Новый шаблон") { _, _ -> editTemplate(null) }
             .setNegativeButton("Готово", null).show()
+    }
+
+    /** Template rows: the title strong, the text muted with an ellipsis (not cut at 60 characters mid-word);
+     *  with [edit] a muted pencil at the end shows that a tap opens the template for editing. */
+    private fun templateAdapter(list: List<Template>, edit: Boolean, textLines: Int): android.widget.BaseAdapter {
+        val fg = ContextCompat.getColor(this, R.color.fg)
+        val muted = ContextCompat.getColor(this, R.color.muted)
+        return object : android.widget.BaseAdapter() {
+            override fun getCount(): Int = list.size
+            override fun getItem(i: Int): Any = list[i]
+            override fun getItemId(i: Int): Long = i.toLong()
+            override fun getView(i: Int, convertView: View?, parent: ViewGroup?): View = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(24), dp(12), dp(24), dp(12))
+                val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(TextView(context).apply {
+                    text = list[i].title.ifEmpty { "Без названия" }; textSize = 15f; typeface = fontHeavy; setTextColor(fg)
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                texts.addView(TextView(context).apply {
+                    text = list[i].text.replace('\n', ' '); textSize = 13f; setTextColor(muted)
+                    maxLines = textLines; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0)
+                })
+                addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (edit) addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_edit); setColorFilter(muted); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(12) })
+            }
+        }
     }
 
     private fun addTemplateExamples() {
@@ -1469,7 +1527,7 @@ class MainActivity : AppCompatActivity() {
             addView(textField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
             addView(TextView(context).apply {
                 text = "{имя} заменится на имя из чата, например «Ирина»."; textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(4), dp(6), 0, 0)
+                setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
             })
         }
         val b = AlertDialog.Builder(this).setTitle(if (t == null) "Новый шаблон" else "Шаблон").setView(box)
@@ -1555,7 +1613,8 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(4000))
         })
         c1.addView(textField)
-        c1.addView(TextView(this).apply { text = "{имя} заменится на имя из чата, например «Ирина»."; textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(6), 0, 0) })
+        // helpers start at the field's edge, in line with the field and its label
+        c1.addView(TextView(this).apply { text = "{имя} заменится на имя из чата, например «Ирина»."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
         val who = sheet.section("Кому")
         val c2 = sheet.card()
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1568,7 +1627,11 @@ class MainActivity : AppCompatActivity() {
         var syncing = false
         fun count() {
             who.text = if (picked.isEmpty()) "КОМУ" else "КОМУ · ВЫБРАНО ${picked.size}"
-            start.text = if (picked.isEmpty()) "Начать" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
+            start.text = if (picked.isEmpty()) "Выберите чаты" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
+            // looks ready only when it is: at least one chat and some text
+            val ready = picked.isNotEmpty() && textField.text.isNotBlank()
+            start.isEnabled = ready
+            start.alpha = if (ready) 1f else 0.4f
         }
         fun sync() {
             syncing = true
@@ -1622,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
             addView(pMax, LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT))
         })
         // the helper under the fields, in line with the advice of the risk warning
-        c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше 10. Советуем от 20."; textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(6), 0, 0) })
+        c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше 10. Советуем от 20."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
         c3.addView(sheet.fieldLabel("Не больше в день с одного аккаунта").apply { setPadding(0, dp(16), 0, dp(8)) })
         val usedToday = store.accounts.filter { store.sentToday(it.id) > 0 }.joinToString(", ") { "${it.name} ${store.sent[it.id]}" }
         c3.addView(LinearLayout(this).apply {
@@ -1646,6 +1709,12 @@ class MainActivity : AppCompatActivity() {
             if (s.bcWarned) go() else bcWarn(go)
         }
         sheet.ghost("Отмена", sticky = true) { sheet.dismiss() }
+        textField.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, n: Int) {}
+            override fun onTextChanged(t: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) { count() }
+        })
+        count()
         paintQuick()
         sheet.show()
     }
@@ -2037,6 +2106,9 @@ class MainActivity : AppCompatActivity() {
             setSpan(android.text.style.ForegroundColorSpan(ContextCompat.getColor(this@MainActivity, R.color.danger)), 0, length, 0)
         })
         if (Build.VERSION.SDK_INT >= 28) m.menu.setGroupDividerEnabled(true)
+        // the long press has the tile shrunk to 0.92, which lifts its bottom and the menu into the neighbours'
+        // labels; the menu is placed from the full-size tile (plus the style's vertical offset)
+        anchor.animate().cancel(); anchor.scaleX = 1f; anchor.scaleY = 1f
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> editAccount(a)
@@ -2157,7 +2229,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmRemove(a: Account) {
         val sheet = Sheet()
-        sheet.hero(sheet.avatar(a.color, tileInitials(a.name), round = true), "Удалить «${a.name}»?",
+        sheet.hero(sheet.avatar(a.color, tileInitials(a.name), round = true), "Удалить аккаунт «${a.name}»?",
             "Аккаунт исчезнет из Hovi Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.")
         sheet.primary("Удалить", danger = true) { remove(a); sheet.dismiss() }
         sheet.ghost("Отмена") { sheet.dismiss() }
@@ -2185,6 +2257,11 @@ class MainActivity : AppCompatActivity() {
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
         val preview = sheet.toggle(c1, R.drawable.ic_text, "Текст сообщения", "Показывать в уведомлении, а не только имя", s.notifyPreview)
         val keep = sheet.toggle(c1, R.drawable.ic_bolt, "Работать в фоне", "Значок в шторке, уведомления не теряются", s.keepAlive)
+        // switches apply at once (Material): every change is saved right away, so × and Back lose nothing;
+        // unloading pages and redrawing the strip wait for the sheet to close
+        notif.setOnCheckedChangeListener { _, on -> s.notifications = on; store.save(); updateKeepAlive() }
+        preview.setOnCheckedChangeListener { _, on -> s.notifyPreview = on; store.save() }
+        keep.setOnCheckedChangeListener { _, on -> s.keepAlive = on; store.save(); updateKeepAlive() }
         sheet.section("Память")
         val c2 = sheet.card()
         val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Спящий режим", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
@@ -2196,7 +2273,10 @@ class MainActivity : AppCompatActivity() {
         fun stepBtn(t: String, d: Int) = TextView(this).apply {
             text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(context, R.color.fg))
-            setOnClickListener { max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value) }
+            setOnClickListener {
+                max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
+                s.maxAwake = max; store.save()
+            }
         }
         val stepper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2205,17 +2285,31 @@ class MainActivity : AppCompatActivity() {
             addView(value, LinearLayout.LayoutParams(dp(30), dp(44)))
             addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
         }
-        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в памяти", "Открытый и «Не усыплять» не считаются", stepper)
+        // at large font scales the 118dp stepper leaves the title ~120dp; it goes under the row then
+        val bigFont = resources.configuration.fontScale > 1.15f
+        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в\u00A0памяти", "Открытый и «Не усыплять» не считаются",
+            if (bigFont) null else stepper)
+        if (bigFont) c2.addView(stepper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.START; marginStart = dp(48); bottomMargin = dp(14)
+        })
         fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
+            if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
             for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
-        sleepOn.setOnCheckedChangeListener { _, _ -> syncMax() }
+        sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax() }
         syncMax()
         sheet.section("Вид")
         val c4 = sheet.card()
         var scale = s.uiScale
-        val seg = sheet.segmented(listOf(80, 90, 100, 110, 125, 150), scale) { scale = it }
+        val seg = sheet.segmented(listOf(80, 90, 100, 110, 125, 150), scale) {
+            scale = it
+            if (s.uiScale != scale) {
+                s.uiScale = scale
+                views.values.forEach { w -> w.settings.textZoom = scale }
+                store.save()
+            }
+        }
         sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
-        c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(14) })
+        c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
         sheet.section("Резервная копия")
         val c5 = sheet.card()
         sheet.row(c5, R.drawable.ic_shield, "Аккаунты, настройки и метки",
@@ -2231,23 +2325,11 @@ class MainActivity : AppCompatActivity() {
         val check = sheet.smallButton("Проверить") { Updater.checkNow(this) }
         sheet.row(c3, R.drawable.ic_refresh, "Версия ${BuildConfig.VERSION_NAME}",
             "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет", check)
-        sheet.primary("Сохранить") {
-            s.notifications = notif.isChecked
-            s.notifyPreview = preview.isChecked
-            s.keepAlive = keep.isChecked
-            s.sleepEnabled = sleepOn.isChecked
-            s.maxAwake = max
-            if (s.uiScale != scale) {
-                s.uiScale = scale
-                views.values.forEach { it.settings.textZoom = scale }
-            }
-            store.save()
+        sheet.dialog.setOnDismissListener {
             enforceSleep()
             updateKeepAlive()
             render()
-            sheet.dismiss()
         }
-        sheet.ghost("Отмена") { sheet.dismiss() }
         sheet.show()
     }
 
@@ -2369,10 +2451,14 @@ class MainActivity : AppCompatActivity() {
         fun toggle(card: LinearLayout, icon: Int, title: String, sub: String?, on: Boolean): androidx.appcompat.widget.SwitchCompat {
             val sw = androidx.appcompat.widget.SwitchCompat(this@MainActivity).apply {
                 // the thumb sits inside a filled 56x28 track (not the old overhanging disc), so on the white
-                // card the control is outlined by its track in both states
-                thumbDrawable = android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(dp(20), dp(20))
-                }, dp(4))
+                // card the control is outlined by its track in both states. The 20dp disc is a layer inset 4dp
+                // in a clear 28dp oval: an InsetDrawable reports its inset as padding, which SwitchCompat takes
+                // off the track (a 36x20 track with the disc flush to its end); a LayerDrawable's padding is 0
+                thumbDrawable = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
+                    GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT); setSize(dp(28), dp(28)) },
+                    GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(dp(20), dp(20)) }
+                )).apply { setLayerInset(1, dp(4), dp(4), dp(4), dp(4)) }
+                switchMinWidth = dp(56)
                 trackDrawable = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat(); setColor(Color.WHITE); setSize(dp(56), dp(28))
                 }
@@ -2388,15 +2474,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun smallButton(t: String, onClick: () -> Unit) = TextView(this@MainActivity).apply {
-            text = t; textSize = 14f; typeface = fontHeavy; setTextColor(fg); setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = field(false)
+            text = t; textSize = 14f; typeface = fontHeavy; setTextColor(fg)
+            // a 48dp touch target: the visible pill is 40dp, with a 4dp clear band above and below; the padding
+            // is set after the background, which would otherwise replace it with the inset
+            minHeight = dp(48); gravity = Gravity.CENTER
+            background = android.graphics.drawable.InsetDrawable(field(false), 0, dp(4), 0, dp(4))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { onClick() }
         }
 
         fun primary(t: String, danger: Boolean = false, sticky: Boolean = false, onClick: () -> Unit): TextView {
             val b = TextView(this@MainActivity).apply {
                 text = t; textSize = 16f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(if (danger) Color.parseColor("#E53935") else accent) }
+                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(if (danger) ContextCompat.getColor(this@MainActivity, R.color.dangerFill) else accent) }
                 // flat like the cards: a shadow here was clipped by the column's padding into a hard grey band
                 setOnClickListener { onClick() }
             }
