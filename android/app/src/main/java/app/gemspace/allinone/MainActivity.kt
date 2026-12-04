@@ -37,13 +37,13 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pages: FrameLayout
     private lateinit var welcome: View
     private lateinit var welcomeContent: LinearLayout
+    private lateinit var appRoot: LinearLayout
+    /** a thin accent line under the bar while the open account's page loads */
+    private lateinit var pageProgress: android.widget.ProgressBar
+    /** accounts whose page is between onPageStarted and onPageFinished */
+    private val loadingPages = HashSet<String>()
 
     /** loaded (awake) accounts; access order = least recently used first */
     private val views = LinkedHashMap<String, WebView>(16, 0.75f, true)
@@ -365,6 +370,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(ContextCompat.getColor(context, R.color.bar))
         }
+        appRoot = root
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -382,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         bar.addView(feedSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         bar.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // a little gap, so the strip's fading edge does not run into the settings label
-        bar.addView(toolTile(R.drawable.ic_gear, "Настройки") { openSettings() }, LinearLayout.LayoutParams(dp(TILE_W), tileH()).apply { marginStart = dp(4) })
+        bar.addView(toolTile(R.drawable.ic_gear, "Настройки") { openSettings() }, LinearLayout.LayoutParams(tileW(), tileH()).apply { marginStart = dp(8) })
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         pages = FrameLayout(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.page)) }
@@ -430,7 +436,6 @@ class MainActivity : AppCompatActivity() {
                 text = "Добавить первый аккаунт"; gravity = Gravity.CENTER; textSize = 16f; typeface = fontHeavy
                 setTextColor(Color.WHITE); setPadding(dp(24), 0, dp(24), 0)
                 background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(ContextCompat.getColor(this@MainActivity, R.color.accent)) }
-                elevation = dp(6).toFloat()
                 setOnClickListener { editAccount(null) }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply { topMargin = dp(14) })
             addView(TextView(context).apply {
@@ -451,6 +456,12 @@ class MainActivity : AppCompatActivity() {
             })
         }
         pages.addView(welcome, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pageProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(ContextCompat.getColor(context, R.color.accent))
+            visibility = View.GONE
+        }
+        pages.addView(pageProgress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.TOP))
         buildList()
         root.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -470,7 +481,7 @@ class MainActivity : AppCompatActivity() {
     // and a one-line label at the bottom, so accounts and the + / settings buttons line up.
     @SuppressLint("ClickableViewAccessibility")
     private fun tileFrame(desc: String) = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(TILE_W), tileH())
+        layoutParams = LinearLayout.LayoutParams(tileW(), tileH())
         contentDescription = desc
         // press feedback; returning false keeps click and long press working
         setOnTouchListener { v, e ->
@@ -487,6 +498,12 @@ class MainActivity : AppCompatActivity() {
         val f = resources.configuration.fontScale
         return dp(TILE_H) + if (f > 1f) ((f - 1f) * dp(18)).toInt() else 0
     }
+
+    /** ...and wider (up to 130%), so a label like "Настройки" or "Продажи" keeps its whole word. */
+    private fun tileW(): Int = (dp(TILE_W) * resources.configuration.fontScale.coerceIn(1f, 1.3f)).toInt()
+
+    /** The avatar's right edge in a tile, in px: the avatar is centred, so it moves with the tile's width. */
+    private fun avatarRightPx(): Int = (tileW() + dp(AVATAR_SIZE)) / 2
 
     private fun tileLabel(text: String, strong: Boolean) = TextView(this).apply {
         this.text = text
@@ -544,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         }, iconParams())
         tile.addView(tileLabel("Все чаты", listOpen), labelParams())
         if (n > 0) {
-            val avatarRight = (TILE_W + AVATAR_SIZE) / 2
+            val avatarRight = avatarRightPx()
             tile.addView(TextView(this).apply {
                 text = if (n > 99) "99+" else n.toString()
                 textSize = 10f
@@ -562,7 +579,7 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                 }
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
-                leftMargin = dp(avatarRight - 12)
+                leftMargin = avatarRight - dp(12)
                 topMargin = dp(AVATAR_TOP - 4)
             })
         }
@@ -776,6 +793,20 @@ class MainActivity : AppCompatActivity() {
                 (chatFilter?.startsWith(LABEL) == true && chatFilter!!.removePrefix(LABEL) in labelIds(a.id, c.name))) &&
                 (q.isEmpty() || c.name.lowercase().contains(q) || c.preview.lowercase().contains(q) || meta.notes[key].orEmpty().lowercase().contains(q))
         }.let { r -> if (chatFilter == REMIND) r.sortedBy { (a, c, _) -> meta.reminders["${a.id}|${c.name}"] ?: Long.MAX_VALUE } else r }
+        // accounts whose list has not come yet: a compact row with a spinner on top, not a footnote
+        val missing = store.accounts.filter { chats[it.id].isNullOrEmpty() }
+        if (missing.isNotEmpty() && all.isNotEmpty()) listRows.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+            addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+                isIndeterminate = true
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(muted)
+            }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
+            addView(TextView(context).apply {
+                text = "Загружаются: " + missing.joinToString(", ") { it.name }
+                textSize = 12f; setTextColor(muted); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        })
         if (rows.isEmpty()) {
             listRows.addView(TextView(this).apply {
                 text = when {
@@ -791,11 +822,24 @@ class MainActivity : AppCompatActivity() {
             })
         }
         for ((a, c, _) in rows) listRows.addView(chatRow(a, c), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val missing = store.accounts.filter { chats[it.id].isNullOrEmpty() }
+        // the long-press tip until the user closes it once (a view preference on this phone, not in Store)
+        val ui = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
+        if (all.isNotEmpty() && !ui.getBoolean(TIP_LONG_PRESS, false)) listRows.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), 0, 0)
+            addView(TextView(context).apply {
+                text = "Долгое нажатие на чат: шаблон, статус, напоминание, заметка и метки. Они видны только вам."
+                textSize = 12f; setTextColor(muted)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_close); setColorFilter(muted); contentDescription = "Скрыть подсказку"
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setOnClickListener { ui.edit().putBoolean(TIP_LONG_PRESS, true).apply(); fillList() }
+            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        })
         listRows.addView(TextView(this).apply {
-            text = (if (missing.isNotEmpty() && all.isNotEmpty()) missing.joinToString(", ") { it.name }.let { "Пока без списка: $it${if (it.endsWith(".")) "" else "."} Их чаты появятся, когда аккаунт загрузится. " } else "") +
-                "Долгое нажатие на чат: шаблон, статус, напоминание, заметка и метки, они видны только вам. Список берётся со страниц Gem Space и никуда не отправляется."
-            textSize = 12f; setTextColor(muted); setPadding(dp(12), dp(12), dp(12), 0)
+            text = "Список берётся со страниц Gem Space и никуда не отправляется."
+            textSize = 12f; setTextColor(muted); setPadding(dp(12), dp(8), dp(12), 0)
         })
     }
 
@@ -804,6 +848,9 @@ class MainActivity : AppCompatActivity() {
         val fg = ContextCompat.getColor(this, R.color.fg)
         val muted = ContextCompat.getColor(this, R.color.muted)
         val accent = ContextCompat.getColor(this, R.color.accent)
+        // small accent text and icons on the page take the darker accentText (4.5:1), the raw accent is 3.3:1 on white
+        val accentText = ContextCompat.getColor(this, R.color.accentText)
+        val large = resources.configuration.fontScale > 1.15f
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -832,15 +879,15 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { width = 0 })
         val key = "${a.id}|${c.name}"
         // with a large Android font the marks give their room to the name (the long-press menu lists them too)
-        if (resources.configuration.fontScale <= 1.15f) {
+        if (!large) {
             fun mark(icon: Int, tint: Int, desc: String) = top.addView(ImageView(this).apply {
                 setImageResource(icon); setColorFilter(tint); contentDescription = desc
             }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(4) })
             if (meta.notes.containsKey(key)) mark(R.drawable.ic_text, muted, "Заметка")
-            meta.reminders[key]?.let { at -> if (at <= System.currentTimeMillis()) mark(R.drawable.ic_bell, accent, "Пора напомнить") else mark(R.drawable.ic_bell, muted, "Напоминание") }
+            meta.reminders[key]?.let { at -> if (at <= System.currentTimeMillis()) mark(R.drawable.ic_bell, accentText, "Пора напомнить") else mark(R.drawable.ic_bell, muted, "Напоминание") }
         }
         top.addView(TextView(this).apply {
-            text = c.time; textSize = 12f; setTextColor(if (c.unread > 0) accent else muted); setPadding(dp(8), 0, 0, 0)
+            text = c.time; textSize = 12f; setTextColor(if (c.unread > 0) accentText else muted); setPadding(dp(8), 0, 0, 0)
             if (c.unread > 0) typeface = fontBold
         })
         texts.addView(top)
@@ -848,7 +895,7 @@ class MainActivity : AppCompatActivity() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun pill(t: String, color: Int, filled: Boolean) = bottom.addView(TextView(this).apply {
             text = t; textSize = 11f; typeface = fontHeavy; setTextColor(labelInk(color)); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(110)
+            ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(96)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = GradientDrawable().apply {
                 cornerRadius = dp(R_PILL).toFloat()
@@ -856,9 +903,23 @@ class MainActivity : AppCompatActivity() {
                 else setStroke(dp(1), (labelInk(color) and 0x00FFFFFF) or 0x8C000000.toInt())
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
-        meta.status(key)?.let { st -> pill("● " + st.name, st.color, false) }
+        // with a large Android font the pills shrink to dots (status round, label rounded square),
+        // so the last message keeps most of the line; the long-press menu names them
+        fun dot(color: Int, round: Boolean, desc: String) = bottom.addView(View(this).apply {
+            contentDescription = desc
+            background = GradientDrawable().apply {
+                if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(2).toFloat()
+                setColor(labelInk(color))
+            }
+        }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(6) })
         val tags = labelIds(a.id, c.name).mapNotNull { id -> store.labels.firstOrNull { it.id == id } }
-        if (tags.isNotEmpty()) pill(tags[0].name + (if (tags.size > 1) "  +${tags.size - 1}" else ""), tags[0].color, true)
+        if (large) {
+            meta.status(key)?.let { st -> dot(st.color, true, "Статус: " + st.name) }
+            if (tags.isNotEmpty()) dot(tags[0].color, false, "Метки: " + tags.joinToString(", ") { it.name })
+        } else {
+            meta.status(key)?.let { st -> pill("● " + st.name, st.color, false) }
+            if (tags.isNotEmpty()) pill(tags[0].name + (if (tags.size > 1) "  +${tags.size - 1}" else ""), tags[0].color, true)
+        }
         bottom.addView(TextView(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             text = c.preview.ifEmpty { if (c.unread > 0) "Новое сообщение" else "" }
@@ -935,11 +996,19 @@ class MainActivity : AppCompatActivity() {
         val muted = ContextCompat.getColor(this, R.color.muted)
         val items = feed.items().filter { store.find(it.account) != null }
         if (items.isNotEmpty()) {
-            // a plain text button, not a filter-looking chip
+            // a text button in the accent (not a muted header-like line); it empties the whole feed, so it asks first
             addChip(TextView(this).apply {
-                text = "Очистить ленту"; textSize = 13f; typeface = fontHeavy; setTextColor(muted)
-                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), 0, dp(12), 0)
-                setOnClickListener { feed.clear(null); render(); fillList() }
+                text = "Очистить ленту"; textSize = 14f; typeface = fontHeavy
+                setTextColor(ContextCompat.getColor(context, R.color.accentText))
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Очистить ленту?")
+                        .setMessage("Сообщения уйдут из ленты. В чатах Gem Space они останутся.")
+                        .setPositiveButton("Очистить") { _, _ -> feed.clear(null); render(); fillList() }
+                        .setNegativeButton("Отмена", null)
+                        .show()
+                }
             })
         }
         if (items.isEmpty()) {
@@ -1006,7 +1075,7 @@ class MainActivity : AppCompatActivity() {
         val key = "${a.id}|$name"
         val names = store.labels.map { dotted(it) }.toTypedArray()
         val checked = store.labels.map { it.id in labelIds(a.id, name) }.toBooleanArray()
-        val b = AlertDialog.Builder(this).setTitle(name)
+        val b = AlertDialog.Builder(this).setTitle("Метки · $name")
         if (names.isEmpty()) b.setMessage("Меток пока нет. Метки видны только вам, по ним можно отфильтровать «Все чаты».")
         else b.setMultiChoiceItems(names, checked) { _, i, on ->
             val slot = store.chatLabels.getOrPut(key) { mutableListOf() }
@@ -1020,6 +1089,13 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** A destructive neutral button ("Удалить", "Снять напоминание") in the danger colour; the theme keeps
+     *  Cancel and other neutral buttons muted and only the positive one in the accent. Call after show(). */
+    private fun AlertDialog.dangerNeutral(): AlertDialog {
+        getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger))
+        return this
+    }
+
     /** "● Клиенты" with the dot in the label's (or status's) colour, for the pickers' lists. */
     private fun dotted(l: Label): CharSequence {
         val sb = android.text.SpannableStringBuilder("●  ").append(l.name)
@@ -1027,22 +1103,25 @@ class MainActivity : AppCompatActivity() {
         return sb
     }
 
-    /** The colour choice of a label or status: 36dp circles in 44dp cells, the chosen one ringed. */
+    /** The colour choice of a label or status: the row shares the dialog's width in equal 44dp-high cells,
+     *  each with a centred 32dp circle, so all eight fit without scrolling; the chosen one ringed. */
     private fun swatches(initial: Int, onPick: (Int) -> Unit): LinearLayout {
         var chosen = initial
         val fg = ContextCompat.getColor(this, R.color.fg)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
         fun paint() {
             for (i in 0 until row.childCount) {
-                val ring = (row.getChildAt(i).background as android.graphics.drawable.InsetDrawable).drawable as GradientDrawable
+                val ring = (row.getChildAt(i) as FrameLayout).getChildAt(0).background as GradientDrawable
                 ring.setStroke(dp(3), if (Store.COLORS[i] == chosen) fg else Color.TRANSPARENT)
             }
         }
         Store.COLORS.forEach { c ->
-            row.addView(View(this).apply {
-                background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }, dp(4))
+            row.addView(FrameLayout(this).apply {
+                addView(View(context).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+                }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
                 setOnClickListener { chosen = c; paint(); onPick(c) }
-            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
         paint()
         return row
@@ -1060,8 +1139,8 @@ class MainActivity : AppCompatActivity() {
         })
         val colorRow = swatches(color) { color = it }
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0)
-            addView(input); addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(colorRow) })
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
+            addView(input); addView(colorRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val b = AlertDialog.Builder(this)
             .setTitle(if (l == null) "Новая метка" else "Метка")
@@ -1078,7 +1157,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
         if (l != null) b.setNeutralButton("Удалить") { _, _ -> store.labels.remove(l); saveLabels() }
-        b.show()
+        b.show().dangerNeutral()
     }
 
     /** Opens a chat of "Все чаты": switches to its account and clicks the chat's row in the page. */
@@ -1154,9 +1233,9 @@ class MainActivity : AppCompatActivity() {
         val items = arrayOf(
             "Ответить шаблоном",
             if (st != null) "Статус: ${st.name}" else "Статус",
-            if (at != null) "Напомнить (${remindText(at)})" else "Напомнить",
+            if (at != null) "Напоминание: ${remindText(at)}" else "Напомнить",
             if (meta.notes[key].isNullOrEmpty()) "Заметка" else "Изменить заметку",
-            if (labelsN > 0) "Метки ($labelsN)" else "Метки",
+            if (labelsN > 0) "Метки: $labelsN" else "Метки",
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, i ->
             when (i) {
@@ -1172,7 +1251,7 @@ class MainActivity : AppCompatActivity() {
     private fun statusDialog(key: String) {
         val cur = meta.chatStatus[key]
         val names = meta.statuses.map { dotted(it) }.toTypedArray()
-        val b = AlertDialog.Builder(this).setTitle("Статус")
+        val b = AlertDialog.Builder(this).setTitle("Статус · ${key.substringAfter('|')}")
         if (names.isEmpty()) b.setMessage("Статусов нет. У чата один статус, например «В работе» или «Ждёт оплату».")
         else b.setSingleChoiceItems(names, meta.statuses.indexOfFirst { it.id == cur }) { d, i ->
             meta.chatStatus[key] = meta.statuses[i].id
@@ -1196,8 +1275,8 @@ class MainActivity : AppCompatActivity() {
         })
         val colorRow = swatches(color) { color = it }
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0)
-            addView(input); addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(colorRow) })
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
+            addView(input); addView(colorRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val b = AlertDialog.Builder(this)
             .setTitle(if (s == null) "Новый статус" else "Статус")
@@ -1214,7 +1293,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
         if (s != null) b.setNeutralButton("Удалить") { _, _ -> meta.statuses.remove(s); saveMeta() }
-        b.show()
+        b.show().dangerNeutral()
     }
 
     private fun remindDialog(key: String, name: String) {
@@ -1222,16 +1301,15 @@ class MainActivity : AppCompatActivity() {
         val quick = remindQuick
         val items = (quick.map { it.first } + "Выбрать время…").toTypedArray()
         // a message would hide the list, so the time already set goes into the title
-        val b = AlertDialog.Builder(this).setTitle(if (cur != null) "Напоминание: ${remindText(cur)}" else "Напомнить о «$name»")
+        val b = AlertDialog.Builder(this).setTitle(if (cur != null) "Напоминание: ${remindText(cur)}" else "Напоминание · $name")
             .setItems(items) { _, i ->
                 if (i < quick.size) { meta.reminders[key] = quick[i].second(); saveMeta(); remindToast(key) }
                 else pickTime(key)
             }
-        if (cur != null) {
-            b.setNegativeButton("Убрать") { _, _ -> meta.reminders.remove(key); saveMeta() }
-            b.setNeutralButton("Отмена", null)
-        } else b.setNegativeButton("Отмена", null)
-        b.show()
+        // the destructive "Снять" on the left (neutral, danger colour), "Отмена" in its usual place
+        if (cur != null) b.setNeutralButton("Снять напоминание") { _, _ -> meta.reminders.remove(key); saveMeta() }
+        b.setNegativeButton("Отмена", null)
+        b.show().dangerNeutral()
     }
 
     private fun remindToast(key: String) {
@@ -1261,7 +1339,7 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(ChatMeta.NOTE_MAX))
         })
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
             addView(input)
             addView(TextView(context).apply {
                 text = "Видна только вам — в списке «Все чаты»."; textSize = 12f
@@ -1275,7 +1353,7 @@ class MainActivity : AppCompatActivity() {
                 saveMeta()
             }
         if (cur.isNotEmpty()) b.setNeutralButton("Удалить") { _, _ -> meta.notes.remove(key); saveMeta() }
-        b.setNegativeButton("Отмена", null).show()
+        b.setNegativeButton("Отмена", null).show().dangerNeutral()
         input.requestFocus()
     }
 
@@ -1283,7 +1361,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun pickTemplate(account: String?, name: String?) {
         if (meta.templates.isEmpty()) { templatesDialog(); return }
-        AlertDialog.Builder(this).setTitle(if (name != null) "Ответить «$name»" else "Вставить в открытый чат")
+        AlertDialog.Builder(this).setTitle(if (name != null) "Шаблон · $name" else "Вставить в открытый чат")
             .setItems(meta.templates.map { it.title }.toTypedArray()) { _, i -> insertTemplate(meta.templates[i].text, account, name) }
             .setNeutralButton("Изменить шаблоны…") { _, _ -> templatesDialog() }
             .setNegativeButton("Отмена", null).show()
@@ -1386,7 +1464,7 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(ChatMeta.TEMPLATE_MAX))
         })
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
             addView(titleField)
             addView(textField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
             addView(TextView(context).apply {
@@ -1405,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена") { _, _ -> templatesDialog() }
         if (t != null) b.setNeutralButton("Удалить") { _, _ -> meta.templates.remove(t); saveMeta(); templatesDialog() }
-        b.show()
+        b.show().dangerNeutral()
     }
 
     // ---------- reminders come due: a notification once for each time set, checked while Hovi Space runs ----------
@@ -1536,16 +1614,16 @@ class MainActivity : AppCompatActivity() {
         sheet.section("Темп")
         val c3 = sheet.card()
         c3.setPadding(dp(16), dp(14), dp(16), dp(14))
-        c3.addView(sheet.label("Пауза между сообщениями, секунд"))
+        c3.addView(sheet.fieldLabel("Пауза между сообщениями, с"))
         c3.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(pMin, LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(TextView(context).apply { text = "–"; setTextColor(muted); setPadding(dp(8), 0, dp(8), 0) })
             addView(pMax, LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(TextView(context).apply { text = "случайная, не меньше 10"; textSize = 12f; setTextColor(muted); setPadding(dp(10), 0, 0, 0) },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         })
-        c3.addView(sheet.label("Не больше в день с одного аккаунта").apply { setPadding(0, dp(16), 0, dp(8)) })
+        // the helper under the fields, in line with the advice of the risk warning
+        c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше 10. Советуем от 20."; textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(6), 0, 0) })
+        c3.addView(sheet.fieldLabel("Не больше в день с одного аккаунта").apply { setPadding(0, dp(16), 0, dp(8)) })
         val usedToday = store.accounts.filter { store.sentToday(it.id) > 0 }.joinToString(", ") { "${it.name} ${store.sent[it.id]}" }
         c3.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1574,15 +1652,28 @@ class MainActivity : AppCompatActivity() {
 
     /** Shown once, before the first broadcast. */
     private fun bcWarn(start: () -> Unit) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
         box.addView(TextView(this).apply {
-            text = "Правила Gem Space запрещают автоматические и массовые рассылки. Если Gem Space сочтёт рассылку спамом, он может заблокировать аккаунт без предупреждения.\n\n" +
-                "Чтобы снизить риск:\n• пишите тем, кто ждёт сообщения от вас, а не всем подряд;\n• не ставьте паузу меньше 20–30 секунд и большой дневной лимит;\n" +
-                "• меняйте текст, {имя} делает сообщения разными;\n• сначала попробуйте на одном-двух своих чатах."
             textSize = 14f
+            // bullets with a hanging indent: a wrapped line starts under the text, not under the "•"
+            val bullets = listOf(
+                "пишите тем, кто ждёт сообщения от вас, а не всем подряд;",
+                "ставьте паузу не меньше 20–30 секунд и небольшой дневной лимит;",
+                "меняйте текст, {имя} делает сообщения разными;",
+                "сначала попробуйте на одном-двух своих чатах.")
+            val indent = paint.measureText("• ").toInt()
+            val sb = android.text.SpannableStringBuilder("Правила Gem Space запрещают автоматические и массовые рассылки. Если Gem Space сочтёт рассылку спамом, он может заблокировать аккаунт без предупреждения.\n\nЧтобы снизить риск:")
+            for (b in bullets) {
+                sb.append("\n")
+                val from = sb.length
+                sb.append("• ").append(b)
+                sb.setSpan(android.text.style.LeadingMarginSpan.Standard(0, indent), from, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            text = sb
         })
-        val ok = android.widget.CheckBox(this).apply { text = "Понимаю риск. Ответственность за рассылку на мне"; setPadding(0, dp(8), 0, 0) }
-        box.addView(ok, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+        val ok = android.widget.CheckBox(this).apply { text = "Понимаю риск. Ответственность за рассылку на мне"; setPadding(dp(8), dp(8), 0, dp(8)) }
+        // the box's glyph has its own inset: pull it back so the box lines up with the text above
+        box.addView(ok, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8); marginStart = -dp(6) })
         val dlg = AlertDialog.Builder(this)
             .setTitle("Риск блокировки")
             .setView(ScrollView(this).apply { addView(box) })
@@ -1814,13 +1905,13 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
                 }
             }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.START or Gravity.TOP).apply {
-                leftMargin = dp((TILE_W + AVATAR_SIZE) / 2 - 14)
+                leftMargin = avatarRightPx() - dp(14)
                 topMargin = dp(AVATAR_TOP + AVATAR_SIZE - 16)
             })
             tile.addView(tileLabel(a.name, active), labelParams())
             // badge on the avatar's top right corner, the same place on every tile
             val n = unread[a.id] ?: 0
-            val avatarRight = (TILE_W + AVATAR_SIZE) / 2
+            val avatarRight = avatarRightPx()
             if (n > 0) {
                 tile.addView(TextView(this).apply {
                     text = if (n > 99) "99+" else n.toString()
@@ -1839,7 +1930,7 @@ class MainActivity : AppCompatActivity() {
                         setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                     }
                 }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
-                    leftMargin = dp(avatarRight - 12)
+                    leftMargin = avatarRight - dp(12)
                     topMargin = dp(AVATAR_TOP - 4)
                 })
             } else if (a.id in attention) {
@@ -1849,7 +1940,7 @@ class MainActivity : AppCompatActivity() {
                         setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                     }
                 }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply {
-                    leftMargin = dp(avatarRight - 10)
+                    leftMargin = avatarRight - dp(10)
                     topMargin = dp(AVATAR_TOP - 1)
                 })
             }
@@ -1900,16 +1991,44 @@ class MainActivity : AppCompatActivity() {
         shownPage = store.active
         if (store.accounts.isEmpty() && listOpen) { listOpen = false; listPanel.visibility = View.GONE }
         if (listOpen) listPanel.bringToFront()
+        updateLoading()
+        // the welcome screen has only the settings tile in the bar: the bar takes the page's colour, so the
+        // light theme shows no empty grey band above the white page
+        val barColor = ContextCompat.getColor(this, if (store.accounts.isEmpty()) R.color.page else R.color.bar)
+        if (shownBar != barColor) {
+            shownBar = barColor
+            appRoot.setBackgroundColor(barColor)
+            paintBars(window, barColor)
+        }
         Notifier.updateKeepAlive(this, unread.values.sum())
     }
 
+    private var shownBar = 0
+
+    /** Shows the loading line while the open account's page loads, above the page. */
+    private fun updateLoading() {
+        val id = store.active
+        val show = !listOpen && id != null && id in loadingPages && views.containsKey(id)
+        pageProgress.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) pageProgress.bringToFront()
+    }
+
     private fun accountMenu(anchor: View, a: Account) {
+        // androidx PopupMenu, styled by the theme's popupMenuStyle: card fill, R_MD corners, a hairline
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 1, 0, "Изменить")
         m.menu.add(0, 2, 1, "Перезагрузить")
         if (views.containsKey(a.id) && a.id != store.active) m.menu.add(0, 3, 2, "Усыпить сейчас")
-        // a state, shown as a tick, rather than a command that flips its wording
-        m.menu.add(0, 4, 3, "Не усыплять").apply { isCheckable = true; isChecked = a.pinned }
+        // a state, shown as the app's tick after the words (not a stock square checkbox), rather than a command
+        // that flips its wording
+        val keep = android.text.SpannableStringBuilder("Не усыплять")
+        if (a.pinned) ContextCompat.getDrawable(this, R.drawable.ic_check)?.mutate()?.let { d ->
+            d.setBounds(0, 0, dp(18), dp(18))
+            d.setTint(ContextCompat.getColor(this, R.color.accentText))
+            keep.append("   ")
+            keep.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), keep.length - 1, keep.length, 0)
+        }
+        m.menu.add(0, 4, 3, keep).setContentDescription(if (a.pinned) "Не усыплять, включено" else "Не усыплять, выключено")
         val i = store.accounts.indexOf(a)
         if (i > 0) m.menu.add(0, 5, 4, "Переместить влево")
         if (i < store.accounts.size - 1) m.menu.add(0, 6, 5, "Переместить вправо")
@@ -1960,12 +2079,12 @@ class MainActivity : AppCompatActivity() {
         }
         val sheet = Sheet()
         var color = a?.color ?: Store.COLORS[store.accounts.size % Store.COLORS.size]
-        val ava = sheet.avatar(color, a?.let { tileInitials(it.name) } ?: "+")
-        sheet.hero(ava, if (a == null) "Новый аккаунт" else "Аккаунт",
-            if (a == null) "Откроется веб-версия Gem Space, войдите так же, как в браузере" else "Название и цвет этого аккаунта")
+        val ava = sheet.avatar(color, a?.let { tileInitials(it.name) } ?: "+", round = true)
+        sheet.hero(ava, if (a == null) "Новый аккаунт" else a.name,
+            if (a == null) "Откроется веб-версия Gem Space, войдите так же, как в браузере" else "Название и цвет в панели аккаунтов")
         val card = sheet.card()
         card.setPadding(dp(16), dp(16), dp(16), dp(16))
-        card.addView(sheet.label("Название"))
+        card.addView(sheet.fieldLabel("Название"))
         val name = EditText(this).apply {
             hint = "Например, Продажи"; setText(a?.name ?: ""); textSize = 16f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -1985,7 +2104,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         card.addView(name)
-        card.addView(sheet.label("Цвет").apply { setPadding(0, dp(16), 0, dp(8)) })
+        card.addView(sheet.fieldLabel("Цвет").apply { setPadding(0, dp(16), 0, dp(8)) })
         val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun paint() {
             for (k in 0 until colors.childCount) {
@@ -2038,7 +2157,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmRemove(a: Account) {
         val sheet = Sheet()
-        sheet.hero(sheet.avatar(a.color, tileInitials(a.name)), "Удалить «${a.name}»?",
+        sheet.hero(sheet.avatar(a.color, tileInitials(a.name), round = true), "Удалить «${a.name}»?",
             "Аккаунт исчезнет из Hovi Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.")
         sheet.primary("Удалить", danger = true) { remove(a); sheet.dismiss() }
         sheet.ghost("Отмена") { sheet.dismiss() }
@@ -2086,7 +2205,7 @@ class MainActivity : AppCompatActivity() {
             addView(value, LinearLayout.LayoutParams(dp(30), dp(44)))
             addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
         }
-        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Загружено одновременно", "Открытый и «Не усыплять» не считаются", stepper)
+        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в памяти", "Открытый и «Не усыплять» не считаются", stepper)
         fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
             for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
         sleepOn.setOnCheckedChangeListener { _, _ -> syncMax() }
@@ -2166,9 +2285,19 @@ class MainActivity : AppCompatActivity() {
                 }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginEnd = -dp(14) })
             val root = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            root.addView(ScrollView(this@MainActivity).apply { isFillViewport = true; addView(col) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            val scroll = ScrollView(this@MainActivity).apply { isFillViewport = true; addView(col) }
+            root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            // a hairline over the sticky footer while content still scrolls under it, so the list reads as
+            // scrolling on rather than cut off; INVISIBLE (not GONE) keeps the layout still
+            val footLine = View(this@MainActivity).apply { setBackgroundColor(line); visibility = View.INVISIBLE }
+            root.addView(footLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
             root.addView(foot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            fun syncLine() {
+                val v = if (foot.visibility == View.VISIBLE && scroll.canScrollVertically(1)) View.VISIBLE else View.INVISIBLE
+                if (footLine.visibility != v) footLine.visibility = v
+            }
+            scroll.setOnScrollChangeListener { _, _, _, _, _ -> syncLine() }
+            scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLine() }
             ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
                 val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
                 v.setPadding(b.left, b.top, b.right, b.bottom); insets
@@ -2178,9 +2307,10 @@ class MainActivity : AppCompatActivity() {
             paintBars(dialog.window, page)
         }
 
-        fun avatar(color: Int, text: String) = TextView(this@MainActivity).apply {
+        /** The hero's 72dp tile: round for an account (as in the strip), a rounded square for an icon. */
+        fun avatar(color: Int, text: String, round: Boolean = false) = TextView(this@MainActivity).apply {
             this.text = text; textSize = 26f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(color) }
+            background = GradientDrawable().apply { if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(22).toFloat(); setColor(color) }
         }
 
         fun hero(icon: View, title: String, sub: String) {
@@ -2203,6 +2333,11 @@ class MainActivity : AppCompatActivity() {
 
         fun label(t: String) = TextView(this@MainActivity).apply {
             text = t.uppercase(); textSize = 12f; typeface = fontHeavy; letterSpacing = 0.04f; setTextColor(muted); setPadding(0, 0, 0, dp(8))
+        }
+
+        /** A field's label inside a card: sentence case, so it does not stack a second caps overline under section(). */
+        fun fieldLabel(t: String) = TextView(this@MainActivity).apply {
+            text = t; textSize = 14f; typeface = fontHeavy; setTextColor(fg); setPadding(0, 0, 0, dp(8))
         }
 
         fun card(): LinearLayout = LinearLayout(this@MainActivity).apply {
@@ -2233,6 +2368,14 @@ class MainActivity : AppCompatActivity() {
 
         fun toggle(card: LinearLayout, icon: Int, title: String, sub: String?, on: Boolean): androidx.appcompat.widget.SwitchCompat {
             val sw = androidx.appcompat.widget.SwitchCompat(this@MainActivity).apply {
+                // the thumb sits inside a filled 56x28 track (not the old overhanging disc), so on the white
+                // card the control is outlined by its track in both states
+                thumbDrawable = android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(dp(20), dp(20))
+                }, dp(4))
+                trackDrawable = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat(); setColor(Color.WHITE); setSize(dp(56), dp(28))
+                }
                 isChecked = on
                 thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
                 // the default SRC_IN keeps the track's rounded shape; the off track is 3:1 on the card
@@ -2254,7 +2397,7 @@ class MainActivity : AppCompatActivity() {
             val b = TextView(this@MainActivity).apply {
                 text = t; textSize = 16f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
                 background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(if (danger) Color.parseColor("#E53935") else accent) }
-                elevation = dp(6).toFloat()
+                // flat like the cards: a shadow here was clipped by the column's padding into a hard grey band
                 setOnClickListener { onClick() }
             }
             if (sticky) foot.visibility = View.VISIBLE
@@ -2356,6 +2499,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 val host = url?.let { Uri.parse(it).host }.orEmpty()
                 if (host == "gemspace.com" || host.endsWith(".gemspace.com")) pageReady += id
+                loadingPages -= id; updateLoading()
             }
 
             // All WebViews of the app share one page process. When Android kills it for memory (many awake
@@ -2368,6 +2512,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageReady -= id
+                loadingPages += id; updateLoading()
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(injectJs, null)
             }
         }
@@ -2416,6 +2561,8 @@ class MainActivity : AppCompatActivity() {
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             download(id, url, userAgent, contentDisposition, mimeType)
         }
+        // the page colour, not black, until Gem Space draws
+        wv.setBackgroundColor(ContextCompat.getColor(this, R.color.page))
         pages.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         views[id] = wv
         wv.loadUrl(if (demo) "file:///android_asset/chat.html?phone" else GEM_URL)
@@ -2595,6 +2742,8 @@ class MainActivity : AppCompatActivity() {
 
         // geometry of the bar tiles, dp
         private const val TILE_W = 62
+        private const val UI_PREFS = "ui"
+        private const val TIP_LONG_PRESS = "tipLongPress"
         private const val TILE_H = 66
         private const val AVATAR_SIZE = 44
         private const val AVATAR_TOP = 5
