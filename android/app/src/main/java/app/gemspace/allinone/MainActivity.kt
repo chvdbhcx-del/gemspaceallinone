@@ -1287,6 +1287,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun remindCheck() {
+        if (demo) return // no heads-up notifications over the screenshots
         val now = System.currentTimeMillis()
         for (key in meta.due(told, now)) {
             val at = meta.reminders[key] ?: continue
