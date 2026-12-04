@@ -9,6 +9,7 @@ const COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a'
 const COLOR_NAMES = ['Голубой', 'Бирюзовый', 'Фиолетовый', 'Красный', 'Оранжевый', 'Зелёный', 'Розовый', 'Коричневый'];
 let state = { accounts: [], active: null, settings: {}, total_unread: 0 };
 let overlayKind = null; // null | 'welcome' | 'add' | 'edit' | 'remove' | 'settings' | 'update' | 'label' | 'broadcast' | one of CRM_KINDS
+let saveOnDismiss = null; // set by the settings sheet: × and Esc keep its unsaved changes instead of dropping them
 const CRM_KINDS = new Set(['note', 'remind', 'status', 'templates', 'template', 'notice']); // crm.js
 let panelOpen = false; // the chat list column next to the rail
 let chatQuery = '';
@@ -23,6 +24,9 @@ let feedShown = 0;
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Russian typesetting: a short preposition or conjunction stays with the next word, a quoted name is not split
+const nb = (s) => String(s).replace(/(?<=^|[\s(«])(в|во|с|со|и|а|к|ко|о|об|у|на|по|не|из|за|до|от|для|без)\s(?=\S)/giu, '$1\u00a0').replace(/«[^»]{1,24}»/g, (q) => q.replace(/ /g, '\u00a0'));
 
 function initials(name) {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -55,13 +59,15 @@ function renderRail() {
         if (idx >= 0) accountMenu(state.accounts[idx], idx);
       };
     }
-    if (tiles.children[i + 1] !== b) tiles.insertBefore(b, tiles.children[i + 1] || null); // child 0 is the indicator
-    b.className = 'tile' + (a.id === state.active ? ' active' : '') + (a.awake ? '' : ' sleeping');
+    if (tiles.children[i] !== b) tiles.insertBefore(b, tiles.children[i] || null);
+    // while "Все чаты" is open the feed tile is the selected one, not the account behind it
+    b.className = 'tile' + (a.id === state.active && !panelOpen ? ' active' : '') + (a.awake ? '' : ' sleeping');
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${a.proxy}` : '');
     b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
     const ava = b.querySelector('.ava');
     ava.style.background = a.color || COLORS[0];
+    ava.style.color = inkOn(a.color || COLORS[0]); // the same letter colour as the account dot
     ava.textContent = initials(a.name);
     b.querySelector('.lbl').textContent = a.name;
     b.querySelectorAll('.badge, .dot, .moon, .pin').forEach((x) => x.remove());
@@ -78,12 +84,13 @@ function renderRail() {
     if (!a.awake) b.insertAdjacentHTML('beforeend', `<span class="moon" title="спит">${MOON_SVG}</span>`);
     if (a.pinned) b.insertAdjacentHTML('beforeend', `<span class="pin" title="не усыпляется">${PIN_SVG}</span>`);
   });
-  moveIndicator();
+  tiles.classList.toggle('scrolls', tiles.scrollHeight > tiles.clientHeight + 1);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
   $('#feed').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
+  moveIndicator(); // after renderFeedButton, which marks the feed tile active
 }
 
 function renderUpdateButton() {
@@ -92,14 +99,10 @@ function renderUpdateButton() {
   if (state.update) b.title = `Доступна версия ${state.update.version}. Нажмите, чтобы обновить`;
 }
 
-function unreadChats() {
-  const lists = state.chats || {};
-  return state.accounts.reduce((n, a) => n + (lists[a.id] || []).filter((c) => c.unread).length, 0);
-}
-
 function renderFeedButton() {
   const b = $('#feed');
-  const n = unreadChats() || (state.feed || []).length;
+  // unread messages, the same unit as the account badges below it (the per-chat count is on the «Непрочитанные» chip)
+  const n = state.total_unread || state.accounts.reduce((s, a) => s + (a.unread || 0), 0);
   b.classList.toggle('active', panelOpen);
   b.querySelectorAll('.badge').forEach((x) => x.remove());
   if (n > 0) {
@@ -136,6 +139,16 @@ function segPill(seg) {
   const on = seg.querySelector('.on'); const pill = seg.querySelector('.seg-pill');
   if (on && pill) { pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`; }
 }
+// a segmented control is one Tab stop (the selected button); ←/→ move to the neighbour and select it
+function segArrows(seg) {
+  seg.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const bs = [...seg.querySelectorAll('button')]; const i = bs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const n = bs[(i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length];
+    e.preventDefault(); n.focus(); n.click();
+  });
+}
 
 // Rough time of a chat's last message from the label Gem Space shows ("18:05", "Вчера", "Пн", "23.11.2026"),
 // only to merge the lists of several accounts in order.
@@ -167,6 +180,37 @@ function chatTime(label) {
 const CHAT_COLORS = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
 const chatColor = (n) => { let h = 0; for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0; return CHAT_COLORS[h % CHAT_COLORS.length]; };
 const chatIni = (n) => initials(n.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim() || n);
+// the account dot on an avatar: dark or white letter, whichever reads better on the account colour,
+// and two letters when another account starts with the same one (Продажи / Поддержка: Пр / По)
+function inkOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if (!m) return '#fff';
+  const lin = (i) => { const c = parseInt(m[1].slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+  return L > 0.2 ? '#18181b' : '#fff'; // above 0.2 the dark letter has the higher contrast
+}
+function accMark(a) {
+  const n = String(a.name).replace(/[^\p{L}\p{N}]/gu, '') || '?';
+  const twin = state.accounts.some((o) => o.id !== a.id && String(o.name).replace(/[^\p{L}\p{N}]/gu, '')[0]?.toLowerCase() === n[0].toLowerCase());
+  return twin && n.length > 1 ? n[0].toUpperCase() + n[1].toLowerCase() : n[0].toUpperCase();
+}
+const accDot = (a) => { const t = accMark(a); return `<i class="acc-dot${t.length > 1 ? ' two' : ''}" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(t)}</i>`; };
+// search matches in a row, so it is clear why the row is there
+function hl(text, q) {
+  const s = String(text);
+  if (!q) return esc(s);
+  const low = s.toLowerCase(); let out = ''; let i = 0; let j;
+  while ((j = low.indexOf(q, i)) !== -1) { out += esc(s.slice(i, j)) + '<mark>' + esc(s.slice(j, j + q.length)) + '</mark>'; i = j + q.length; }
+  return out + esc(s.slice(i));
+}
+// the filter chips scroll sideways with the ordinary mouse wheel; the fade shows only while more is to the right
+function chipsEdge(redrawn) {
+  const c = $('#feed-chips'); const on = redrawn === true && c.querySelector('.chip.on');
+  // the chosen filter stays in view after a redraw
+  if (on && (on.offsetLeft < c.scrollLeft || on.offsetLeft + on.offsetWidth > c.scrollLeft + c.clientWidth)) c.scrollLeft = on.offsetLeft - 8;
+  c.classList.toggle('more-r', c.scrollLeft + c.clientWidth < c.scrollWidth - 1);
+}
+let rclickTipShown = (() => { try { return localStorage.getItem('gs-tip-rclick') === '1'; } catch (e) { return false; } })();
 
 function renderChats() {
   const box = $('#feed-list');
@@ -209,9 +253,21 @@ function renderChats() {
     if (c.dataset.s) c.oncontextmenu = (e) => { e.preventDefault(); statusMenu(c.dataset.s); };
   });
   $('#feed-clear').hidden = true;
-  const missing = state.accounts.filter((a) => !(lists[a.id] || []).length).map((a) => a.name).join(', ');
-  $('#feed-note').textContent = (missing ? `Пока без списка: ${missing}${missing.endsWith('.') ? '' : '.'} Их чаты появятся, когда аккаунт загрузится. ` : '')
-    + 'Правый клик по чату: шаблон, статус, напоминание, заметка и метки, они видны только вам. Список берётся со страниц Gem Space и никуда не отправляется.';
+  chipsEdge(true);
+  // one line that asks for an action: sleeping accounts have no list until opened (their names open them);
+  // the right-click tip shows once, with a ×
+  const missing = state.accounts.filter((a) => !(lists[a.id] || []).length);
+  const asleep = missing.filter((a) => a.awake === false);
+  const loading = missing.filter((a) => a.awake !== false);
+  const names = (as) => as.map((a) => `<button type="button" class="fn-link" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join(', ');
+  const note = $('#feed-note');
+  note.innerHTML = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${names(asleep)}&nbsp;— откройте, чтобы загрузить чаты</span>` : '')
+    + (loading.length ? `<span class="fn-miss">Загружаются: ${names(loading)}</span>` : '')
+    + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></span>');
+  note.hidden = !note.childElementCount;
+  note.querySelectorAll('.fn-link').forEach((b) => { b.onclick = () => invoke('switch_account', { id: b.dataset.id }).catch(alertErr); });
+  const x = note.querySelector('.fn-x');
+  if (x) x.onclick = () => { rclickTipShown = true; try { localStorage.setItem('gs-tip-rclick', '1'); } catch (e) {} renderFeed(); };
   const q = chatQuery.trim().toLowerCase();
   const keyOf = (r) => r.account + '|' + r.name;
   rows = rows.filter((r) => (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
@@ -223,9 +279,11 @@ function renderChats() {
   if (!rows.length) {
     const narrowed = labelFilter || statusFilter || remindOnly;
     box.innerHTML = q || chatUnreadOnly || narrowed
-      ? `<div class="feed-empty"><b>${q ? 'Ничего не найдено' : chatUnreadOnly ? (narrowed ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : 'С этой меткой чатов нет'}</b>${narrowed && !q && !chatUnreadOnly ? '<span>Ставится правым кликом по чату.</span>' : ''}</div>`
+      ? (q ? `<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" id="q-reset">Сбросить поиск</button></div>`
+        : `<div class="feed-empty"><b>${chatUnreadOnly ? (narrowed ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : 'С этой меткой чатов нет'}</b>${narrowed && !chatUnreadOnly ? '<span>Ставится правым кликом по чату.</span>' : ''}</div>`)
       : `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <b>Список чатов ещё не загрузился</b><span>Он появится, когда откроются страницы аккаунтов. Если его нет и после входа, значит Gem Space поменял страницу: сохраните «Отчёт о входе» в настройках и пришлите его.</span></div>`;
+    const qr = $('#q-reset'); if (qr) qr.onclick = clearQuery;
     return;
   }
   box.innerHTML = rows.map((c) => {
@@ -236,9 +294,9 @@ function renderChats() {
     const ava = c.avatar ? `<span class="cav img"><img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
       : `<span class="cav" style="background:${chatColor(c.name)}">${esc(ci)}</span>`;
     return `<button class="gs-row${fresh ? ' new' : ''}${c.unread ? ' unread' : ''}${selectedChat === key ? ' selected' : ''}" data-a="${esc(c.account)}" data-n="${esc(c.name)}" title="${esc(c.name)} · ${esc(a.name)}${esc(metaTitle(key))}">
-      <span class="cav-wrap">${ava}<i class="acc-dot" style="background:${esc(a.color)}">${esc(initials(a.name).slice(0, 1))}</i></span>
-      <span class="gs-main"><span class="gs-top"><span class="gs-name">${esc(c.name)}</span>${tagsHtml(c.account, c.name)}${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span>
-      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${esc(c.preview || (c.unread ? 'Новое сообщение' : ''))}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span></button>`;
+      <span class="cav-wrap">${ava}${accDot(a)}</span>
+      <span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span>${tagsHtml(c.account, c.name)}<span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
+      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span></button>`;
   }).join('');
   rows.forEach((c) => chatSeen.add(c.account + '|' + c.name));
   box.querySelectorAll('.cav.img img').forEach((im) => { im.onerror = () => { const sp = im.parentNode; sp.classList.remove('img'); sp.style.background = chatColor(sp.closest('.gs-row').dataset.n); sp.textContent = im.dataset.i; }; });
@@ -289,7 +347,8 @@ function renderFeed() {
   if (!box) return;
   $('#p-q').parentNode.hidden = feedTab !== 'all';
   if (feedTab === 'all') { renderChats(); return; }
-  $('#feed-note').textContent = 'Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.';
+  $('#feed-note').hidden = false;
+  $('#feed-note').textContent = nb('Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
@@ -299,6 +358,10 @@ function renderFeed() {
   $('#feed-chips').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { feedFilter = c.dataset.a || null; renderFeed(); }; });
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
   $('#feed-clear').hidden = !items.length;
+  const fa = feedFilter && accounts.get(feedFilter);
+  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить';
+  $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» из ленты. В чатах они останутся` : 'Убрать все сообщения из ленты. В чатах они останутся';
+  chipsEdge(true);
   if (!rows.length) {
     box.innerHTML = `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 12h-4a3 3 0 0 1-6 0H5V5h14z"/></svg>
       <b>Новых сообщений нет</b><span>Здесь появятся сообщения всех аккаунтов, как только придут.</span></div>`;
@@ -307,10 +370,11 @@ function renderFeed() {
   box.innerHTML = rows.map((i) => {
     const a = accounts.get(i.account);
     const fresh = !feedSeen.has(i.key);
+    const who = i.title || a.name;
     return `<button class="feed-row${fresh ? ' new' : ''}" data-key="${i.key}">
-      <span class="ava" style="background:${esc(a.color)}">${esc(initials(a.name))}</span>
-      <span class="fr-main"><span class="fr-top"><span class="fr-acc">${esc(a.name)}</span><span class="fr-time">${esc(when(i.time))}</span></span>
-      <span class="fr-title">${esc(i.title || a.name)}</span>${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
+      <span class="cav-wrap"><span class="cav" style="background:${chatColor(who)}">${esc(chatIni(who))}</span>${accDot(a)}</span>
+      <span class="fr-main"><span class="fr-top"><span class="fr-title">${esc(who)}</span><span class="fr-meta"><span class="fr-acc">${esc(a.name)}</span> · <span class="fr-time">${esc(when(i.time))}</span></span></span>
+      ${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
   }).join('');
   rows.forEach((i) => feedSeen.add(i.key));
   box.querySelectorAll('.feed-row').forEach((r) => {
@@ -322,9 +386,15 @@ function renderFeed() {
 
 function moveIndicator() {
   const ind = $('#indicator');
-  const active = $('#tiles .tile.active');
-  if (!active) { ind.style.opacity = '0'; return; }
-  ind.style.transform = `translateY(${active.offsetTop + (active.offsetHeight - 28) / 2}px)`;
+  const active = $('#feed.active, #tiles .tile.active');
+  if (!active || active.hidden) { ind.style.opacity = '0'; return; }
+  const rail = $('#rail').getBoundingClientRect();
+  const r = active.getBoundingClientRect();
+  // a tile scrolled out of the account list gets no bar
+  const list = $('#tiles').getBoundingClientRect();
+  const mid = r.top + r.height / 2;
+  if (active.id !== 'feed' && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
+  ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
   ind.style.opacity = '1';
 }
 
@@ -349,6 +419,17 @@ async function accountMenu(a, i) {
 
 function alertErr(e) {
   const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
+  // a bad proxy address is shown under the proxy field itself, with the card opened if it was folded
+  const proxy = overlayKind && $('#f-proxy');
+  if (proxy && /прокси/i.test(msg)) {
+    const more = proxy.closest('details');
+    if (more) more.open = true;
+    const hint = $('#f-proxy-hint');
+    proxy.setAttribute('aria-invalid', 'true');
+    if (hint) { hint.textContent = msg; hint.classList.add('bad'); }
+    proxy.focus();
+    return;
+  }
   if (overlayKind) {
     const el = $('.err');
     if (el) { el.textContent = msg; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); return; }
@@ -368,15 +449,20 @@ const TEXT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2
 const LAYERS_PATH = 'M12 16.5 4.6 10.8 3 12l9 7 9-7-1.6-1.2zM12 14l9-7-9-7-9 7z';
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
+const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
 const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-9 3h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z';
 const SIZE_PATH = 'M9 4v3h5v12h3V7h5V4zm-6 8h3v7h3v-7h3V9H3z';
 const SCALES = [80, 90, 100, 110, 125, 150];
 const GEAR_PATH = 'M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z';
 const REPORT_PATH = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM8 13h8v2H8zm0 4h8v2H8zm0-8h3v2H8z';
+const CHECK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.4 14.2L6.4 12l1.4-1.4 2.8 2.8 5.6-5.6 1.4 1.4z';
+const INFO_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z';
 const UPDATE_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.6-2.6L17 12l-5 5-5-5 1.4-1.4 2.6 2.6z';
 const TAG_PATH = 'M21.4 11.6 12.4 2.6A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8zM6.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z';
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+// the stroked plus of the rail's add button, on the hero of a new account before it has a name
+const PLUS_SVG = '<svg class="af-plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 // Colors and the name drive the big avatar on top, so the tile is seen before it is made.
 function wireColors(root) {
@@ -385,30 +471,31 @@ function wireColors(root) {
     s.onclick = () => {
       root.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
       s.classList.add('on'); s.setAttribute('aria-pressed', 'true');
-      if (ava) { ava.style.background = s.dataset.c; ava.classList.remove('bump'); void ava.offsetWidth; ava.classList.add('bump'); }
+      if (ava) { ava.style.background = s.dataset.c; ava.style.color = inkOn(s.dataset.c); ava.classList.remove('bump'); void ava.offsetWidth; ava.classList.add('bump'); }
     };
   });
   const name = root.querySelector('#f-name');
-  if (name && ava) name.addEventListener('input', () => { ava.textContent = name.value.trim() ? initials(name.value) : '+'; });
+  if (name && ava) name.addEventListener('input', () => { if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
+const PROXY_HINT = 'SOCKS5 или HTTP. Прокси с паролем пока не поддерживаются.';
 function accountForm(a) {
   const color = a ? a.color : COLORS[state.accounts.length % COLORS.length];
   return `<div class="acc-form">
     <div class="af-hero">
-      <span class="af-ava" id="af-ava" style="background:${esc(color)}">${a ? esc(initials(a.name)) : '+'}</span>
-      <h1>${a ? 'Аккаунт' : 'Новый аккаунт'}</h1>
-      <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space, войдите так же, как в браузере'}</p>
+      <span class="af-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${a ? esc(initials(a.name)) : PLUS_SVG}</span>
+      <h1>${a ? esc(a.name) : 'Новый аккаунт'}</h1>
+      <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space&nbsp;— войдите так же, как в браузере.'}</p>
     </div>
     <div class="af-card">
       <label class="af-field"><span>Название</span>
-        <input type="text" id="f-name" maxlength="40" value="${esc(a ? a.name : '')}" placeholder="Например, Продажи или +7 900…"></label>
+        <input type="text" id="f-name" maxlength="40" value="${esc(a ? a.name : '')}" placeholder="Например, Продажи. Можно оставить пустым"></label>
       <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
     </div>
     <details class="af-card af-more"${a && a.proxy ? ' open' : ''}>
-      <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>Необязательно. С ним аккаунт выходит в сеть только через этот адрес</small></span><span class="af-chev"></span></summary>
+      <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
       <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://1.2.3.4:1080 или http://1.2.3.4:8080">
-      <div class="hint">SOCKS5 или HTTP. Прокси с логином и паролем WebView2 не поддерживает.</div>
+      <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
       <input type="checkbox" id="f-pin" ${a.pinned ? 'checked' : ''}><span class="switch"></span></label>` : ''}
@@ -425,6 +512,17 @@ function submitOnEnter(root) {
   });
 }
 
+// typing in the proxy field takes back its error
+function wireProxy(root) {
+  const proxy = root.querySelector('#f-proxy');
+  const hint = root.querySelector('#f-proxy-hint');
+  if (proxy) proxy.addEventListener('input', () => {
+    if (proxy.getAttribute('aria-invalid') !== 'true') return;
+    proxy.removeAttribute('aria-invalid');
+    if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad'); }
+  });
+}
+
 function formValues() {
   const on = document.querySelector('.swatch.on');
   return {
@@ -435,17 +533,27 @@ function formValues() {
   };
 }
 
+// the control that opened the sheet gets the focus back when it closes (a sheet opened from a sheet keeps the first one)
+let overlayOpener = null;
+const FIELD_SEL = 'input:not([type=checkbox]):not([type=radio]):not([type=number]):not(:disabled), textarea:not(:disabled)';
 async function openOverlay(kind, a) {
+  if ($('#overlay').hidden) {
+    const f = document.activeElement;
+    overlayOpener = f && f !== document.body && !$('#overlay').contains(f) ? f : null;
+  }
   overlayKind = kind;
+  saveOnDismiss = null;
   await invoke('set_overlay', { open: true });
   $('#overlay').hidden = false;
+  // the rail and the panel stay visible under the sheet but leave the Tab order
+  $('#rail').inert = true; $('#panel').inert = true;
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
   $('#overlay').classList.toggle('form-mode', kind !== 'welcome');
   const body = $('#ov-body');
   $('#ov-close').hidden = kind === 'welcome';
   if (kind === 'welcome') {
     $('#ov-title').textContent = '';
-    const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${text}</span></div>`;
+    const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${nb(text)}</span></div>`;
     body.innerHTML = `<div class="welcome">
       <div class="w-logo"><img src="logo.png" alt=""></div>
       <h1>Hovi Space</h1>
@@ -458,7 +566,7 @@ async function openOverlay(kind, a) {
       </div>
       <button class="btn primary big" id="w-add">Добавить первый аккаунт</button>
       <button class="btn ghost" id="w-restore">Восстановить из резервной копии</button>
-      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой же, как в браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
+      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой&nbsp;же, как в&nbsp;браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
     </div>`;
     $('#w-add').onclick = () => openOverlay('add');
     $('#w-restore').onclick = async () => {
@@ -473,16 +581,17 @@ async function openOverlay(kind, a) {
     bcForm(body);
   } else if (CRM_KINDS.has(kind)) {
     crmOverlay(kind, body, a); // binds its own buttons, Отмена included
+    focusSheet();
     return;
   } else if (kind === 'label') {
     const l = a && a.label;
     const color = l ? l.color : COLORS[(state.labels || []).length % COLORS.length];
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)}">${icon(TAG_PATH)}</span>
-        <h1>${l ? 'Метка' : 'Новая метка'}</h1><p>Метки видны только вам, в этом окне. По ним можно отфильтровать «Все чаты».</p></div>
+      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${icon(TAG_PATH)}</span>
+        <h1>${l ? 'Метка' : 'Новая метка'}</h1><p>Метки видны только вам. По ним можно отфильтровать список «Все чаты».</p></div>
       <div class="af-card">
-        <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(l ? l.name : '')}" placeholder="Например, Клиенты или Ждут оплату"></label>
+        <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(l ? l.name : '')}" placeholder="Например, Опт или Постоянные"></label>
         <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
       </div>
       <div class="err"></div>
@@ -491,7 +600,7 @@ async function openOverlay(kind, a) {
     body.querySelectorAll('.swatch').forEach((sw) => {
       sw.onclick = () => {
         body.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
-        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c;
+        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c; $('#af-ava').style.color = inkOn(sw.dataset.c);
       };
     });
     $('#f-name').focus();
@@ -517,6 +626,7 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     body.innerHTML = accountForm(null);
     wireColors(body);
+    wireProxy(body);
     $('#f-name').focus();
     $('#f-ok').onclick = async () => {
       const v = formValues();
@@ -529,25 +639,36 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     body.innerHTML = accountForm(a);
     wireColors(body);
+    wireProxy(body);
     $('#f-ok').onclick = async () => {
       const v = formValues();
+      $('#f-ok').disabled = true;
       try {
         const restart = await invoke('update_account', { id: a.id, ...v });
         if (restart) {
-          $('.err').textContent = 'Новый прокси заработает после перезапуска Hovi Space: нажмите «Выйти» в меню значка в трее и откройте Hovi Space снова.';
+          // already saved: a neutral note, the fields locked and no «Отмена» that looks like an undo
+          const form = body.querySelector('.acc-form');
+          form.querySelectorAll('input, .swatch').forEach((x) => { x.disabled = true; });
+          form.querySelectorAll('.af-more summary').forEach((x) => { x.inert = true; });
+          $('.err').textContent = '';
+          $('.err').insertAdjacentHTML('beforebegin', `<div class="af-card af-note" role="status"><span class="af-ic">${icon(INFO_PATH)}</span>
+            <span>Сохранено. Новый прокси заработает после перезапуска: «Выйти» в меню значка в трее, затем откройте Hovi Space снова.</span></div>`);
+          $('#f-cancel').hidden = true;
           $('#f-ok').textContent = 'Готово';
           $('#f-ok').onclick = () => closeOverlay();
+          $('#f-ok').disabled = false;
+          $('#f-ok').focus();
           return;
         }
         closeOverlay();
-      } catch (e) { alertErr(e); }
+      } catch (e) { $('#f-ok').disabled = false; alertErr(e); }
     };
     submitOnEnter(body);
   } else if (kind === 'remove') {
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava" style="background:${esc(a.color)}">${esc(initials(a.name))}</span>
-        <h1>Удалить «${esc(a.name)}»?</h1>
+      <div class="af-hero"><span class="af-ava" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(initials(a.name))}</span>
+        <h1>Удалить аккаунт «${esc(String(a.name).replace(/«/g, '„').replace(/»/g, '“'))}»?</h1>
         <p>Аккаунт исчезнет из Hovi Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
       <div class="err"></div>
       <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
@@ -562,15 +683,15 @@ async function openOverlay(kind, a) {
     const notes = u && u.notes && !/^\s*(gemspace|hovi space)\s+v?[\d.]+\s*$/i.test(u.notes) ? u.notes : '';
     body.innerHTML = u ? `<div class="acc-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(UPDATE_PATH)}</span>
-        <h1>Версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hovi Space скачает обновление, проверит подпись, установит его и перезапустится. Аккаунты и входы сохранятся.</p></div>
+        <h1>Доступна версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hovi Space скачает и установит обновление, затем перезапустится. Аккаунты и входы сохранятся.</p></div>
       ${notes ? `<div class="af-card notes">${esc(notes)}</div>` : ''}
       <div class="progress" hidden><span></span></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Обновить сейчас</button>
       <button class="btn ghost wide" id="f-cancel">Позже</button></div>`
-      : `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava">${icon(UPDATE_PATH)}</span>
+      : `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava ok">${icon(CHECK_PATH)}</span>
         <h1>Обновлений нет</h1><p>У вас последняя версия Hovi Space ${esc(state.version || '')}.</p></div>
-        <button class="btn ghost wide" id="f-cancel">Закрыть</button></div>`;
+        <button class="btn primary big wide" id="f-cancel">Понятно</button></div>`;
     if (u) {
       $('#f-ok').onclick = async () => {
         $('#f-ok').disabled = true; $('#f-cancel').disabled = true;
@@ -585,14 +706,14 @@ async function openOverlay(kind, a) {
   } else if (kind === 'settings') {
     const s = state.settings;
     $('#ov-title').textContent = '';
-    const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${text}</small>` : ''}</span>
+    const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
     const key = (k, text) => `<div class="key-row"><span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('<i>+</i>')}</span><span>${text}</span></div>`;
     body.innerHTML = `<div class="acc-form settings-form">
       <div class="af-hero">
         <span class="af-ava set-ava">${icon(GEAR_PATH)}</span>
         <h1>Настройки</h1>
-        <p>Hovi Space ${esc(state.version || '')}. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет.</p>
+        <p>Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
       </div>
       <div class="set-label">Уведомления</div>
       <div class="af-card set-card">
@@ -601,32 +722,33 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Память</div>
       <div class="af-card set-card">
-        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
-        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Открытый и «Не усыплять» не считаются</small></span>
+        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно неоткрытые аккаунты выгружаются из памяти')}
+        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
           <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
-        ${row(REFRESH_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'По очереди ненадолго будит их, чтобы обновить счётчики и сообщить о новых сообщениях')}
+        ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
       </div>
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
-        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Крестик прячет окно, уведомления продолжают приходить')}
+        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
-          <div class="seg" id="s-scale">${SCALES.map((v) => `<button type="button" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
+          <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Аккаунты, настройки, метки и шаблоны</b><small id="s-backup-res">Аккаунты с прокси и порядком, метки, статусы, заметки, напоминания и шаблоны. Входы в файл не попадают: на новом компьютере в аккаунты нужно войти заново</small></span></div>
+        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">${nb('Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново')}</small></span></div>
         <div class="set-row set-btns"><button class="btn small" id="s-export">Сохранить в файл</button><button class="btn small" id="s-import">Восстановить из файла</button></div>
       </div>
-      <div class="set-label">Вход не проходит?</div>
+      <div class="set-label">Диагностика</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">Попробуйте войти в аккаунт, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки</small></span>
-          <button class="btn small" id="s-report">Сохранить</button></div>
+        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">${nb('Если вход не проходит: попробуйте войти, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки')}</small></span>
+          <button class="btn small" id="s-report">Сохранить отчёт</button></div>
       </div>
       <div class="set-label">Обновления</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Проверяются сами раз в несколько часов</small></span>
+        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hovi Space проверяет обновления автоматически каждые несколько часов</small></span>
           <button class="btn small" id="s-check">Проверить</button></div>
       </div>
+      <div class="set-label">Клавиатура</div>
       <details class="af-card af-more">
         <summary><span class="af-ic">${icon(KEYS_PATH)}</span><span class="af-txt"><b>Горячие клавиши</b><small>Переключение аккаунтов с клавиатуры</small></span><span class="af-chev"></span></summary>
         <div class="keys-list">
@@ -638,42 +760,65 @@ async function openOverlay(kind, a) {
         </div>
       </details>
       <div class="err"></div>
-      <button class="btn primary big wide" id="f-ok">Сохранить</button>
-      <button class="btn ghost wide" id="f-cancel">Отмена</button>
+      <div class="set-footer"><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
     const seg = $('#s-scale');
     const movePill = () => segPill(seg);
+    const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
     seg.querySelectorAll('button').forEach((btn) => {
-      btn.onclick = () => { seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); movePill(); };
+      btn.onclick = () => { seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill(); };
     });
+    segSync(); segArrows(seg);
     requestAnimationFrame(movePill);
     const max = $('#s-max');
+    const OFF_HINT = 'Работает при включённом спящем режиме';
     const syncMax = () => {
-      $('#s-max-row').classList.toggle('off', !$('#s-sleep').checked);
-      $('#s-patrol').closest('.set-row').classList.toggle('off', !$('#s-sleep').checked);
+      const off = !$('#s-sleep').checked;
+      [$('#s-max-row'), $('#s-patrol').closest('.set-row')].forEach((r) => {
+        r.classList.toggle('off', off);
+        const sm = r.querySelector('small');
+        if (!sm.dataset.on) sm.dataset.on = sm.textContent;
+        sm.textContent = off ? OFF_HINT : sm.dataset.on;
+      });
+      // dimmed rows are off for the keyboard too, not only for the mouse
+      max.disabled = off; $('#s-patrol').disabled = off;
+      syncSteps();
     };
-    $('#s-sleep').addEventListener('change', syncMax); syncMax();
-    body.querySelectorAll('.stepper button').forEach((btn) => {
+    const clampMax = () => Math.max(1, Math.min(60, parseInt(max.value, 10) || 8));
+    const steps = body.querySelectorAll('.stepper button');
+    const syncSteps = () => { const v = clampMax(); const off = !$('#s-sleep').checked; steps.forEach((b) => { b.disabled = off || (Number(b.dataset.d) < 0 ? v <= 1 : v >= 60); }); };
+    steps.forEach((btn) => {
       btn.onclick = () => {
-        max.value = Math.max(1, Math.min(60, (parseInt(max.value, 10) || 8) + Number(btn.dataset.d)));
+        max.value = Math.max(1, Math.min(60, clampMax() + Number(btn.dataset.d)));
         max.classList.remove('bump'); void max.offsetWidth; max.classList.add('bump');
+        syncSteps();
       };
     });
-    $('#f-ok').onclick = async () => {
-      const settings = {
-        ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
-        notifications: $('#s-notif').checked,
-        notify_preview: $('#s-preview').checked,
-        sleep_enabled: $('#s-sleep').checked,
-        max_awake: Math.max(1, Math.min(60, parseInt($('#s-max').value, 10) || 8)),
-        patrol: $('#s-patrol').checked,
-        close_to_tray: $('#s-tray').checked,
-        ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
-      };
-      try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return; }
+    max.addEventListener('input', syncSteps);
+    max.addEventListener('change', () => { max.value = clampMax(); syncSteps(); });
+    $('#s-sleep').addEventListener('change', syncMax); syncMax();
+    const formSettings = () => ({
+      ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
+      notifications: $('#s-notif').checked,
+      notify_preview: $('#s-preview').checked,
+      sleep_enabled: $('#s-sleep').checked,
+      max_awake: clampMax(),
+      patrol: $('#s-patrol').checked,
+      close_to_tray: $('#s-tray').checked,
+      ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
+    });
+    // only the fields of this sheet: a value the sheet does not show never counts as a change
+    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : state.settings[k]));
+    const save = async () => {
+      const settings = formSettings();
+      if (!dirty(settings)) return true;
+      try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return false; }
       state.settings = settings;
-      closeOverlay();
+      return true;
     };
+    saveOnDismiss = save;
+    $('#f-ok').onclick = async () => { if (await save()) closeOverlay(); };
     $('#s-export').onclick = async () => {
       try {
         const path = await invoke('backup_export');
@@ -682,6 +827,7 @@ async function openOverlay(kind, a) {
     };
     $('#s-import').onclick = async () => {
       try {
+        if (!(await save())) return; // reopening the sheet below would drop switches changed but not saved yet
         const res = await invoke('backup_import');
         if (!res) return;
         apply(await invoke('get_state'));
@@ -701,65 +847,104 @@ async function openOverlay(kind, a) {
       try {
         const v = await invoke('check_update');
         res.textContent = v ? `Есть версия ${v}` : 'Это последняя версия';
-        if (v) openOverlay('update');
+        if (v && (await save())) openOverlay('update'); // the update sheet replaces this one: keep its changes
       } catch (e) { res.textContent = 'Не удалось проверить: ' + (typeof e === 'string' ? e : (e && e.message) || e); }
     };
   }
   const cancel = $('#f-cancel');
   if (cancel) cancel.onclick = () => closeOverlay();
+  focusSheet();
+}
+// the focus moves into the sheet: its first text field, else × (or the first button of the welcome page)
+function focusSheet() {
+  if ($('#overlay').contains(document.activeElement)) return;
+  const body = $('#ov-body');
+  const to = body.querySelector(FIELD_SEL) || (!$('#ov-close').hidden ? $('#ov-close') : body.querySelector('button:not(:disabled)'));
+  if (to) to.focus({ preventScroll: true });
 }
 
 async function closeOverlay(restore = true) {
   if (!state.accounts.length) { openOverlay('welcome'); return; }
   overlayKind = null;
+  saveOnDismiss = null;
   renderFeedButton();
   const ov = $('#overlay');
   ov.classList.add('closing');
   await new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150));
   ov.classList.remove('closing');
+  if (overlayKind) return; // another sheet opened while this one faded out
   ov.hidden = true;
+  $('#rail').inert = false; $('#panel').inert = false;
+  const back = overlayOpener; overlayOpener = null;
+  if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
+  else if (panelOpen) $('#p-q').focus({ preventScroll: true });
   if (restore) await invoke('set_overlay', { open: false });
 }
 
-$('#ov-close').onclick = () => closeOverlay();
+// × and Esc: the settings sheet keeps what was changed (Отмена is the way to drop it)
+async function dismissOverlay() {
+  if (saveOnDismiss && !(await saveOnDismiss())) return;
+  closeOverlay();
+}
+$('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
 $('#gear').onclick = () => openOverlay('settings');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);
 $('#p-close').onclick = () => setPanel(false);
-$('#p-q').oninput = (e) => { chatQuery = e.target.value; chatSeen.clear(); renderFeed(); };
+$('#p-q').oninput = (e) => { chatQuery = e.target.value; $('#p-q-x').hidden = !chatQuery; chatSeen.clear(); renderFeed(); };
+function clearQuery() { $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
+$('#p-q-x').onclick = (e) => { e.preventDefault(); clearQuery(); };
+$('#feed-chips').addEventListener('wheel', (e) => {
+  const c = e.currentTarget;
+  if (!e.deltaY || e.shiftKey || c.scrollWidth <= c.clientWidth) return;
+  c.scrollLeft += e.deltaY; e.preventDefault();
+}, { passive: false });
+$('#feed-chips').addEventListener('scroll', () => chipsEdge(), { passive: true });
+// a chip reached with Tab comes out from under the right-edge fade
+$('#feed-chips').addEventListener('focusin', (e) => {
+  const c = e.currentTarget; const t = e.target;
+  if (!t.matches(':focus-visible')) return;
+  if (t.offsetLeft - 8 < c.scrollLeft) c.scrollLeft = t.offsetLeft - 8;
+  else if (t.offsetLeft + t.offsetWidth + 36 > c.scrollLeft + c.clientWidth) c.scrollLeft = t.offsetLeft + t.offsetWidth + 36 - c.clientWidth;
+});
 $('#feed-clear').onclick = () => invoke('feed_clear', { account: feedFilter }).catch(alertErr);
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
     if (feedTab === b.dataset.t) return;
     feedTab = b.dataset.t;
     try { localStorage.setItem('gs-feed-tab', feedTab); } catch (e) {}
-    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
+    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
     segPill($('#p-tabs'));
     feedFilter = null; chatSeen.clear(); feedSeen.clear();
+    $('#feed-chips').scrollLeft = 0;
     renderFeed();
   };
 });
+segArrows($('#p-tabs'));
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panelOpen && !overlayKind) setPanel(false); });
 
 // "Все чаты" opens as a column next to the rail; the account pages move right and stay visible.
 async function setPanel(open) {
+  // closing with the focus inside the column: it goes back to the «Все чаты» tile, not to the page start
+  const refocus = !open && $('#panel').contains(document.activeElement);
   panelOpen = open;
   document.body.classList.toggle('panel-open', open);
   $('#panel').hidden = !open;
   if (open) {
-    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x.dataset.t === feedTab); x.setAttribute('aria-selected', String(x.dataset.t === feedTab)); });
+    $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x.dataset.t === feedTab); x.setAttribute('aria-selected', String(x.dataset.t === feedTab)); x.tabIndex = x.dataset.t === feedTab ? 0 : -1; });
     requestAnimationFrame(() => segPill($('#p-tabs')));
     chatSeen.clear(); feedSeen.clear();
     renderFeed();
   }
-  renderFeedButton();
+  renderRail();
+  if (refocus) $('#feed').focus({ preventScroll: true });
   await invoke('set_panel', { open });
   if (open && feedTab === 'all') $('#p-q').focus();
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && overlayKind && overlayKind !== 'welcome') { closeOverlay(); return; }
+  if (e.key === 'Escape' && overlayKind && overlayKind !== 'welcome') { dismissOverlay(); return; }
   // F12 / Ctrl+Shift+I here too open the developer tools of the open account's page, not of this rail
   if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyI')) { e.preventDefault(); invoke('hotkey', { key: 'devtools' }); return; }
   if (!e.ctrlKey || e.altKey) return;
@@ -768,7 +953,13 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Tab') key = e.shiftKey ? 'prev' : 'next';
   if (key && !overlayKind) { e.preventDefault(); invoke('hotkey', { key }); }
 });
-window.addEventListener('resize', moveIndicator);
+window.addEventListener('resize', () => { if (panelOpen) chipsEdge(true); const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
+// the bar follows its tile while the account list scrolls, without the slide animation
+$('#tiles').addEventListener('scroll', () => {
+  const ind = $('#indicator');
+  ind.style.transition = 'none'; moveIndicator();
+  requestAnimationFrame(() => { ind.style.transition = ''; });
+}, { passive: true });
 window.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
 
 function apply(s) {

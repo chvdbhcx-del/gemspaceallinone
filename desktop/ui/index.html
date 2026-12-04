@@ -9,9 +9,10 @@
 <body>
 <nav id="rail">
   <button id="feed" class="tile feed-tile" title="Все чаты всех аккаунтов" aria-label="Все чаты"><span class="ava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z"/></svg></span><span class="lbl">Все чаты</span></button>
+  <span id="indicator"></span>
   <div class="sep"></div>
-  <div id="tiles"><span id="indicator"></span></div>
-  <button id="add" class="tool" title="Добавить аккаунт" aria-label="Добавить аккаунт">+</button>
+  <div id="tiles"></div>
+  <button id="add" class="tool" title="Добавить аккаунт" aria-label="Добавить аккаунт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <div class="spacer"></div>
   <button id="upd" class="tool upd" title="Доступно обновление" aria-label="Обновить Hovi Space" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z"/></svg></button>
   <button id="gear" class="tool" title="Настройки" aria-label="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
@@ -21,12 +22,12 @@
 <aside id="panel" hidden>
   <div class="p-head">
     <div class="seg p-tabs" id="p-tabs" role="tablist"><button type="button" role="tab" data-t="all">Все чаты</button><button type="button" role="tab" data-t="new">Лента<b id="p-feed-n"></b></button><span class="seg-pill"></span></div>
-    <button id="p-bc" class="x" title="Рассылка" aria-label="Рассылка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l4 5h2V4h-2L6 9H4a1 1 0 0 0-1 1zm13.5 2A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></button>
-    <button id="p-close" class="x" title="Закрыть (Esc)" aria-label="Закрыть">✕</button>
+    <button id="p-bc" class="x" title="Рассылка" aria-label="Рассылка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg></button>
+    <button id="p-close" class="x" title="Закрыть (Esc)" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
   </div>
   <div id="bc-bar" class="bc-bar" hidden></div>
-  <label class="p-search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="p-q" type="search" placeholder="Поиск по чатам" aria-label="Поиск по чатам" autocomplete="off" spellcheck="false"></label>
-  <div class="feed-bar"><div id="feed-chips" class="chips"></div><button class="btn small" id="feed-clear">Очистить</button></div>
+  <label class="p-search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="p-q" type="search" placeholder="Поиск по чатам" aria-label="Поиск по чатам" autocomplete="off" spellcheck="false"><button type="button" id="p-q-x" class="q-x" title="Очистить поиск" aria-label="Очистить поиск" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></label>
+  <div class="feed-bar"><div id="feed-chips" class="chips"></div><button class="link-btn" id="feed-clear">Очистить</button></div>
   <div id="feed-list"></div>
   <p class="hint" id="feed-note"></p>
 </aside>
@@ -34,7 +35,7 @@
 
 <section id="overlay" hidden>
   <div class="sheet">
-    <header><h1 id="ov-title"></h1><button id="ov-close" class="x" title="Закрыть (Esc)" aria-label="Закрыть">✕</button></header>
+    <header><h1 id="ov-title"></h1><button id="ov-close" class="x" title="Закрыть (Esc)" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></header>
     <div id="ov-body"></div>
   </div>
 </section>

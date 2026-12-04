@@ -8,6 +8,8 @@
 const NOTE_PATH = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm2 16H8v-2h8zm0-4H8v-2h8zm-3-5V3.5L18.5 9z';
 const BOLT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7.5 14v-4.5H9l3.5-7V9H16z';
 const FLAG_PATH = 'M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z';
+const ARROW_UP_PATH = 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z';
+const ARROW_DOWN_PATH = 'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8z';
 const ALARM_PATH = 'M12 4a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 16a7 7 0 1 1 0-14 7 7 0 0 1 0 14zm.5-11H11v5l4 2.4.8-1.2-3.3-2zM7.9 2.3 6.6.8 2 4.6l1.3 1.5zM22 4.6 17.4.8l-1.3 1.5 4.6 3.8z';
 
 // ---------- notes, statuses, reminders ----------
@@ -116,7 +118,10 @@ async function statusMenu(id) {
 // ---------- templates ----------
 async function insertTemplate(t, account, name) {
   try { await invoke('template_insert', { account, name, text: t.text }); }
-  catch (e) { openOverlay('notice', { title: 'Шаблон не вставлен', text: (typeof e === 'string' ? e : (e && e.message) || String(e)) + '.' }); }
+  catch (e) {
+    const msg = String(typeof e === 'string' ? e : (e && e.message) || e).trim();
+    openOverlay('notice', { title: 'Шаблон не вставлен', text: /[.!?…]$/.test(msg) ? msg : msg + '.' });
+  }
 }
 
 async function saveTemplates(list) {
@@ -129,6 +134,17 @@ const TEMPLATE_EXAMPLES = [
   ['Счёт отправлен', '{имя}, счёт отправил. Проверьте, пожалуйста, и напишите, если будут вопросы.'],
   ['Спасибо за заказ', 'Спасибо за заказ, {имя}! Как только отправим, пришлю номер для отслеживания.'],
 ];
+// a destructive button asks once more: the first click turns it into "Точно удалить?" for 3 s, the second one acts
+function confirmClick(btn, act) {
+  const label = btn.textContent;
+  let timer = 0;
+  btn.onclick = () => {
+    if (timer) { clearTimeout(timer); timer = 0; act(); return; }
+    btn.textContent = 'Точно удалить?'; btn.classList.add('confirm');
+    timer = setTimeout(() => { timer = 0; btn.textContent = label; btn.classList.remove('confirm'); }, 3000);
+  };
+}
+
 const newId = (p) => p + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
 
 // ---------- overlays: note, reminder, status, templates, one template, notice ----------
@@ -141,7 +157,7 @@ function crmOverlay(kind, body, a) {
     body.innerHTML = `<div class="acc-form crm-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(NOTE_PATH)}</span><h1>Заметка</h1><p>${who}</p></div>
       <div class="af-card"><textarea id="f-note" maxlength="1000" rows="6" placeholder="Например: оптовик, скидка 10%, звонить после 15:00">${esc(cur)}</textarea>
-        <div class="hint">Видна только вам, в «Все чатах». Ctrl+Enter сохраняет.</div></div>
+        <div class="hint">Видна только вам, в&nbsp;списке «Все чаты». Ctrl+Enter&nbsp;— сохранить.</div></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Сохранить</button>
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Удалить заметку</button>' : ''}
@@ -150,7 +166,7 @@ function crmOverlay(kind, body, a) {
     const ok = async () => { await setNote(a.key, ta.value); closeOverlay(); };
     $('#f-ok').onclick = ok;
     ta.onkeydown = (e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); ok(); } };
-    if ($('#f-del')) $('#f-del').onclick = async () => { await setNote(a.key, ''); closeOverlay(); };
+    if ($('#f-del')) confirmClick($('#f-del'), async () => { await setNote(a.key, ''); closeOverlay(); });
   } else if (kind === 'remind') {
     const cur = remindOf(a.key);
     const start = new Date(cur || at9(1));
@@ -159,13 +175,17 @@ function crmOverlay(kind, body, a) {
       <div class="af-hero"><span class="af-ava set-ava">${icon(ALARM_PATH)}</span><h1>Напоминание</h1><p>${who}</p></div>
       <div class="af-card"><div class="af-field"><span>Когда</span>
         <div class="chips crm-quick">${REMIND_QUICK.map(([t], i) => `<button type="button" class="chip" data-i="${i}">${t}</button>`).join('')}</div>
-        <input type="datetime-local" id="f-at" value="${local}"></div>
-        <div class="hint">В это время придёт уведомление Windows, а чат отметится колокольчиком. Hovi Space должен быть запущен, можно в трее.</div></div>
+        <input type="datetime-local" id="f-at" value="${local}" aria-describedby="f-at-ru">
+        <div class="hint at-ru" id="f-at-ru" aria-live="polite"></div></div>
+        <div class="hint">В&nbsp;это время придёт уведомление Windows, а&nbsp;чат отметится колокольчиком. Hovi Space должен быть запущен, можно в&nbsp;трее.</div></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Напомнить</button>
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Убрать напоминание</button>' : ''}
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
-    body.querySelectorAll('.crm-quick .chip').forEach((c) => { c.onclick = async () => { await setReminder(a.key, REMIND_QUICK[c.dataset.i][1]()); closeOverlay(); }; });
+    // the native field formats by the Windows locale (12/05/2026, 09:00 AM on an English Windows): the date in Russian under it
+    const atRu = (v) => { const d = new Date(v); $('#f-at-ru').textContent = v && !isNaN(d) ? new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d) : ''; };
+    atRu($('#f-at').value); $('#f-at').addEventListener('input', () => atRu($('#f-at').value));
+    body.querySelectorAll('.crm-quick .chip').forEach((c) => { c.onclick = async () => { const t = REMIND_QUICK[c.dataset.i][1](); atRu(t); await setReminder(a.key, t); closeOverlay(); }; });
     $('#f-ok').onclick = async () => {
       const t = new Date($('#f-at').value).getTime();
       if (!t) { alertErr('Выберите дату и время'); return; }
@@ -177,8 +197,8 @@ function crmOverlay(kind, body, a) {
     const s = a && a.mark;
     const color = s ? s.color : COLORS[(state.statuses || []).length % COLORS.length];
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)}">${icon(FLAG_PATH)}</span>
-        <h1>${s ? 'Статус' : 'Новый статус'}</h1><p>У чата один статус, например «В работе» или «Ждёт оплату». По статусам можно отфильтровать «Все чаты».</p></div>
+      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${icon(FLAG_PATH)}</span>
+        <h1>${s ? 'Статус' : 'Новый статус'}</h1><p>У чата один статус, например «В работе» или «Ждёт оплаты». По статусам можно отфильтровать список «Все чаты».</p></div>
       <div class="af-card">
         <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(s ? s.name : '')}" placeholder="Например, В работе"></label>
         <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
@@ -189,7 +209,7 @@ function crmOverlay(kind, body, a) {
     body.querySelectorAll('.swatch').forEach((sw) => {
       sw.onclick = () => {
         body.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
-        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c;
+        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c; $('#af-ava').style.color = inkOn(sw.dataset.c);
       };
     });
     $('#f-name').focus();
@@ -216,16 +236,16 @@ function crmOverlay(kind, body, a) {
     const list = state.templates || [];
     body.innerHTML = `<div class="acc-form crm-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(BOLT_PATH)}</span><h1>Шаблоны</h1>
-        <p>Готовые ответы для всех аккаунтов. Шаблон вставляется в поле сообщения открытого чата, а отправляете вы сами.</p></div>
+        <p>Готовые ответы для всех аккаунтов. Отправляете вы сами.</p></div>
       ${list.length ? `<div class="af-card tpl-list">${list.map((t, i) => `<div class="tpl-row" data-id="${esc(t.id)}">
-          <button type="button" class="tpl-main" data-id="${esc(t.id)}"><b>${esc(t.title)}</b><small>${esc(t.text)}</small></button>
-          <span class="tpl-ord"><button type="button" class="x" data-up="${i}" title="Выше" aria-label="Выше"${i ? '' : ' disabled'}>↑</button><button type="button" class="x" data-down="${i}" title="Ниже" aria-label="Ниже"${i < list.length - 1 ? '' : ' disabled'}>↓</button></span></div>`).join('')}</div>`
+          <button type="button" class="tpl-main" data-id="${esc(t.id)}"><span class="tpl-txt"><b>${esc(t.title)}</b><small>${esc(t.text)}</small></span><span class="tpl-chev"></span></button>
+          <span class="tpl-ord"><button type="button" class="x" data-up="${i}" title="Выше" aria-label="Выше"${i ? '' : ' disabled'}>${icon(ARROW_UP_PATH)}</button><button type="button" class="x" data-down="${i}" title="Ниже" aria-label="Ниже"${i < list.length - 1 ? '' : ' disabled'}>${icon(ARROW_DOWN_PATH)}</button></span></div>`).join('')}</div>`
         : `<div class="af-card tpl-empty"><b>Шаблонов пока нет</b><span>Начните с примеров и поправьте их под себя, или создайте свой.</span>
           <button class="btn small" id="f-examples">Добавить примеры</button></div>`}
-      <div class="af-card hint-card"><b>Как вставить</b><span>Кнопка с молнией в панели слева вставляет шаблон в открытый чат. В «Все чатах» правый клик по чату, «Ответить шаблоном», откроет этот чат и вставит текст. {имя} заменится на имя из чата.</span></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-new">Новый шаблон</button>
-      <button class="btn ghost wide" id="f-cancel">Готово</button></div>`;
+      <button class="btn ghost wide" id="f-cancel">Готово</button>
+      <div class="af-card hint-card"><b>Как вставить</b><span>Нажмите ⚡ рядом со&nbsp;скрепкой у&nbsp;поля сообщения: шаблон вставится в&nbsp;открытый чат. Или в&nbsp;списке «Все чаты» нажмите на&nbsp;чат правой кнопкой и&nbsp;выберите «Ответить шаблоном». Вместо {имя} подставится имя собеседника.</span></div></div>`;
     body.querySelectorAll('.tpl-main').forEach((b) => { b.onclick = () => openOverlay('template', { tpl: list.find((t) => t.id === b.dataset.id) }); });
     const move = async (i, d) => { const l = list.slice(); const [t] = l.splice(i, 1); l.splice(i + d, 0, t); await saveTemplates(l); openOverlay('templates'); };
     body.querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => move(+b.dataset.up, -1); });
@@ -239,7 +259,7 @@ function crmOverlay(kind, body, a) {
       <div class="af-card">
         <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="40" value="${esc(t ? t.title : '')}" placeholder="Например, Приветствие"></label>
         <label class="af-field"><span>Текст</span><textarea id="f-text" maxlength="4000" rows="6" placeholder="Здравствуйте, {имя}! …">${esc(t ? t.text : '')}</textarea></label>
-        <div class="hint">{имя} заменится на имя из чата, например «Ирина».</div>
+        <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
       </div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">${t ? 'Сохранить' : 'Создать'}</button>
@@ -257,7 +277,7 @@ function crmOverlay(kind, body, a) {
       await saveTemplates(list);
       openOverlay('templates');
     };
-    if ($('#f-del')) $('#f-del').onclick = async () => { await saveTemplates((state.templates || []).filter((x) => x.id !== t.id)); openOverlay('templates'); };
+    if ($('#f-del')) confirmClick($('#f-del'), async () => { await saveTemplates((state.templates || []).filter((x) => x.id !== t.id)); openOverlay('templates'); });
     $('#f-cancel').onclick = () => openOverlay('templates');
     return;
   } else if (kind === 'notice') {

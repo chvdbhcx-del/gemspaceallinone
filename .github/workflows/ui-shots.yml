@@ -1,0 +1,70 @@
+# UI audit (docs/ui-audit): the real Android UI in demo mode on an emulator, dark and light. The PNGs go to
+# the branch ui-shots-android (one commit, replaced each run), so they can be looked at without artifacts.
+name: UI shots
+
+on:
+  pull_request:
+    paths: ['android/**', 'shared/**', 'docs/demo/**', '.github/ui/**', '.github/workflows/ui-shots.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ui-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/*.gradle.kts
+            android/app/*.gradle.kts
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # the runner's own Android SDK (the emulator-runner action fails on current images)
+      - name: Emulator
+        run: |
+          SDK="$ANDROID_HOME"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"; echo "$SDK/emulator" >> "$GITHUB_PATH"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          yes | sdkmanager --install "system-images;android-34;google_apis;x86_64" emulator platform-tools > /dev/null
+          echo no | avdmanager create avd -n ui -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/ui.avd"
+          emulator -list-avds
+          nohup emulator -avd ui -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device || { echo "emulator did not start"; cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { echo "emulator did not boot"; tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
+      - name: Screenshots
+        run: bash .github/ui/android-shots.sh "$RUNNER_TEMP/shots"
+      - name: Publish to the ui-shots-android branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          git init -q -b ui-shots-android
+          git -c user.name=ui-shots -c user.email=ui-shots@users.noreply.github.com add -A
+          git -c user.name=ui-shots -c user.email=ui-shots@users.noreply.github.com commit -qm "Android UI shots of $SHA"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" HEAD:refs/heads/ui-shots-android
