@@ -7,6 +7,7 @@
 
 const MEGA_PATH = 'M3 10v4a1 1 0 0 0 1 1h2l4 5h2V4h-2L6 9H4a1 1 0 0 0-1 1zm13.5 2A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z';
 const WARN_PATH = 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z';
+const SEARCH_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z';
 const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7z';
 
 let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
@@ -38,30 +39,32 @@ function bcForm(body) {
   bcDraft.picked = new Set([...bcDraft.picked].filter((k) => known.has(k)));
   $('#ov-title').textContent = '';
   const today = state.sent_today || {};
+  const r = bcDraft.range || { min: s.bc_pause_min, max: s.bc_pause_max, limit: s.bc_limit }; // kept when "Назад" leaves the warning
   const used = state.accounts.filter((a) => today[a.id]).map((a) => `${esc(a.name)} ${today[a.id]} из ${s.bc_limit}`).join(', ');
   body.innerHTML = `<div class="acc-form bc-form">
     <div class="af-hero"><span class="af-ava set-ava">${icon(MEGA_PATH)}</span><h1>Рассылка</h1>
-      <p>Текст уйдёт в выбранные чаты по очереди, с паузой между сообщениями. Только в чаты, которые уже есть в ваших аккаунтах.</p></div>
+      <p>Текст уйдёт в выбранные чаты по очереди, с паузой между сообщениями.<span class="bc-lead-more"> Только в чаты, которые уже есть в ваших аккаунтах.</span></p></div>
     <div class="af-card">
-      <label class="af-field"><span>Текст</span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …">${esc(bcDraft.text)}</textarea></label>
-      <div class="hint">{имя} заменится на имя из чата, например «Ирина». Можно вставить текст, скопированный из другого чата.</div>
+      <label class="af-field"><span>Текст</span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
+      <div class="hint bad" id="bc-text-err" role="alert"></div>
+      <div class="hint">{имя} заменится на имя из чата, например «Ирина».</div>
     </div>
     <div class="af-card">
-      <div class="af-field"><span>Кому <b id="bc-n" class="bc-n"></b></span>
+      <div class="af-field"><span class="bc-to">Кому <b id="bc-n" class="bc-n"></b><button type="button" class="btn ghost small bc-none" id="bc-none" hidden>Снять все</button></span>
         <div class="chips bc-chips">
           ${(state.labels || []).map((l) => `<button type="button" class="chip" data-l="${esc(l.id)}"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)}</button>`).join('')}
           <button type="button" class="chip" data-k="all">Все чаты</button>
-          <button type="button" class="chip" data-k="none">Снять все</button>
         </div>
-        <input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false">
+        <label class="bc-search">${icon(SEARCH_PATH)}<input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
         <div class="bc-list" id="bc-list"></div>
+        <div class="hint bad" id="bc-list-err" role="alert"></div>
       </div>
     </div>
     <div class="af-card set-card">
-      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза между сообщениями</b><small>Случайная, в секундах. Не меньше 10</small></span>
-        <span class="bc-range"><input type="number" id="bc-min" min="10" max="600" value="${s.bc_pause_min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="10" max="900" value="${s.bc_pause_max}" aria-label="Пауза до, секунд"></span></div>
+      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, лучше от 30</small></span>
+        <span class="bc-range"><input type="number" id="bc-min" min="10" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="10" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">сек</i></span></div>
       <div class="set-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Не больше в день</b><small>С одного аккаунта${used ? `. Сегодня: ${used}` : ''}</small></span>
-        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="300" value="${s.bc_limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
+        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="300" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
     </div>
     <div class="err"></div>
     <button class="btn primary big wide" id="f-ok">Начать рассылку</button>
@@ -81,33 +84,44 @@ function bcForm(body) {
     list.querySelectorAll('input').forEach((cb) => { cb.onchange = () => { cb.checked ? bcDraft.picked.add(cb.dataset.k) : bcDraft.picked.delete(cb.dataset.k); count(); }; });
     count();
   };
+  // the chats a chip stands for: "Все чаты" or every chat with that label
+  const chipKeys = (c) => chats.filter((x) => c.dataset.k === 'all' || labelIds(x.account, x.name).includes(c.dataset.l)).map((x) => bcKey(x.account, x.name));
+  const chipEls = [...body.querySelectorAll('.bc-chips .chip')];
   const count = () => {
     const n = bcDraft.picked.size;
     $('#bc-n').textContent = n ? `· выбрано ${n}` : '';
+    $('#bc-none').hidden = !n;
     $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Начать рассылку';
+    if (n) $('#bc-list-err').textContent = '';
+    chipEls.forEach((c) => { const keys = chipKeys(c); const on = keys.length > 0 && keys.every((k) => bcDraft.picked.has(k)); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
   };
-  body.querySelectorAll('.bc-chips .chip').forEach((c) => {
+  chipEls.forEach((c) => {
     c.onclick = () => {
-      if (c.dataset.k === 'none') bcDraft.picked.clear();
-      else if (c.dataset.k === 'all') chats.forEach((x) => bcDraft.picked.add(bcKey(x.account, x.name)));
-      else chats.filter((x) => labelIds(x.account, x.name).includes(c.dataset.l)).forEach((x) => bcDraft.picked.add(bcKey(x.account, x.name)));
+      const keys = chipKeys(c);
+      if (c.classList.contains('on')) keys.forEach((k) => bcDraft.picked.delete(k));
+      else keys.forEach((k) => bcDraft.picked.add(k));
       draw();
     };
   });
+  $('#bc-none').onclick = () => { bcDraft.picked.clear(); draw(); };
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
-  $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; };
+  const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
+  $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); };
+  $('#f-cancel').onclick = () => closeOverlay();
   draw();
 
   $('#f-ok').onclick = async () => {
     const text = $('#bc-text').value.trim();
     const err = (m) => { const el = body.querySelector('.err'); el.textContent = m; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
-    if (!text) { err('Напишите текст'); $('#bc-text').focus(); return; }
-    if (!bcDraft.picked.size) { err('Выберите хотя бы один чат'); return; }
+    err('');
+    if (!text) { textErr('Напишите текст'); $('#bc-text').focus(); return; }
+    if (!bcDraft.picked.size) { $('#bc-list-err').textContent = 'Выберите хотя бы один чат'; list.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     if (bcRunning()) { err('Предыдущая рассылка ещё идёт'); return; }
     let min = parseInt($('#bc-min').value, 10) || 25;
     let max = parseInt($('#bc-max').value, 10) || 70;
     min = Math.min(Math.max(min, 10), 600); max = Math.min(Math.max(max, min), 900);
     const limit = Math.min(Math.max(parseInt($('#bc-limit').value, 10) || 50, 1), 300);
+    bcDraft.range = { min, max, limit };
     const settings = { ...state.settings, bc_pause_min: min, bc_pause_max: max, bc_limit: limit };
     const start = async () => {
       settings.bc_warned = true;
@@ -122,19 +136,19 @@ function bcForm(body) {
       runBroadcast();
     };
     if (state.settings.bc_warned) start();
-    else bcWarn(body, start);
+    else bcWarn(body, start, () => bcForm(body));
   };
 }
 
 // shown once, before the first broadcast
-function bcWarn(body, start) {
+function bcWarn(body, start, back) {
   body.innerHTML = `<div class="acc-form bc-form">
     <div class="af-hero"><span class="af-ava bc-warn-ava">${icon(WARN_PATH)}</span><h1>Риск блокировки</h1>
       <p>Правила Gem Space запрещают автоматические и массовые рассылки. Если Gem Space сочтёт рассылку спамом, он может заблокировать аккаунт без предупреждения.</p></div>
     <div class="af-card bc-tips">
       <b>Чтобы снизить риск:</b>
       <ul><li>пишите тем, кто ждёт сообщения от вас, а не всем подряд;</li>
-      <li>не ставьте паузу меньше 20–30 секунд и большой дневной лимит;</li>
+      <li>ставьте паузу не меньше 30 секунд и небольшой дневной лимит;</li>
       <li>меняйте текст, {имя} делает сообщения разными;</li>
       <li>сначала попробуйте на одном-двух своих чатах.</li></ul>
     </div>
@@ -142,11 +156,11 @@ function bcWarn(body, start) {
       <input type="checkbox" id="bc-ok"><span class="switch"></span></label>
     <div class="err"></div>
     <button class="btn primary big wide" id="f-ok" disabled>Продолжить</button>
-    <button class="btn ghost wide" id="f-cancel">Отмена</button>
+    <button class="btn ghost wide" id="f-cancel">Назад</button>
   </div>`;
   $('#bc-ok').onchange = (e) => { $('#f-ok').disabled = !e.target.checked; };
   $('#f-ok').onclick = start;
-  $('#f-cancel').onclick = () => closeOverlay();
+  $('#f-cancel').onclick = back;
 }
 
 const bcSleep = (run, ms) => new Promise((resolve) => {
@@ -202,7 +216,7 @@ function renderBc() {
   const icon_ = { ok: '✓', err: '!', skip: '–', sending: '…', wait: '' };
   box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small>${esc(line)}</small></span>
       ${bc.done ? '<button class="btn small" id="bc-close">Закрыть</button>' : '<button class="btn small danger" id="bc-stop">Стоп</button>'}</div>
-    <div class="bc-prog"><span style="width:${Math.round(((ok + bad + skip) / total) * 100)}%"></span></div>
+    <div class="bc-prog">${[['ok', ok], ['bad', bad], ['skip', skip]].map(([c, n]) => n ? `<span class="${c}" style="width:${(n / total) * 100}%"></span>` : '').join('')}</div>
     ${bc.reason ? `<div class="bc-reason">${esc(bc.reason)}</div>` : ''}
     <button class="bc-more${bc.open ? ' open' : ''}" id="bc-more" aria-expanded="${bc.open}">${bc.open ? 'Скрыть список' : 'Показать список'}</button>
     ${bc.open ? `<div class="bc-items">${bc.items.map((x) => {

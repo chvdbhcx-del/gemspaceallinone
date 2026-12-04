@@ -227,6 +227,9 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 5px; border
 .feature span:last-child { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 .btn.big { padding: 14px 30px; font-size: 16px; border-radius: 14px; box-shadow: 0 10px 28px rgba(var(--accent-rgb), .32); }
 .btn.big:hover { filter: brightness(1.1); }
+/* a disabled button must not look pressable: no glow, no hover light, a primary one goes grey */
+.btn:disabled, .btn:disabled:hover { box-shadow: none; filter: none; transform: none; }
+.btn.primary:disabled { background: var(--line); border-color: var(--line); color: var(--muted); opacity: 1; }
 .w-note { font-size: 12.5px; color: var(--muted); margin: 16px 0 0; line-height: 1.6; }
 @media (max-width: 720px) { .features { grid-template-columns: repeat(2, 1fr); } }
 /* a 640 px high window: the whole first-start screen fits without scrolling */
@@ -440,10 +443,18 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 
 /* broadcasts (рассылка): the form in the overlay and the progress card on top of "Все чаты" */
 .x svg { width: 20px; height: 20px; fill: currentColor; }
-.bc-form textarea { width: 100%; min-height: 110px; resize: vertical; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
-  background: var(--card); color: var(--fg); font: 600 14px/1.45 var(--font); transition: border-color var(--fast) ease, box-shadow var(--fast) ease; }
+.bc-form textarea { width: 100%; min-height: 110px; resize: vertical; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); font: 600 15px/1.45 var(--font); transition: border-color var(--fast) ease, box-shadow var(--fast) ease; }
 .bc-form textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.bc-n { color: var(--accent-text); text-transform: none; letter-spacing: 0; }
+.bc-form textarea[aria-invalid=true] { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .25); }
+.bc-form .hint.bad:empty { display: none; }
+.af-field > span.bc-to { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.bc-n { color: var(--fg); text-transform: none; letter-spacing: 0; }
+.bc-none { margin-left: auto; font-size: 12px; padding: 4px 10px; text-transform: none; letter-spacing: 0; }
+.bc-search { position: relative; display: block; }
+.bc-search svg { position: absolute; left: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; fill: var(--muted); pointer-events: none; }
+.bc-search input[type=text] { padding-left: 40px; }
+.bc-lead-more { display: inline; }
 .bc-chips { margin-bottom: 10px; }
 .bc-list { margin-top: 8px; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 .bc-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; }
@@ -455,10 +466,19 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 .bc-acc { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; padding-left: 8px; }
 .bc-empty { padding: 14px; text-align: center; }
 .bc-range { display: flex; align-items: center; gap: 6px; flex: none; }
-.bc-range input[type=number] { width: 64px; text-align: center; padding: 8px 6px; }
+.bc-range input[type=number] { width: 52px; text-align: center; padding: 8px 4px; background: var(--bg); border-radius: 12px; }
 .bc-range i { color: var(--muted); font-style: normal; }
-.bc-warn-ava { background: #ffa726; }
-.bc-warn-ava svg { width: 38px; height: 38px; fill: #fff; }
+.bc-range i.bc-unit { font-size: 12px; }
+.bc-warn-ava { background: var(--card); border: 1px solid var(--line); }
+.bc-warn-ava svg { width: 38px; height: 38px; fill: #f59e0b; }
+/* a 640 px high window: a smaller hero, and the start button stays in view while chats are picked */
+@media (max-height: 700px) {
+  .bc-form .af-ava { width: 52px; height: 52px; border-radius: 16px; margin-bottom: 10px; }
+  .bc-form .af-ava svg { width: 28px; height: 28px; }
+  .bc-form .af-hero h1 { font-size: 22px; }
+  .bc-lead-more { display: none; }
+  .bc-form #f-ok { position: sticky; bottom: 12px; z-index: 2; }
+}
 .bc-tips { font-size: 13.5px; }
 .bc-tips ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
 .bc-tips li + li { margin-top: 4px; }
@@ -468,22 +488,25 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 .bc-ic svg { width: 18px; height: 18px; fill: var(--accent); }
 .bc-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bc-txt small { color: var(--muted); font-size: 12px; }
-.bc-prog { height: 4px; border-radius: 2px; background: var(--line); margin-top: 10px; overflow: hidden; }
-.bc-prog span { display: block; height: 100%; background: var(--accent); transition: width var(--mid) var(--ease); }
-.bc-reason { margin-top: 8px; font-size: 12px; color: var(--danger); }
+.bc-prog { display: flex; height: 4px; border-radius: 2px; background: var(--line); margin-top: 10px; overflow: hidden; }
+.bc-prog span { display: block; height: 100%; flex: none; transition: width var(--mid) var(--ease); }
+.bc-prog .ok { background: var(--ok); }
+.bc-prog .bad { background: var(--danger); }
+.bc-prog .skip { background: var(--muted); opacity: .5; }
+.bc-reason { margin-top: 8px; font-size: 12px; color: var(--danger-text); }
 .bc-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; padding: 7px 0; border: 0; border-radius: 9px;
-  background: var(--accent-soft); color: var(--accent); font: 800 12.5px var(--font); cursor: pointer; transition: background var(--fast) ease; }
+  background: var(--accent-soft); color: var(--accent-text); font: 800 12.5px var(--font); cursor: pointer; transition: background var(--fast) ease; }
 .bc-more:hover { background: rgba(var(--accent-rgb), .24); }
 .bc-more::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); transition: transform var(--mid) var(--ease); }
 .bc-more.open::after { transform: translateY(2px) rotate(-135deg); }
 .bc-items { max-height: 180px; overflow-y: auto; margin-top: 4px; }
 .bc-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
-.bc-item small { margin-left: auto; color: var(--danger); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.bc-item small { margin-left: auto; color: var(--danger-text); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 .bc-item.skip small { color: var(--muted); }
 .bc-st { width: 16px; text-align: center; font-style: normal; font-weight: 800; color: var(--muted); flex: none; }
 .bc-item.ok .bc-st { color: #2e9d5b; }
 .bc-item.err .bc-st { color: var(--danger); }
-.bc-item.sending .bc-name { color: var(--accent); }
+.bc-item.sending .bc-name { color: var(--accent-text); }
 
 /* notes, statuses, reminders and templates (crm.js) */
 .st { --c: var(--accent); display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11px; font-weight: 800; line-height: 16px; padding: 0 7px 0 6px;
