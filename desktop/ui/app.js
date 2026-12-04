@@ -25,6 +25,9 @@ let feedShown = 0;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Russian typesetting: a short preposition or conjunction stays with the next word, a quoted name is not split
+const nb = (s) => String(s).replace(/(?<=^|[\s(«])(в|во|с|со|и|а|к|ко|о|об|у|на|по|не|из|за|до|от|для|без)\s(?=\S)/giu, '$1\u00a0').replace(/«[^»]{1,24}»/g, (q) => q.replace(/ /g, '\u00a0'));
+
 function initials(name) {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
@@ -64,6 +67,7 @@ function renderRail() {
     b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
     const ava = b.querySelector('.ava');
     ava.style.background = a.color || COLORS[0];
+    ava.style.color = inkOn(a.color || COLORS[0]); // the same letter colour as the account dot
     ava.textContent = initials(a.name);
     b.querySelector('.lbl').textContent = a.name;
     b.querySelectorAll('.badge, .dot, .moon, .pin').forEach((x) => x.remove());
@@ -247,9 +251,9 @@ function renderChats() {
   const loading = missing.filter((a) => a.awake !== false);
   const names = (as) => as.map((a) => `<button type="button" class="fn-link" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join(', ');
   const note = $('#feed-note');
-  note.innerHTML = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${names(asleep)} — откройте, чтобы загрузить чаты</span>` : '')
+  note.innerHTML = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${names(asleep)}&nbsp;— откройте, чтобы загрузить чаты</span>` : '')
     + (loading.length ? `<span class="fn-miss">Загружаются: ${names(loading)}</span>` : '')
-    + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку">✕</button></span>');
+    + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></span>');
   note.hidden = !note.childElementCount;
   note.querySelectorAll('.fn-link').forEach((b) => { b.onclick = () => invoke('switch_account', { id: b.dataset.id }).catch(alertErr); });
   const x = note.querySelector('.fn-x');
@@ -334,7 +338,7 @@ function renderFeed() {
   $('#p-q').parentNode.hidden = feedTab !== 'all';
   if (feedTab === 'all') { renderChats(); return; }
   $('#feed-note').hidden = false;
-  $('#feed-note').textContent = 'Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.';
+  $('#feed-note').textContent = nb('Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
@@ -447,6 +451,8 @@ const UPDATE_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.6-2.6
 const TAG_PATH = 'M21.4 11.6 12.4 2.6A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8zM6.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z';
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+// the stroked plus of the rail's add button, on the hero of a new account before it has a name
+const PLUS_SVG = '<svg class="af-plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 // Colors and the name drive the big avatar on top, so the tile is seen before it is made.
 function wireColors(root) {
@@ -455,11 +461,11 @@ function wireColors(root) {
     s.onclick = () => {
       root.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
       s.classList.add('on'); s.setAttribute('aria-pressed', 'true');
-      if (ava) { ava.style.background = s.dataset.c; ava.classList.remove('bump'); void ava.offsetWidth; ava.classList.add('bump'); }
+      if (ava) { ava.style.background = s.dataset.c; ava.style.color = inkOn(s.dataset.c); ava.classList.remove('bump'); void ava.offsetWidth; ava.classList.add('bump'); }
     };
   });
   const name = root.querySelector('#f-name');
-  if (name && ava) name.addEventListener('input', () => { ava.textContent = name.value.trim() ? initials(name.value) : '+'; });
+  if (name && ava) name.addEventListener('input', () => { if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
 const PROXY_HINT = 'SOCKS5 или HTTP. Прокси с паролем пока не поддерживаются.';
@@ -467,7 +473,7 @@ function accountForm(a) {
   const color = a ? a.color : COLORS[state.accounts.length % COLORS.length];
   return `<div class="acc-form">
     <div class="af-hero">
-      <span class="af-ava" id="af-ava" style="background:${esc(color)}">${a ? esc(initials(a.name)) : '+'}</span>
+      <span class="af-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${a ? esc(initials(a.name)) : PLUS_SVG}</span>
       <h1>${a ? esc(a.name) : 'Новый аккаунт'}</h1>
       <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space&nbsp;— войдите так же, как в браузере.'}</p>
     </div>
@@ -477,7 +483,7 @@ function accountForm(a) {
       <div class="af-field"><span>Цвет</span>${colorPicker(color)}</div>
     </div>
     <details class="af-card af-more"${a && a.proxy ? ' open' : ''}>
-      <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>Необязательно. С ним аккаунт выходит в сеть только через этот адрес</small></span><span class="af-chev"></span></summary>
+      <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
       <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://1.2.3.4:1080 или http://1.2.3.4:8080">
       <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
     </details>
@@ -528,7 +534,7 @@ async function openOverlay(kind, a) {
   $('#ov-close').hidden = kind === 'welcome';
   if (kind === 'welcome') {
     $('#ov-title').textContent = '';
-    const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${text}</span></div>`;
+    const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${nb(text)}</span></div>`;
     body.innerHTML = `<div class="welcome">
       <div class="w-logo"><img src="logo.png" alt=""></div>
       <h1>Hovi Space</h1>
@@ -541,7 +547,7 @@ async function openOverlay(kind, a) {
       </div>
       <button class="btn primary big" id="w-add">Добавить первый аккаунт</button>
       <button class="btn ghost" id="w-restore">Восстановить из резервной копии</button>
-      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой же, как в браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
+      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой&nbsp;же, как в&nbsp;браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
     </div>`;
     $('#w-add').onclick = () => openOverlay('add');
     $('#w-restore').onclick = async () => {
@@ -562,7 +568,7 @@ async function openOverlay(kind, a) {
     const color = l ? l.color : COLORS[(state.labels || []).length % COLORS.length];
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)}">${icon(TAG_PATH)}</span>
+      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${icon(TAG_PATH)}</span>
         <h1>${l ? 'Метка' : 'Новая метка'}</h1><p>Метки видны только вам. По ним можно отфильтровать список «Все чаты».</p></div>
       <div class="af-card">
         <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(l ? l.name : '')}" placeholder="Например, Опт или Постоянные"></label>
@@ -574,7 +580,7 @@ async function openOverlay(kind, a) {
     body.querySelectorAll('.swatch').forEach((sw) => {
       sw.onclick = () => {
         body.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
-        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c;
+        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c; $('#af-ava').style.color = inkOn(sw.dataset.c);
       };
     });
     $('#f-name').focus();
@@ -641,8 +647,8 @@ async function openOverlay(kind, a) {
   } else if (kind === 'remove') {
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava" style="background:${esc(a.color)}">${esc(initials(a.name))}</span>
-        <h1>Удалить «${esc(a.name)}»?</h1>
+      <div class="af-hero"><span class="af-ava" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(initials(a.name))}</span>
+        <h1>Удалить аккаунт «${esc(String(a.name).replace(/«/g, '„').replace(/»/g, '“'))}»?</h1>
         <p>Аккаунт исчезнет из Hovi Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
       <div class="err"></div>
       <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
@@ -680,7 +686,7 @@ async function openOverlay(kind, a) {
   } else if (kind === 'settings') {
     const s = state.settings;
     $('#ov-title').textContent = '';
-    const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${text}</small>` : ''}</span>
+    const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
     const key = (k, text) => `<div class="key-row"><span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('<i>+</i>')}</span><span>${text}</span></div>`;
     body.innerHTML = `<div class="acc-form settings-form">
@@ -697,7 +703,7 @@ async function openOverlay(kind, a) {
       <div class="set-label">Память</div>
       <div class="af-card set-card">
         ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно неоткрытые аккаунты выгружаются из памяти')}
-        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не считая открытого аккаунта и аккаунтов «Не усыплять»</small></span>
+        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
           <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
         ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
       </div>
@@ -709,12 +715,12 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново</small></span></div>
+        <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">${nb('Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново')}</small></span></div>
         <div class="set-row set-btns"><button class="btn small" id="s-export">Сохранить в файл</button><button class="btn small" id="s-import">Восстановить из файла</button></div>
       </div>
       <div class="set-label">Диагностика</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">Если вход не проходит: попробуйте войти, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки</small></span>
+        <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">${nb('Если вход не проходит: попробуйте войти, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки')}</small></span>
           <button class="btn small" id="s-report">Сохранить отчёт</button></div>
       </div>
       <div class="set-label">Обновления</div>

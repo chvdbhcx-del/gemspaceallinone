@@ -5,9 +5,10 @@
 // it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
 'use strict';
 
-const MEGA_PATH = 'M3 10v4a1 1 0 0 0 1 1h2l4 5h2V4h-2L6 9H4a1 1 0 0 0-1 1zm13.5 2A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z';
+const MEGA_PATH = 'M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z';
 const WARN_PATH = 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z';
 const SEARCH_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z';
+const DONE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
 const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7z';
 
 let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
@@ -47,7 +48,7 @@ function bcForm(body) {
     <div class="af-card">
       <label class="af-field"><span>Текст</span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
       <div class="hint bad" id="bc-text-err" role="alert"></div>
-      <div class="hint">{имя} заменится на имя из чата, например «Ирина».</div>
+      <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
     </div>
     <div class="af-card">
       <div class="af-field"><span class="bc-to">Кому <b id="bc-n" class="bc-n"></b><button type="button" class="btn ghost small bc-none" id="bc-none" hidden>Снять все</button></span>
@@ -213,7 +214,7 @@ function renderBc() {
   const line = bc.done
     ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
     : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${left ? ` · следующее через ${left} с` : ' · отправляется…'}`;
-  const icon_ = { ok: '✓', err: '!', skip: '–', sending: '…', wait: '' };
+  const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
   box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small>${esc(line)}</small></span>
       ${bc.done ? '<button class="btn small" id="bc-close">Закрыть</button>' : '<button class="btn small danger" id="bc-stop">Стоп</button>'}</div>
     <div class="bc-prog">${[['ok', ok], ['bad', bad], ['skip', skip]].map(([c, n]) => n ? `<span class="${c}" style="width:${(n / total) * 100}%"></span>` : '').join('')}</div>

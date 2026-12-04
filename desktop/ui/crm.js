@@ -157,7 +157,7 @@ function crmOverlay(kind, body, a) {
     body.innerHTML = `<div class="acc-form crm-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(NOTE_PATH)}</span><h1>Заметка</h1><p>${who}</p></div>
       <div class="af-card"><textarea id="f-note" maxlength="1000" rows="6" placeholder="Например: оптовик, скидка 10%, звонить после 15:00">${esc(cur)}</textarea>
-        <div class="hint">Видна только вам, в списке «Все чаты». Ctrl+Enter — сохранить.</div></div>
+        <div class="hint">Видна только вам, в&nbsp;списке «Все чаты». Ctrl+Enter&nbsp;— сохранить.</div></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Сохранить</button>
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Удалить заметку</button>' : ''}
@@ -175,13 +175,17 @@ function crmOverlay(kind, body, a) {
       <div class="af-hero"><span class="af-ava set-ava">${icon(ALARM_PATH)}</span><h1>Напоминание</h1><p>${who}</p></div>
       <div class="af-card"><div class="af-field"><span>Когда</span>
         <div class="chips crm-quick">${REMIND_QUICK.map(([t], i) => `<button type="button" class="chip" data-i="${i}">${t}</button>`).join('')}</div>
-        <input type="datetime-local" id="f-at" value="${local}"></div>
-        <div class="hint">В это время придёт уведомление Windows, а чат отметится колокольчиком. Hovi Space должен быть запущен, можно в трее.</div></div>
+        <input type="datetime-local" id="f-at" value="${local}" aria-describedby="f-at-ru">
+        <div class="hint at-ru" id="f-at-ru" aria-live="polite"></div></div>
+        <div class="hint">В&nbsp;это время придёт уведомление Windows, а&nbsp;чат отметится колокольчиком. Hovi Space должен быть запущен, можно в&nbsp;трее.</div></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Напомнить</button>
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Убрать напоминание</button>' : ''}
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
-    body.querySelectorAll('.crm-quick .chip').forEach((c) => { c.onclick = async () => { await setReminder(a.key, REMIND_QUICK[c.dataset.i][1]()); closeOverlay(); }; });
+    // the native field formats by the Windows locale (12/05/2026, 09:00 AM on an English Windows): the date in Russian under it
+    const atRu = (v) => { const d = new Date(v); $('#f-at-ru').textContent = v && !isNaN(d) ? new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d) : ''; };
+    atRu($('#f-at').value); $('#f-at').addEventListener('input', () => atRu($('#f-at').value));
+    body.querySelectorAll('.crm-quick .chip').forEach((c) => { c.onclick = async () => { const t = REMIND_QUICK[c.dataset.i][1](); atRu(t); await setReminder(a.key, t); closeOverlay(); }; });
     $('#f-ok').onclick = async () => {
       const t = new Date($('#f-at').value).getTime();
       if (!t) { alertErr('Выберите дату и время'); return; }
@@ -193,7 +197,7 @@ function crmOverlay(kind, body, a) {
     const s = a && a.mark;
     const color = s ? s.color : COLORS[(state.statuses || []).length % COLORS.length];
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)}">${icon(FLAG_PATH)}</span>
+      <div class="af-hero"><span class="af-ava tag-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${icon(FLAG_PATH)}</span>
         <h1>${s ? 'Статус' : 'Новый статус'}</h1><p>У чата один статус, например «В работе» или «Ждёт оплаты». По статусам можно отфильтровать список «Все чаты».</p></div>
       <div class="af-card">
         <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="30" value="${esc(s ? s.name : '')}" placeholder="Например, В работе"></label>
@@ -205,7 +209,7 @@ function crmOverlay(kind, body, a) {
     body.querySelectorAll('.swatch').forEach((sw) => {
       sw.onclick = () => {
         body.querySelectorAll('.swatch').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
-        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c;
+        sw.classList.add('on'); sw.setAttribute('aria-pressed', 'true'); $('#af-ava').style.background = sw.dataset.c; $('#af-ava').style.color = inkOn(sw.dataset.c);
       };
     });
     $('#f-name').focus();
@@ -241,7 +245,7 @@ function crmOverlay(kind, body, a) {
       <div class="err"></div>
       <button class="btn primary big wide" id="f-new">Новый шаблон</button>
       <button class="btn ghost wide" id="f-cancel">Готово</button>
-      <div class="af-card hint-card"><b>Как вставить</b><span>Нажмите кнопку с молнией на панели слева: шаблон вставится в открытый чат. Или в списке «Все чаты» нажмите на чат правой кнопкой → «Ответить шаблоном». Вместо {имя} подставится имя собеседника.</span></div></div>`;
+      <div class="af-card hint-card"><b>Как вставить</b><span>Нажмите ⚡ рядом со&nbsp;скрепкой у&nbsp;поля сообщения: шаблон вставится в&nbsp;открытый чат. Или в&nbsp;списке «Все чаты» нажмите на&nbsp;чат правой кнопкой и&nbsp;выберите «Ответить шаблоном». Вместо {имя} подставится имя собеседника.</span></div></div>`;
     body.querySelectorAll('.tpl-main').forEach((b) => { b.onclick = () => openOverlay('template', { tpl: list.find((t) => t.id === b.dataset.id) }); });
     const move = async (i, d) => { const l = list.slice(); const [t] = l.splice(i, 1); l.splice(i + d, 0, t); await saveTemplates(l); openOverlay('templates'); };
     body.querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => move(+b.dataset.up, -1); });
@@ -255,7 +259,7 @@ function crmOverlay(kind, body, a) {
       <div class="af-card">
         <label class="af-field"><span>Название</span><input type="text" id="f-name" maxlength="40" value="${esc(t ? t.title : '')}" placeholder="Например, Приветствие"></label>
         <label class="af-field"><span>Текст</span><textarea id="f-text" maxlength="4000" rows="6" placeholder="Здравствуйте, {имя}! …">${esc(t ? t.text : '')}</textarea></label>
-        <div class="hint">{имя} заменится на имя из чата, например «Ирина».</div>
+        <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
       </div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">${t ? 'Сохранить' : 'Создать'}</button>
