@@ -7,6 +7,12 @@
         <item name="android:fontFamily">@font/nunito</item>
         <item name="fontFamily">@font/nunito</item>
         <item name="alertDialogTheme">@style/Theme.Gemspace.Dialog</item>
+        <item name="popupMenuStyle">@style/Gemspace.PopupMenu</item>
+    </style>
+
+    <!-- the account menu (androidx PopupMenu): card fill, R_MD corners, a hairline -->
+    <style name="Gemspace.PopupMenu" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_bg</item>
     </style>
 
     <!-- AlertDialogs in the sheets' look: card fill with 24dp corners and a hairline, Nunito ExtraBold
@@ -18,13 +24,24 @@
         <item name="android:windowBackground">@drawable/dialog_bg</item>
         <item name="android:windowTitleStyle">@style/Gemspace.DialogTitle</item>
         <item name="buttonBarButtonStyle">@style/Gemspace.DialogButton</item>
+        <!-- only the positive button is in the accent; Cancel and the neutral one are muted,
+             a destructive neutral ("Удалить") is coloured danger in code -->
+        <item name="buttonBarPositiveButtonStyle">@style/Gemspace.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Gemspace.DialogButton.Muted</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Gemspace.DialogButton.Muted</item>
         <item name="android:fontFamily">@font/nunito</item>
         <item name="fontFamily">@font/nunito</item>
         <item name="android:windowAnimationStyle">@style/Gemspace.DialogAnimation</item>
     </style>
 
+    <!-- the font is set on the style itself: the theme's android:fontFamily (Nunito) is applied to the
+         view as an attribute and beats a fontFamily that only the textAppearance carries -->
     <style name="Gemspace.DialogTitle" parent="">
         <item name="android:textAppearance">@style/Gemspace.DialogTitleText</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+        <item name="fontFamily">@font/nunito_extrabold</item>
+        <item name="android:textColor">@color/fg</item>
     </style>
 
     <style name="Gemspace.DialogTitleText" parent="TextAppearance.AppCompat.Title">
@@ -39,6 +56,10 @@
         <item name="android:textSize">15sp</item>
         <item name="android:fontFamily">@font/nunito_bold</item>
         <item name="fontFamily">@font/nunito_bold</item>
+    </style>
+
+    <style name="Gemspace.DialogButton.Muted">
+        <item name="android:textColor">@color/muted</item>
     </style>
 
     <style name="Gemspace.DialogAnimation" parent="@android:style/Animation.Dialog">
