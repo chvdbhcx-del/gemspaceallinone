@@ -1186,7 +1186,8 @@ fn count_sent(app: &AppHandle, account: &str) -> u32 {
 
 /// How long (ms) `account` must wait before its next broadcast or forwarded message (the hourly limit).
 fn hour_wait_of(app: &AppHandle, account: &str) -> i64 {
-    let live = app.state::<AppState>().live.lock().unwrap();
+    let st = app.state::<AppState>();
+    let live = st.live.lock().unwrap();
     store::hour_wait(live.sent_at.get(account).map(Vec::as_slice).unwrap_or(&[]), now_ms(), store::BC_HOUR_MAX)
 }
 
@@ -1267,7 +1268,8 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
         return;
     }
     if let Some(busy) = edit.busy {
-        let mut live = app.state::<AppState>().live.lock().unwrap();
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
         if busy {
             live.busy.insert(id.clone());
         } else {
