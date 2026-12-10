@@ -45,6 +45,7 @@
     soon();
   };
 
+  function color(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#78909c'; }
   function statusOf(chat) {
     var id = M.status[chat];
     for (var i = 0; id && i < M.statuses.length; i++) if (M.statuses[i].id === id) return M.statuses[i];
@@ -211,7 +212,7 @@
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'hovi-item' + (it.danger ? ' danger' : '');
-      var ic = it.dot ? '<span class="hovi-dot" style="background:' + esc(it.dot) + '"></span>' : it.icon ? svg(it.icon) : '';
+      var ic = it.dot ? '<span class="hovi-dot" style="background:' + color(it.dot) + '"></span>' : it.icon ? svg(it.icon) : '';
       b.innerHTML = '<span class="hovi-ic">' + ic + '</span><span class="hovi-tt">' + esc(it.title) +
         (it.sub ? '<span class="hovi-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
         (it.check ? '<span class="hovi-end">' + svg('check', 20) + '</span>' : '');
@@ -312,20 +313,44 @@
     bg.setAttribute('data-hovi', '1');
     var box = document.createElement('div');
     box.className = 'hovi-modal';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.tabIndex = -1;
     bg.appendChild(box);
-    function close() { bg.remove(); }
+    var back = document.activeElement; // focus goes back there when the dialog closes
+    function close() {
+      if (!bg.parentNode) return;
+      bg.remove();
+      try { if (back && back.focus && document.contains(back)) back.focus({ preventScroll: true }); } catch (e) {}
+    }
     // the page must not see the keys typed here (its own shortcuts, "type anywhere" into its message field)
     ['keydown', 'keyup', 'keypress', 'input', 'paste', 'copy', 'cut'].forEach(function (t) {
       bg.addEventListener(t, function (e) {
         if (t === 'keydown' && e.key === 'Escape') close();
+        // Tab stays inside the dialog instead of walking into the page behind it
+        if (t === 'keydown' && e.key === 'Tab') {
+          var f = [].filter.call(box.querySelectorAll('button, input, textarea, select, [tabindex]:not([tabindex="-1"])'), function (el) {
+            return !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+          });
+          if (f.length) {
+            var i = f.indexOf(document.activeElement);
+            if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+            else if (!e.shiftKey && (i < 0 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+          }
+        }
         e.stopPropagation();
       });
     });
     bg.addEventListener('mousedown', function (e) { if (e.target === bg) close(); });
     document.body.appendChild(bg);
     build(box, close);
+    var h = box.querySelector('h3');
+    if (h && !box.hasAttribute('aria-labelledby')) { h.id = h.id || newId('hovi-h-'); box.setAttribute('aria-labelledby', h.id); }
     var f = box.querySelector('textarea, input:not([type=color])');
-    if (f) setTimeout(function () { f.focus(); if (f.select && f.tagName === 'INPUT') f.select(); }, 30);
+    setTimeout(function () {
+      if (f && document.contains(f)) { f.focus(); if (f.select && f.tagName === 'INPUT') f.select(); }
+      else if (!box.contains(document.activeElement)) box.focus();
+    }, 30);
     return { box: box, close: close };
   }
   function buttons(box, list) {
@@ -621,7 +646,7 @@
       h.after(mine);
     }
     mine.setAttribute('data-sig', sig);
-    mine.innerHTML = (st ? '<span class="hovi-pill" style="background:' + esc(st.color) + '"></span>' : '') +
+    mine.innerHTML = (st ? '<span class="hovi-pill" style="background:' + color(st.color) + '"></span>' : '') +
       (note ? '<span title="Есть заметка">' + svg('note', 14) + '</span>' : '') +
       (rem ? '<span class="' + (rem <= Date.now() ? 'due' : '') + '" title="Напоминание: ' + esc(remindText(rem)) + '">' + svg('bell', 14) + '</span>' : '');
     var pill = mine.querySelector('.hovi-pill');
@@ -661,7 +686,7 @@
       bar.appendChild(b);
       return b;
     }
-    btn(st ? '' : 'ghost', st ? '<span class="hovi-dot" style="background:' + esc(st.color) + '"></span><span>' + esc(st.name) + '</span>' : svg('flag', 18) + '<span>Статус</span>',
+    btn(st ? '' : 'ghost', st ? '<span class="hovi-dot" style="background:' + color(st.color) + '"></span><span>' + esc(st.name) + '</span>' : svg('flag', 18) + '<span>Статус</span>',
       'Статус чата', function (b) { openPop(b, statusItems(chat), 'down'); });
     btn(rem ? (rem <= Date.now() ? 'due' : 'set') : 'ghost icon', svg('bell', 18) + (rem ? '<span>' + esc(remindText(rem)) + '</span>' : ''),
       rem ? 'Напоминание: ' + remindText(rem) : 'Напомнить', function (b) { openPop(b, remindItems(chat), 'down'); });

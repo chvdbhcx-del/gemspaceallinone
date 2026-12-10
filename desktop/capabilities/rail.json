@@ -8,6 +8,7 @@
     "allow-get-state",
     "allow-add-account",
     "allow-update-account",
+    "allow-check-proxy",
     "allow-remove-account",
     "allow-move-account",
     "allow-switch-account",
@@ -27,6 +28,7 @@
     "allow-backup-import",
     "allow-login-report",
     "allow-broadcast-send",
+    "allow-send-wait",
     "allow-check-update",
     "allow-install-update",
     "allow-hotkey"

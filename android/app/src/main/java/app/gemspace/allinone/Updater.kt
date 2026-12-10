@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -71,7 +72,8 @@ object Updater {
                 null
             }
             val newer = found?.takeIf { it.build > BuildConfig.VERSION_CODE }
-            activity.runOnUiThread { if (!activity.isFinishing) done(newer) }
+            // a dialog on a destroyed activity throws (BadTokenException)
+            activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) done(newer) }
         }.start()
     }
 
@@ -95,6 +97,24 @@ object Updater {
         }
     }
 
+    /**
+     * The downloaded APK is this app (same package) and newer than it. The installer checks the signature
+     * itself; this stops a wrong or truncated file before Android shows its "parse error".
+     */
+    private fun isOurUpdate(ctx: Context, dm: DownloadManager, id: Long, name: String): Boolean {
+        // where DownloadManager put it (it renames on a name clash), else the name asked for
+        val local = try {
+            dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) else null
+            }
+        } catch (e: Exception) { null }
+        val file = local?.let { Uri.parse(it).path }?.let { java.io.File(it) }
+            ?: ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.resolve(name) ?: return false
+        if (!file.isFile) return false
+        val info = try { ctx.packageManager.getPackageArchiveInfo(file.path, 0) } catch (e: Exception) { null } ?: return false
+        return info.packageName == ctx.packageName && PackageInfoCompat.getLongVersionCode(info) > BuildConfig.VERSION_CODE
+    }
+
     fun offer(activity: Activity, r: Release) {
         AlertDialog.Builder(activity)
             .setTitle("Доступна версия ${r.version}")
@@ -108,7 +128,9 @@ object Updater {
         // Android 8+: the user allows Hovi Space to install apps once
         if (!activity.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(activity, "Разрешите Hovi Space устанавливать приложения, вернитесь и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+            try {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+            } catch (e: android.content.ActivityNotFoundException) { }
             return
         }
         val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -129,6 +151,10 @@ object Updater {
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
                 app.unregisterReceiver(this)
                 val uri = dm.getUriForDownloadedFile(id)
+                if (uri != null && !isOurUpdate(app, dm, id, name)) {
+                    Toast.makeText(app, "Скачанный файл не похож на обновление Hovi Space, установка отменена", Toast.LENGTH_LONG).show()
+                    return
+                }
                 if (uri == null) {
                     Toast.makeText(app, "Не удалось скачать обновление, попробуйте позже", Toast.LENGTH_LONG).show()
                     return

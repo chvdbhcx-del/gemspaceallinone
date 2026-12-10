@@ -99,7 +99,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listScroll: ScrollView
     private val avatars = android.util.LruCache<String, android.graphics.Bitmap>(120)
     private val avatarsFailed = HashSet<String>()
-    private val avatarPool by lazy { java.util.concurrent.Executors.newFixedThreadPool(3) }
+    private val avatarPoolLazy = lazy { java.util.concurrent.Executors.newFixedThreadPool(3) }
+    private val avatarPool by avatarPoolLazy
     private lateinit var feedSlot: FrameLayout
     private var shownFeed = 0
     private var resumed = false
@@ -141,7 +142,16 @@ class MainActivity : AppCompatActivity() {
         if (ok.isEmpty()) req.deny() else req.grant(ok.toTypedArray())
     }
 
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    /** the request came from the settings switch: when Android no longer shows its dialog, open the app's notification settings */
+    private var notifAskedFromSettings = false
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && notifAskedFromSettings) {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+            } catch (e: ActivityNotFoundException) { }
+        }
+        notifAskedFromSettings = false
+    }
 
     // "Резервная копия" in settings: the system file picker, so the file goes wherever the user wants (Files, Drive)
     private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -255,8 +265,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         bcHandler.removeCallbacksAndMessages(null)
-        views.values.forEach { it.destroy() }
+        // answer what the pages still wait for while they exist
+        pendingPermission?.deny()
+        pendingPermission = null
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        // a WebView is destroyed only after it has left the view tree (WebView.destroy docs)
+        views.values.forEach { pages.removeView(it); it.destroy() }
         views.clear()
+        if (avatarPoolLazy.isInitialized()) avatarPool.shutdownNow()
         stopService(Intent(this, KeepAliveService::class.java))
         super.onDestroy()
     }
@@ -1020,6 +1037,7 @@ class MainActivity : AppCompatActivity() {
                     ?.let { android.graphics.Bitmap.createScaledBitmap(it, dp(50), dp(50) * it.height / maxOf(1, it.width), true) }
             } catch (e: Exception) { null }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 if (bmp == null) { avatarsFailed += url; return@runOnUiThread }
                 avatars.put(url, bmp)
                 if (into.tag == url) into.setImageBitmap(bmp)
@@ -1155,6 +1173,7 @@ class MainActivity : AppCompatActivity() {
             for (i in 0 until row.childCount) {
                 val sw = (row.getChildAt(i) as FrameLayout).getChildAt(0) as ImageView
                 val on = Store.COLORS[i] == chosen
+                row.getChildAt(i).isSelected = on
                 (sw.background as GradientDrawable).setStroke(dp(3), if (on) fg else Color.TRANSPARENT)
                 // the ring and a white tick, as on the account sheet's swatches
                 sw.setImageResource(if (on) R.drawable.ic_check else 0)
@@ -1166,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
                     setPadding(dp(7), dp(7), dp(7), dp(7)); setColorFilter(Color.WHITE)
                 }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+                contentDescription = colorName(c)
                 setOnClickListener { chosen = c; paint(); onPick(c) }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
@@ -1228,8 +1248,8 @@ class MainActivity : AppCompatActivity() {
     /** What each account's page was last given for Gem Space's own menus, to send only changes. */
     private val metaSent = mutableMapOf<String, String>()
 
-    /** When each account sent its broadcast and forwarded messages of the last hour, for the hourly limit. */
-    private val sentAt = mutableMapOf<String, MutableList<Long>>()
+    /** When each account sent its broadcast and forwarded messages of the last hour, for the hourly limit (kept in Store). */
+    private val sentAt get() = store.sentAt
     /** Accounts whose page is forwarding a message right now (shared/forward.js): never put to sleep. */
     private val busy = mutableSetOf<String>()
 
@@ -1600,6 +1620,8 @@ class MainActivity : AppCompatActivity() {
     private class Bc(val items: List<BcItem>, val text: String) {
         var i = 0; var stop = false; var done = false; var nextAt = 0L; var reason = ""; var fails = 0; var token = ""; var waitedMs = 0
         var sent = 0; var note = ""
+        /** tokens the page did not answer in time, and their account: a late "sent" still counts against the limits */
+        val late = HashMap<String, String>()
     }
     private var bc: Bc? = null
     private val bcHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1832,12 +1854,20 @@ class MainActivity : AppCompatActivity() {
             "if (window.__gemspaceSend) window.__gemspaceSend(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
                 "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'Страница ещё не загрузилась' });", null)
         // the page waits up to 20 s for its chat list, then opens the chat, types and sends
-        bcHandler.postDelayed({ if (bc === run && run.token == token) bcResult(it.account, token, false, "Страница не ответила") }, 60_000)
+        bcHandler.postDelayed({
+            if (bc === run && run.token == token) { run.late[token] = it.account; bcResult(it.account, token, false, "Страница не ответила") }
+        }, 60_000)
     }
 
     /** The page's answer for the message in flight (bridge "sent"). */
     private fun bcResult(account: String, token: String, ok: Boolean, error: String) {
         val run = bc ?: return
+        // the page sent it after all, past the timeout: the daily and hourly limits must still see it
+        if (token.isNotEmpty() && token != run.token && run.late[token] == account) {
+            run.late.remove(token)
+            if (ok) countSent(account)
+            return
+        }
         if (run.token.isEmpty() || run.token != token) return
         val it = run.items.getOrNull(run.i) ?: return
         if (it.account != account) return
@@ -2023,6 +2053,13 @@ class MainActivity : AppCompatActivity() {
             tile.addView(tileLabel(a.name, active), labelParams())
             // badge on the avatar's top right corner, the same place on every tile
             val n = unread[a.id] ?: 0
+            // TalkBack reads what the tile shows, not only the name
+            tile.contentDescription = buildString {
+                append(a.name)
+                if (active) append(", открыт")
+                if (n > 0) append(", непрочитанных: $n") else if (a.id in attention) append(", новые сообщения")
+                if (sleeping) append(", спит")
+            }
             val avatarRight = avatarRightPx()
             if (n > 0) {
                 tile.addView(TextView(this).apply {
@@ -2230,10 +2267,12 @@ class MainActivity : AppCompatActivity() {
                     if (c == color) setStroke(dp(3), ContextCompat.getColor(this@MainActivity, R.color.fg))
                 }
                 sw.setImageResource(if (c == color) R.drawable.ic_check else 0)
+                sw.isSelected = c == color
             }
         }
         Store.COLORS.forEach { c ->
             colors.addView(ImageView(this).apply {
+                contentDescription = colorName(c)
                 setPadding(dp(7), dp(7), dp(7), dp(7))
                 setColorFilter(Color.WHITE)
                 setOnClickListener {
@@ -2302,7 +2341,14 @@ class MainActivity : AppCompatActivity() {
         val keep = sheet.toggle(c1, R.drawable.ic_bolt, "Работать в фоне", "Значок в шторке, уведомления не теряются", s.keepAlive)
         // switches apply at once (Material): every change is saved right away, so × and Back lose nothing;
         // unloading pages and redrawing the strip wait for the sheet to close
-        notif.setOnCheckedChangeListener { _, on -> s.notifications = on; store.save(); updateKeepAlive() }
+        notif.setOnCheckedChangeListener { _, on ->
+            s.notifications = on; store.save(); updateKeepAlive()
+            // Android 13+: the switch alone shows nothing while the app may not post notifications
+            if (on && Build.VERSION.SDK_INT >= 33 && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
+                notifAskedFromSettings = true
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         preview.setOnCheckedChangeListener { _, on -> s.notifyPreview = on; store.save() }
         keep.setOnCheckedChangeListener { _, on -> s.keepAlive = on; store.save(); updateKeepAlive() }
         sheet.section("Память")
@@ -2315,6 +2361,7 @@ class MainActivity : AppCompatActivity() {
         }
         fun stepBtn(t: String, d: Int) = TextView(this).apply {
             text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER
+            contentDescription = if (d < 0) "Меньше аккаунтов в памяти" else "Больше аккаунтов в памяти"
             setTextColor(ContextCompat.getColor(context, R.color.fg))
             setOnClickListener {
                 max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
@@ -2591,7 +2638,13 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Нужен Android System WebView 128+, работает только первый аккаунт", Toast.LENGTH_LONG).show()
             return null
         }
-        val wv = WebView(this)
+        // the WebView provider can be missing or in the middle of an update: no page then, rather than a crash
+        val wv = try {
+            WebView(this)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Android System WebView недоступен, попробуйте позже", Toast.LENGTH_LONG).show()
+            return null
+        }
         if (multiProfile) {
             // must happen before the WebView is used in any other way
             WebViewCompat.setProfile(wv, profileName(id))
@@ -2603,6 +2656,9 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // the pages never need this phone's files or other apps' content:// data (assets stay readable)
+            allowFileAccess = false
+            allowContentAccess = false
             textZoom = store.settings.uiScale
             // look like mobile Chrome: some sites refuse the WebView marker
             userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
@@ -2623,8 +2679,16 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (!request.isForMainFrame) return false
-                val host = url.host ?: return false
-                if (url.scheme == "https" && (host == "gemspace.com" || host.endsWith(".gemspace.com"))) return false
+                when (url.scheme?.lowercase()) {
+                    "http", "https" -> {
+                        val host = url.host ?: return true
+                        if (url.scheme == "https" && (host == "gemspace.com" || host.endsWith(".gemspace.com"))) return false
+                    }
+                    // the demo's page is an asset; a release build never shows local files
+                    "file" -> return !demo
+                    "about", "data", "blob", "javascript" -> return false
+                    // tel:, mailto:, market: and the like would replace Gem Space with an error page
+                }
                 openExternal(url)
                 return true
             }
@@ -2675,6 +2739,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
+                // camera and microphone only for Gem Space itself, never for a frame of another site
+                val from = request.origin
+                val host = from?.host.orEmpty()
+                if (from?.scheme != "https" || !(host == "gemspace.com" || host.endsWith(".gemspace.com"))) { request.deny(); return }
                 val need = mutableListOf<String>()
                 if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources) need += Manifest.permission.RECORD_AUDIO
                 if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in request.resources) need += Manifest.permission.CAMERA
@@ -2801,6 +2869,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sleep(id: String) {
         pageReady -= id
+        loadingPages -= id
         busy -= id
         metaSent.remove(id)
         val wv = views.remove(id) ?: return
@@ -2818,6 +2887,7 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.sent.remove(a.id)
+        store.sentAt.remove(a.id)
         Notifier.cancel(this, a.id)
         if (multiProfile) {
             // the profile can be deleted only once no WebView uses it; the destroy above is processed on the next frames
@@ -2837,14 +2907,16 @@ class MainActivity : AppCompatActivity() {
     private fun updateKeepAlive() {
         val i = Intent(this, KeepAliveService::class.java)
         if (store.settings.keepAlive && store.accounts.isNotEmpty()) {
-            ContextCompat.startForegroundService(this, i)
+            // Android 12+ refuses a foreground service started while the app is in the background
+            try { ContextCompat.startForegroundService(this, i) } catch (e: IllegalStateException) { }
         } else {
             stopService(i)
         }
     }
 
     private fun download(id: String, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
-        if (!url.startsWith("http")) {
+        // https only: the request carries the account's cookies
+        if (!url.startsWith("https://")) {
             Toast.makeText(this, "Этот файл можно сохранить только из меню самого Gem Space", Toast.LENGTH_LONG).show()
             return
         }
@@ -2854,7 +2926,10 @@ class MainActivity : AppCompatActivity() {
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            // Android 8-9 let an app write to the public Downloads only with WRITE_EXTERNAL_STORAGE, which Hovi Space
+            // does not have; there the file goes to the app's own Downloads folder (the notification opens it)
+            if (Build.VERSION.SDK_INT >= 29) req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            else req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
             cookieManagerFor(id).getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
             getSystemService(DownloadManager::class.java).enqueue(req)
             Toast.makeText(this, "Скачивается: $name", Toast.LENGTH_SHORT).show()
@@ -2869,6 +2944,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(this, "Нечем открыть ссылку", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** Spoken name of a swatch colour (Store.COLORS), for TalkBack. */
+    private fun colorName(c: Int): String = when (Store.COLORS.indexOf(c)) {
+        0 -> "Синий"; 1 -> "Бирюзовый"; 2 -> "Фиолетовый"; 3 -> "Красный"
+        4 -> "Оранжевый"; 5 -> "Зелёный"; 6 -> "Розовый"; 7 -> "Коричневый"
+        else -> "Цвет"
     }
 
     private fun hasPerm(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED

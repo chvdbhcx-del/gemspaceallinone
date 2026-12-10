@@ -17,6 +17,7 @@ const bcClock = (ms) => new Date(Date.now() + ms).toLocaleTimeString('ru-RU', { 
 
 let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
 let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open }
+let bcStarting = false; // between «Начать» and the run: a double click must not start two broadcasts at once
 
 const bcKey = (account, name) => account + '|' + name;
 const bcSplit = (key) => { const i = key.indexOf('|'); return { account: key.slice(0, i), name: key.slice(i + 1) }; };
@@ -129,11 +130,14 @@ function bcForm(body) {
     bcDraft.range = { min, max, limit };
     const settings = { ...state.settings, bc_pause_min: min, bc_pause_max: max, bc_limit: limit };
     const start = async () => {
+      if (bcStarting || bcRunning()) return;
+      bcStarting = true;
       settings.bc_warned = true;
       state.settings = settings;
-      try { await invoke('set_settings', { settings }); } catch (e) { err(String(e)); return; }
+      try { await invoke('set_settings', { settings }); } catch (e) { bcStarting = false; err(String(e)); return; }
       const order = bcChats().map((c) => bcKey(c.account, c.name)).filter((k) => bcDraft.picked.has(k));
       bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, i: 0, stop: false, done: false, open: true };
+      bcStarting = false;
       bcDraft = { text: '', picked: new Set(), q: '' };
       await closeOverlay();
       if (!panelOpen) await setPanel(true);
@@ -217,11 +221,25 @@ async function runBroadcast() {
 }
 
 let bcTimer = null;
+// The card is built once per broadcast and then only updated: it is redrawn every second while waiting, and a
+// rebuilt «Стоп» would lose a click pressed across the redraw and the keyboard focus.
 function renderBc() {
   const box = $('#bc-bar');
+  clearTimeout(bcTimer);
   if (!bc) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
-  const scrolled = box.querySelector('.bc-items')?.scrollTop || 0;
+  if (!box.querySelector('.bc-head')) {
+    box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small></small></span>
+      <button class="btn small" id="bc-stop"></button></div>
+    <div class="bc-prog"></div><div class="bc-reason" hidden></div>
+    <button class="bc-more" id="bc-more"></button><div class="bc-items" hidden></div>`;
+    $('#bc-stop').onclick = () => {
+      if (!bc) return;
+      if (bc.done) { bc = null; renderBc(); return; }
+      bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами'; renderBc();
+    };
+    $('#bc-more').onclick = () => { if (bc) { bc.open = !bc.open; renderBc(); } };
+  }
   const ok = bc.items.filter((x) => x.status === 'ok').length;
   const bad = bc.items.filter((x) => x.status === 'err').length;
   const skip = bc.items.filter((x) => x.status === 'skip').length;
@@ -230,26 +248,36 @@ function renderBc() {
   const left = bc.nextAt ? Math.max(0, Math.ceil((bc.nextAt - Date.now()) / 1000)) : 0;
   const line = bc.done
     ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
+    : bc.stop ? `Останавливаю… отправлено ${ok} из ${total}`
     : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.note ? ` · ${bc.note}` : ''}${left ? ` · следующее через ${left >= 120 ? `${Math.ceil(left / 60)} мин` : `${left} с`}` : ' · отправляется…'}`;
-  const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
-  box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small>${esc(line)}</small></span>
-      ${bc.done ? '<button class="btn small" id="bc-close">Закрыть</button>' : '<button class="btn small danger" id="bc-stop">Стоп</button>'}</div>
-    <div class="bc-prog">${[['ok', ok], ['bad', bad], ['skip', skip]].map(([c, n]) => n ? `<span class="${c}" style="width:${(n / total) * 100}%"></span>` : '').join('')}</div>
-    ${bc.reason ? `<div class="bc-reason">${esc(bc.reason)}</div>` : ''}
-    <button class="bc-more${bc.open ? ' open' : ''}" id="bc-more" aria-expanded="${bc.open}">${bc.open ? 'Скрыть список' : 'Показать список'}</button>
-    ${bc.open ? `<div class="bc-items">${bc.items.map((x) => {
+  box.querySelector('.bc-txt small').textContent = line;
+  const stop = $('#bc-stop');
+  stop.textContent = bc.done ? 'Закрыть' : 'Стоп';
+  stop.classList.toggle('danger', !bc.done);
+  stop.disabled = !bc.done && bc.stop; // stopping: the message on its way still finishes
+  const prog = box.querySelector('.bc-prog');
+  [['ok', ok], ['bad', bad], ['skip', skip]].forEach(([c, n]) => {
+    let el = prog.querySelector('.' + c);
+    if (!el) { el = document.createElement('span'); el.className = c; prog.appendChild(el); }
+    el.style.width = `${(n / total) * 100}%`;
+  });
+  const reason = box.querySelector('.bc-reason');
+  reason.hidden = !bc.reason; reason.textContent = bc.reason || '';
+  const more = $('#bc-more');
+  more.classList.toggle('open', !!bc.open);
+  more.setAttribute('aria-expanded', String(!!bc.open));
+  more.textContent = bc.open ? 'Скрыть список' : 'Показать список';
+  const items = box.querySelector('.bc-items');
+  items.hidden = !bc.open;
+  if (bc.open) {
+    const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
+    const html = bc.items.map((x) => {
       const a = accounts.get(x.account);
       return `<div class="bc-item ${x.status}" title="${esc(x.error)}"><i class="bc-st">${icon_[x.status]}</i><span class="bc-dot" style="background:${esc(a ? a.color : '#888')}"></span><span class="bc-name">${esc(x.name)}</span>${x.error ? `<small>${esc(x.error)}</small>` : ''}</div>`;
-    }).join('')}</div>` : ''}`;
-  const items = box.querySelector('.bc-items');
-  if (items) items.scrollTop = scrolled;
-  const stop = $('#bc-stop');
-  if (stop) stop.onclick = () => { bc.stop = true; bc.reason = 'Остановлено вами'; renderBc(); };
-  const close = $('#bc-close');
-  if (close) close.onclick = () => { bc = null; renderBc(); };
-  $('#bc-more').onclick = () => { bc.open = !bc.open; renderBc(); };
-  clearTimeout(bcTimer);
-  if (bc && !bc.done && bc.nextAt) bcTimer = setTimeout(renderBc, 1000);
+    }).join('');
+    if (items._html !== html) { const top = items.scrollTop; items.innerHTML = html; items._html = html; items.scrollTop = top; }
+  }
+  if (!bc.done && bc.nextAt) bcTimer = setTimeout(renderBc, 1000);
 }
 
 $('#p-bc').onclick = () => openOverlay('broadcast');

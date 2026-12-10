@@ -213,7 +213,9 @@ function crmOverlay(kind, body, a) {
       };
     });
     $('#f-name').focus();
+    let busy = false; // Enter pressed twice, or Enter and a click, must not create the status twice
     const ok = async () => {
+      if (busy) return;
       const name = $('#f-name').value.trim();
       if (!name) { $('#f-name').focus(); return; }
       const c = ($('.swatch.on') || {}).dataset?.c || COLORS[0];
@@ -227,7 +229,8 @@ function crmOverlay(kind, body, a) {
         statuses.push({ id, name, color: c });
         if (a && a.key) cs[a.key] = id;
       }
-      await saveMeta({ ...m, statuses, chat_status: cs });
+      busy = true;
+      try { await saveMeta({ ...m, statuses, chat_status: cs }); } finally { busy = false; }
       closeOverlay();
     };
     $('#f-ok').onclick = ok;
@@ -267,13 +270,18 @@ function crmOverlay(kind, body, a) {
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
     (t ? $('#f-text') : $('#f-name')).focus();
     $('#f-ok').onclick = async () => {
+      const btn = $('#f-ok');
+      if (btn.disabled) return;
       const text = $('#f-text').value.trim();
       if (!text) { alertErr('Напишите текст шаблона'); $('#f-text').focus(); return; }
       const list = (state.templates || []).slice();
-      if (!t && list.length >= 60) { alertErr('Шаблонов не больше 60'); return; }
+      // a template deleted meanwhile (in Gem Space's own menu) comes back as new, never replaces another one
+      const idx = t ? list.findIndex((x) => x.id === t.id) : -1;
+      if (idx < 0 && list.length >= 60) { alertErr('Шаблонов не больше 60'); return; }
       const title = $('#f-name').value.trim() || text.split(/\s+/).join(' ').slice(0, 40);
-      if (t) list.splice(list.findIndex((x) => x.id === t.id), 1, { ...t, title, text });
-      else list.push({ id: newId('t'), title, text });
+      if (idx >= 0) list.splice(idx, 1, { ...t, title, text });
+      else list.push({ id: t ? t.id : newId('t'), title, text });
+      btn.disabled = true; // a double click must not add the template twice
       await saveTemplates(list);
       openOverlay('templates');
     };

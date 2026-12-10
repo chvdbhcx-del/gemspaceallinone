@@ -478,7 +478,12 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,UserAgentClientHint --disk-cache-size=67108864",
         );
         if let Some(url) = &proxy {
-            args.push_str(&format!(" --proxy-server={}://{}:{}", url.scheme(), url.host_str().unwrap_or_default(), url.port().unwrap_or_default()));
+            // port_or_known_default: the URL leaves out port 80 of an HTTP proxy
+            let port = url.port_or_known_default().unwrap_or_default();
+            args.push_str(&format!(" --proxy-server={}://{}:{port}", url.scheme(), url.host_str().unwrap_or_default()));
+            // WebRTC (calls) sends UDP past the proxy and shows the computer's own address to the other side:
+            // only through the proxy, as Chrome's "disable_non_proxied_udp" policy does
+            args.push_str(" --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
         }
         builder = builder.additional_browser_args(&args);
     }
@@ -681,7 +686,16 @@ fn memory_guard(app: &AppHandle) {
     };
     let victim = {
         let live = st.live.lock().unwrap();
-        live.lru.iter().find(|id| Some(id.as_str()) != active.as_deref() && !pinned.contains(*id) && !live.waiters.values().any(|(a, _)| a == *id)).cloned()
+        // nor one that is sending a broadcast message or forwarding (Live::busy)
+        live.lru
+            .iter()
+            .find(|id| {
+                Some(id.as_str()) != active.as_deref()
+                    && !pinned.contains(*id)
+                    && !live.busy.contains(*id)
+                    && !live.waiters.values().any(|(a, _)| a == *id)
+            })
+            .cloned()
     };
     if let Some(id) = victim {
         diag(app, &id, &format!("memory {load}% in use: account put to sleep"));
@@ -792,7 +806,12 @@ fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
     };
     let Some(account) = account else { return Ok(()) };
     if app.get_webview(&label_of(id)).is_none() {
-        create_account_webview(app, &account)?;
+        match create_account_webview(app, &account) {
+            // the patrol (or another command) created it in the meantime: it is awake, which is all we need
+            Err(tauri::Error::WebviewLabelAlreadyExists(_)) => {}
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
     }
     {
         let st = app.state::<AppState>();
@@ -981,6 +1000,16 @@ async fn update_account(
     };
     let (proxy_changed, moves) = proxy_changed;
     save(&app);
+    // an account of the shared browser that now has a proxy would stay online there without it until the
+    // restart: it sleeps instead (it cannot be opened before the restart, see create_account_webview)
+    if proxy_changed && moves && app.get_webview(&label_of(&id)).is_some() {
+        let shared = app.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id && a.shared);
+        if shared {
+            diag(&app, &id, "proxy set: the account sleeps until the restart");
+            sleep(&app, &id);
+            layout(&app);
+        }
+    }
     publish(&app);
     // WebView2 takes the proxy when the account's browser starts, so a running account keeps the old one
     Ok(proxy_changed && (moves || app.get_webview(&label_of(&id)).is_some()))
@@ -992,7 +1021,12 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
     let next = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
+        let before = store.accounts.len();
         store.accounts.retain(|a| a.id != id);
+        // only the folders of an account that was here are deleted, never what an id from the rail names
+        if store.accounts.len() == before {
+            return Err("нет такого аккаунта".into());
+        }
         store.pending_delete.push(id.clone());
         let prefix = format!("{id}|");
         store.chat_labels.retain(|k, _| !k.starts_with(&prefix));

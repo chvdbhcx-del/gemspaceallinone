@@ -65,6 +65,7 @@ function renderRail() {
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '');
     b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
+    if (a.id === state.active && !panelOpen) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
     const ava = b.querySelector('.ava');
     ava.style.background = a.color || COLORS[0];
     ava.style.color = inkOn(a.color || COLORS[0]); // the same letter colour as the account dot
@@ -240,6 +241,7 @@ function renderChats() {
   if (labelFilter && !(state.labels || []).some((l) => l.id === labelFilter)) labelFilter = null;
   if (statusFilter && !(state.statuses || []).some((x) => x.id === statusFilter)) statusFilter = null;
   $('#feed-chips').querySelectorAll('.chip').forEach((c) => {
+    c.setAttribute('aria-pressed', String(c.classList.contains('on')));
     c.onclick = () => {
       if (c.dataset.k === 'all') { feedFilter = null; chatUnreadOnly = false; labelFilter = null; statusFilter = null; remindOnly = false; }
       else if (c.dataset.k === 'unread') chatUnreadOnly = !chatUnreadOnly;
@@ -342,7 +344,22 @@ async function labelMenu(id) {
   await menu.popup();
 }
 
+// The column is redrawn on every state push (every few seconds): the row, chip or link that had the keyboard
+// focus gets it back, instead of the focus falling to the page start under the user's hands.
 function renderFeed() {
+  const f = document.activeElement;
+  let sel = null;
+  if (f && f !== document.body && $('#panel').contains(f)) {
+    const d = f.dataset || {};
+    if (f.matches('.gs-row')) sel = `.gs-row[data-a="${CSS.escape(d.a)}"][data-n="${CSS.escape(d.n)}"]`;
+    else if (f.matches('.feed-row')) sel = `.feed-row[data-key="${CSS.escape(d.key)}"]`;
+    else if (f.matches('.fn-link')) sel = `.fn-link[data-id="${CSS.escape(d.id)}"]`;
+    else if (f.matches('.chip')) { const k = ['k', 's', 'l', 'a'].find((x) => d[x] !== undefined); if (k) sel = `.chip[data-${k}="${CSS.escape(d[k])}"]`; }
+  }
+  renderFeedNow();
+  if (sel && !$('#panel').contains(document.activeElement)) { const el = $('#panel').querySelector(sel); if (el) el.focus({ preventScroll: true }); }
+}
+function renderFeedNow() {
   const box = $('#feed-list');
   if (!box) return;
   $('#p-q').parentNode.hidden = feedTab !== 'all';
@@ -355,7 +372,7 @@ function renderFeed() {
   const present = state.accounts.filter((a) => items.some((i) => i.account === a.id));
   $('#feed-chips').innerHTML = items.length ? [`<button class="chip${feedFilter ? '' : ' on'}" data-a="">Все <b>${items.length}</b></button>`]
     .concat(present.map((a) => `<button class="chip${feedFilter === a.id ? ' on' : ''}" data-a="${esc(a.id)}"><i style="background:${esc(a.color)}"></i>${esc(a.name)} <b>${items.filter((i) => i.account === a.id).length}</b></button>`)).join('') : '';
-  $('#feed-chips').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { feedFilter = c.dataset.a || null; renderFeed(); }; });
+  $('#feed-chips').querySelectorAll('.chip').forEach((c) => { c.setAttribute('aria-pressed', String(c.classList.contains('on'))); c.onclick = () => { feedFilter = c.dataset.a || null; renderFeed(); }; });
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
   $('#feed-clear').hidden = !items.length;
   const fa = feedFilter && accounts.get(feedFilter);
@@ -371,7 +388,7 @@ function renderFeed() {
     const a = accounts.get(i.account);
     const fresh = !feedSeen.has(i.key);
     const who = i.title || a.name;
-    return `<button class="feed-row${fresh ? ' new' : ''}" data-key="${i.key}">
+    return `<button class="feed-row${fresh ? ' new' : ''}" data-key="${esc(i.key)}">
       <span class="cav-wrap"><span class="cav" style="background:${chatColor(who)}">${esc(chatIni(who))}</span>${accDot(a)}</span>
       <span class="fr-main"><span class="fr-top"><span class="fr-title">${esc(who)}</span><span class="fr-meta"><span class="fr-acc">${esc(a.name)}</span> · <span class="fr-time">${esc(when(i.time))}</span></span></span>
       ${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
@@ -535,18 +552,24 @@ function wireProxy(root) {
 
 // A new or changed proxy is tried before it is saved (a connection through it to Gem Space). If it does not
 // work, the reason is shown under the field and the button turns into «…всё равно»: a second press saves it.
+// The field is read-only while it is tried (the result must be about the address that is saved), and a sheet
+// closed in the meantime (Отмена, Esc) saves nothing.
 async function proxyChecked(v, before) {
   const btn = $('#f-ok');
+  const field = $('#f-proxy');
   if (!v.proxy || v.proxy === (before || null) || btn.dataset.label) return true;
   const label = btn.textContent;
   btn.textContent = 'Проверяю прокси…';
+  if (field) field.readOnly = true;
   try {
     const ms = await invoke('check_proxy', { proxy: v.proxy });
+    if (!btn.isConnected) return false;
     const hint = $('#f-proxy-hint');
     if (hint) { hint.textContent = `Прокси работает, ответ за ${ms} мс`; hint.classList.remove('bad'); hint.classList.add('good'); }
     btn.textContent = label;
     return true;
   } catch (e) {
+    if (!btn.isConnected) return false;
     const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
     btn.textContent = label;
     // a malformed address cannot be saved anyway; a proxy that does not answer now may work later
@@ -556,6 +579,8 @@ async function proxyChecked(v, before) {
     }
     alertErr(msg);
     return false;
+  } finally {
+    if (field) field.readOnly = false;
   }
 }
 
@@ -640,7 +665,9 @@ async function openOverlay(kind, a) {
       };
     });
     $('#f-name').focus();
+    let busy = false; // Enter pressed twice, or Enter and a click, must not create the label twice
     const ok = async () => {
+      if (busy) return;
       const name = $('#f-name').value.trim();
       if (!name) { $('#f-name').focus(); return; }
       const c = ($('.swatch.on') || {}).dataset?.c || COLORS[0];
@@ -653,7 +680,8 @@ async function openOverlay(kind, a) {
         labels.push({ id, name, color: c });
         if (a && a.key) map[a.key] = (map[a.key] || []).concat(id);
       }
-      await saveLabels(labels, map);
+      busy = true;
+      try { await saveLabels(labels, map); } finally { busy = false; }
       closeOverlay();
     };
     $('#f-ok').onclick = ok;
@@ -666,10 +694,11 @@ async function openOverlay(kind, a) {
     $('#f-name').focus();
     $('#f-ok').onclick = async () => {
       const v = formValues();
-      $('#f-ok').disabled = true;
-      if (!(await proxyChecked(v))) { $('#f-ok').disabled = false; return; }
+      const btn = $('#f-ok');
+      btn.disabled = true;
+      if (!(await proxyChecked(v))) { btn.disabled = false; return; }
       try { await invoke('add_account', { name: v.name, color: v.color, proxy: v.proxy }); closeOverlay(false); }
-      catch (e) { $('#f-ok').disabled = false; alertErr(e); }
+      catch (e) { btn.disabled = false; alertErr(e); }
     };
     submitOnEnter(body);
   } else if (kind === 'edit') {
@@ -679,8 +708,10 @@ async function openOverlay(kind, a) {
     wireProxy(body);
     $('#f-ok').onclick = async () => {
       const v = formValues();
-      $('#f-ok').disabled = true;
-      if (!(await proxyChecked(v, a.proxy))) { $('#f-ok').disabled = false; return; }
+      const btn = $('#f-ok');
+      btn.disabled = true;
+      if (!(await proxyChecked(v, a.proxy))) { btn.disabled = false; return; }
+      if (!btn.isConnected) return;
       try {
         const restart = await invoke('update_account', { id: a.id, ...v });
         if (restart) {
@@ -699,7 +730,7 @@ async function openOverlay(kind, a) {
           return;
         }
         closeOverlay();
-      } catch (e) { $('#f-ok').disabled = false; alertErr(e); }
+      } catch (e) { btn.disabled = false; alertErr(e); }
     };
     submitOnEnter(body);
   } else if (kind === 'remove') {
@@ -712,7 +743,9 @@ async function openOverlay(kind, a) {
       <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
     $('#f-ok').onclick = async () => {
-      try { await invoke('remove_account', { id: a.id }); closeOverlay(); } catch (e) { alertErr(e); }
+      const btn = $('#f-ok');
+      btn.disabled = true; // a double click must not ask to remove twice
+      try { await invoke('remove_account', { id: a.id }); closeOverlay(); } catch (e) { btn.disabled = false; alertErr(e); }
     };
   } else if (kind === 'update') {
     const u = state.update;
@@ -1015,4 +1048,4 @@ listen('update-progress', (e) => {
   bar.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : '50%';
   if (total && done >= total) $('#f-ok').textContent = 'Устанавливается…';
 });
-invoke('get_state').then(apply);
+invoke('get_state').then(apply).catch((e) => console.error(e));

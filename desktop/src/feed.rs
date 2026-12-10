@@ -43,13 +43,15 @@ impl Feed {
     pub fn push(&mut self, account: &str, title: &str, body: &str, nid: &str, time: u64) -> bool {
         let title: String = title.chars().take(120).collect();
         let body: String = body.chars().take(300).collect();
+        // the page's id for its notification: short (feed_open passes it back to the page)
+        let nid: String = nid.chars().take(64).collect();
         if let Some(top) = self.items.iter().find(|i| i.account == account) {
             if top.title == title && top.body == body && time.saturating_sub(top.time) < DUPLICATE_MS {
                 return false;
             }
         }
         self.next += 1;
-        self.items.push_front(FeedItem { key: self.next, account: account.into(), title, body, time, nid: nid.into() });
+        self.items.push_front(FeedItem { key: self.next, account: account.into(), title, body, time, nid });
         self.items.truncate(MAX_ITEMS);
         true
     }

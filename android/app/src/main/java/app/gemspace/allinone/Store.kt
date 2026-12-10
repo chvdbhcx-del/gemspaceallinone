@@ -62,6 +62,9 @@ class Store(context: Context) {
     /** broadcast messages sent today per account (the daily limit); sentDay is "YYYY-MM-DD" */
     var sentDay = ""
     val sent = mutableMapOf<String, Int>()
+    /** when each account sent its broadcast and forwarded messages of the last hour (the hourly limit), kept
+     *  so that restarting the app does not reset it */
+    val sentAt = mutableMapOf<String, MutableList<Long>>()
     /** notes, statuses, reminders and templates (Crm.kt) */
     val meta = ChatMeta()
 
@@ -95,6 +98,14 @@ class Store(context: Context) {
             }
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
+            val now = System.currentTimeMillis()
+            o.optJSONObject("sentAt")?.let { m ->
+                m.keys().forEach { k ->
+                    val a = m.optJSONArray(k) ?: return@forEach
+                    val t = (0 until a.length()).map { a.optLong(it) }.filter { now - it in 0 until 3_600_000L }
+                    if (t.isNotEmpty()) sentAt[k] = t.toMutableList()
+                }
+            }
         } catch (e: Exception) {
             accounts.clear()
         }
@@ -147,6 +158,10 @@ class Store(context: Context) {
         val o = JSONObject().put("accounts", arr).put("active", active ?: "").put("settings", s)
             .put("labels", ls).put("chatLabels", map)
             .put("sentDay", sentDay).put("sent", JSONObject(sent as Map<*, *>))
+        val now = System.currentTimeMillis()
+        val at = JSONObject()
+        sentAt.forEach { (k, v) -> v.filter { now - it < 3_600_000L }.takeIf { it.isNotEmpty() }?.let { at.put(k, JSONArray(it)) } }
+        o.put("sentAt", at)
         meta.write(o)
         prefs.edit().putString("state", o.toString()).apply()
     }
