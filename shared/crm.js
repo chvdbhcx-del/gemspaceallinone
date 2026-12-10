@@ -168,6 +168,7 @@
       '.hovi-x{width:32px;height:32px;flex-shrink:0;border:0;border-radius:50%;background:none;color:var(--base-80,#65636b);font:18px/1 Arial,sans-serif;cursor:pointer}',
       '.hovi-x:hover{background:var(--base-20,#edecee)}',
       '.hovi-x:disabled{opacity:.3;cursor:default;background:none}',
+      '.hovi-x.hovi-sure{width:auto;padding:0 10px;border-radius:16px;font:600 13px/1 inherit;color:var(--danger-40,#e34646);background:var(--base-20,#edecee);white-space:nowrap}',
       '.hovi-empty{padding:12px 8px;color:var(--base-80,#65636b)}',
       '.hovi-toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:2147483002;max-width:80vw;padding:10px 16px;border-radius:8px;',
       'background:var(--addition-100,#27282a);color:#fff;font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif);box-shadow:var(--box-shadow-popover,0 10px 40px #0000001a)}',
@@ -504,7 +505,14 @@
           bs[0].addEventListener('click', function () { list.splice(i - 1, 0, list.splice(i, 1)[0]); save(); draw(); });
           bs[1].addEventListener('click', function () { list.splice(i + 1, 0, list.splice(i, 1)[0]); save(); draw(); });
           bs[2].addEventListener('click', function () { form(t); });
-          bs[3].addEventListener('click', function () { list.splice(i, 1); save(); draw(); });
+          // × asks once more, as the rail's editor does: the first click turns it into «Удалить?» for 3 s
+          var sure = 0;
+          bs[3].addEventListener('click', function () {
+            if (sure) { clearTimeout(sure); list.splice(i, 1); save(); draw(); return; }
+            bs[3].textContent = 'Удалить?';
+            bs[3].classList.add('hovi-sure');
+            sure = setTimeout(function () { sure = 0; bs[3].textContent = '×'; bs[3].classList.remove('hovi-sure'); }, 3000);
+          });
           row.querySelector('.hovi-grow').addEventListener('click', function () { form(t); });
           wrap.appendChild(row);
         });
