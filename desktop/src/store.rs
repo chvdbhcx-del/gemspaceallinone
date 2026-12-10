@@ -224,6 +224,29 @@ fn copy_profile(from: &std::path::Path, to: &std::path::Path) -> std::io::Result
     })
 }
 
+/// Chromium encrypts cookies with a key kept in the browser's "Local State" (os_crypt), one key per browser
+/// data folder. A profile copied into another browser keeps cookies it cannot read there, and Gem Space
+/// asks to sign in again. The browser the profile moves into gets the old browser's key, so they stay
+/// readable. Only for a browser of one account (its own): the shared browser keeps its own key, which
+/// its other profiles need. Returns false when the old browser has no key yet.
+fn carry_crypt_key(from_local_state: &std::path::Path, to_local_state: &std::path::Path) -> std::io::Result<bool> {
+    let bad = |e: serde_json::Error| std::io::Error::other(e.to_string());
+    let Ok(text) = fs::read_to_string(from_local_state) else { return Ok(false) };
+    let from: serde_json::Value = serde_json::from_str(&text).map_err(bad)?;
+    let Some(key) = from.get("os_crypt").filter(|k| k.get("encrypted_key").is_some()) else { return Ok(false) };
+    let mut to: serde_json::Value = fs::read_to_string(to_local_state)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    to["os_crypt"] = key.clone();
+    if let Some(dir) = to_local_state.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(to_local_state, serde_json::to_vec(&to).map_err(bad)?)?;
+    Ok(true)
+}
+
 /// At start, before any account is loaded (so no browser holds their files): moves each account to where it
 /// belongs, see Account::wants_shared. Its sign-in goes along as a copy of its profile; the old folder stays
 /// until the account's page shows it is still signed in (lib.rs, acc_chats), and if the page asks to sign in
@@ -259,7 +282,19 @@ pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>)
         } else {
             if shared.exists() {
                 match copy_profile(&shared, &own) {
-                    Ok(bytes) => log.push((a.id.clone(), format!("moved to its own browser ({} KB copied)", bytes / 1024))),
+                    Ok(bytes) => {
+                        // without the shared browser's key the copied cookies are unreadable: signed out
+                        let key = match (shared.parent(), own.parent()) {
+                            (Some(s), Some(o)) => carry_crypt_key(&s.join("Local State"), &o.join("Local State")),
+                            _ => Ok(false),
+                        };
+                        let key = match key {
+                            Ok(true) => "cookie key carried",
+                            Ok(false) => "no cookie key to carry",
+                            Err(_) => "cookie key not carried",
+                        };
+                        log.push((a.id.clone(), format!("moved to its own browser ({} KB copied, {key})", bytes / 1024)));
+                    }
                     Err(e) => {
                         // the shared profile stays where it is; the account still opens there (without its proxy
                         // it would leave the user's own address, so lib.rs refuses to open it until it moves)
@@ -636,6 +671,27 @@ mod tests {
         let b = new_id();
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    }
+
+    #[test]
+    fn the_cookie_key_moves_with_the_profile() {
+        let dir = std::env::temp_dir().join(format!("hovi-key-{}", new_id()));
+        let (from, to) = (dir.join("shared").join("Local State"), dir.join("own").join("Local State"));
+        // no key yet: nothing written
+        assert!(!carry_crypt_key(&from, &to).unwrap());
+        fs::create_dir_all(from.parent().unwrap()).unwrap();
+        fs::write(&from, r#"{"os_crypt":{"encrypted_key":"RFBBUEkx","audit_enabled":true},"other":1}"#).unwrap();
+        // a fresh browser: Local State with only the key
+        assert!(carry_crypt_key(&from, &to).unwrap());
+        let got: serde_json::Value = serde_json::from_str(&fs::read_to_string(&to).unwrap()).unwrap();
+        assert_eq!(got["os_crypt"]["encrypted_key"], "RFBBUEkx");
+        assert!(got.get("other").is_none());
+        // an existing browser keeps its other settings, the key is replaced
+        fs::write(&to, r#"{"os_crypt":{"encrypted_key":"old"},"browser":{"x":2}}"#).unwrap();
+        assert!(carry_crypt_key(&from, &to).unwrap());
+        let got: serde_json::Value = serde_json::from_str(&fs::read_to_string(&to).unwrap()).unwrap();
+        assert_eq!((got["os_crypt"]["encrypted_key"].as_str(), got["browser"]["x"].as_i64()), (Some("RFBBUEkx"), Some(2)));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
