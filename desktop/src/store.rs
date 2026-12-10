@@ -475,19 +475,26 @@ fn radix36(mut n: u128) -> String {
     String::from_utf8(out).unwrap()
 }
 
-/// Accepts "socks5://host:port", "http://host:port" or a bare "host:port" (taken as HTTP).
+/// Accepts "socks5://host:port", "http://host:port" or a bare "host:port" (taken as HTTP), each also with
+/// "login:password@" before the host (relay.rs handles those).
 pub fn parse_proxy(s: &str) -> Result<Url, String> {
     let s = s.trim();
-    let full = if s.contains("://") { s.to_string() } else { format!("http://{s}") };
-    let url = Url::parse(&full).map_err(|_| format!("Не понял адрес прокси: {s}"))?;
+    let (scheme, rest) = s.split_once("://").unwrap_or(("http", s));
+    let scheme = if scheme.eq_ignore_ascii_case("socks5h") { "socks5" } else { scheme };
+    // the "host:port:login:password" form that proxy shops give out
+    let parts: Vec<&str> = rest.split(':').collect();
+    let full = if !rest.contains('@') && parts.len() == 4 && parts[1].parse::<u16>().is_ok() {
+        format!("{scheme}://{}:{}@{}:{}", parts[2], parts[3], parts[0], parts[1])
+    } else {
+        format!("{scheme}://{rest}")
+    };
+    // the input is not repeated in the message: it may hold a password
+    let url = Url::parse(&full).map_err(|_| "Не понял адрес прокси. Пример: socks5://логин:пароль@1.2.3.4:1080".to_string())?;
     if !matches!(url.scheme(), "http" | "socks5") {
         return Err("Прокси должен быть http:// или socks5://".into());
     }
     if url.host_str().is_none() || url.port().is_none() {
         return Err("Укажите прокси как хост:порт, например socks5://1.2.3.4:1080".into());
-    }
-    if !url.username().is_empty() {
-        return Err("Прокси с логином и паролем WebView2 не поддерживает, нужен прокси без авторизации".into());
     }
     Ok(url)
 }
@@ -501,7 +508,12 @@ mod tests {
         assert_eq!(parse_proxy("1.2.3.4:8080").unwrap().as_str(), "http://1.2.3.4:8080/");
         assert!(parse_proxy("socks5://h:1080").is_ok());
         assert!(parse_proxy("ftp://h:1").is_err());
-        assert!(parse_proxy("socks5://u:p@h:1080").is_err());
+        assert!(parse_proxy("socks5://u:p@h:1080").is_ok());
+        assert_eq!(parse_proxy("u:p%40s@1.2.3.4:8080").unwrap().password(), Some("p%40s"));
+        let shop = parse_proxy("socks5://1.2.3.4:1080:login:pw").unwrap();
+        assert_eq!((shop.username(), shop.password(), shop.port()), ("login", Some("pw"), Some(1080)));
+        assert_eq!(parse_proxy("1.2.3.4:8080:login:pw").unwrap().scheme(), "http");
+        assert!(!parse_proxy("socks5://u:secret@").unwrap_err().contains("secret"));
         assert!(parse_proxy("host").is_err());
     }
 

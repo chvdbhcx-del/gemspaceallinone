@@ -63,7 +63,7 @@ function renderRail() {
     // while "Все чаты" is open the feed tile is the selected one, not the account behind it
     b.className = 'tile' + (a.id === state.active && !panelOpen ? ' active' : '') + (a.awake ? '' : ' sleeping');
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
-    b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${a.proxy}` : '');
+    b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '');
     b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
     const ava = b.querySelector('.ava');
     ava.style.background = a.color || COLORS[0];
@@ -478,7 +478,16 @@ function wireColors(root) {
   if (name && ava) name.addEventListener('input', () => { if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
-const PROXY_HINT = 'SOCKS5 или HTTP. Прокси с паролем пока не поддерживаются.';
+const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт';
+// a proxy for showing: without its login and password
+function maskProxy(p) {
+  const m = String(p || '').match(/^([a-z0-9]+:\/\/)?(.*)$/i);
+  const scheme = m[1] || '', rest = m[2];
+  const at = rest.lastIndexOf('@');
+  if (at >= 0) return `${scheme}${rest.slice(at + 1)} (с логином)`;
+  const parts = rest.split(':');
+  return parts.length === 4 ? `${scheme}${parts[0]}:${parts[1]} (с логином)` : String(p);
+}
 function accountForm(a) {
   const color = a ? a.color : COLORS[state.accounts.length % COLORS.length];
   return `<div class="acc-form">
@@ -494,7 +503,7 @@ function accountForm(a) {
     </div>
     <details class="af-card af-more"${a && a.proxy ? ' open' : ''}>
       <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
-      <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://1.2.3.4:1080 или http://1.2.3.4:8080">
+      <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://логин:пароль@1.2.3.4:1080" autocomplete="off" spellcheck="false">
       <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
@@ -512,15 +521,42 @@ function submitOnEnter(root) {
   });
 }
 
-// typing in the proxy field takes back its error
+// typing in the proxy field takes back its error, its check result and «…всё равно» on the button
 function wireProxy(root) {
   const proxy = root.querySelector('#f-proxy');
   const hint = root.querySelector('#f-proxy-hint');
   if (proxy) proxy.addEventListener('input', () => {
-    if (proxy.getAttribute('aria-invalid') !== 'true') return;
     proxy.removeAttribute('aria-invalid');
-    if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad'); }
+    if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad', 'good'); }
+    const ok = root.querySelector('#f-ok');
+    if (ok && ok.dataset.label) { ok.textContent = ok.dataset.label; delete ok.dataset.label; }
   });
+}
+
+// A new or changed proxy is tried before it is saved (a connection through it to Gem Space). If it does not
+// work, the reason is shown under the field and the button turns into «…всё равно»: a second press saves it.
+async function proxyChecked(v, before) {
+  const btn = $('#f-ok');
+  if (!v.proxy || v.proxy === (before || null) || btn.dataset.label) return true;
+  const label = btn.textContent;
+  btn.textContent = 'Проверяю прокси…';
+  try {
+    const ms = await invoke('check_proxy', { proxy: v.proxy });
+    const hint = $('#f-proxy-hint');
+    if (hint) { hint.textContent = `Прокси работает, ответ за ${ms} мс`; hint.classList.remove('bad'); hint.classList.add('good'); }
+    btn.textContent = label;
+    return true;
+  } catch (e) {
+    const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
+    btn.textContent = label;
+    // a malformed address cannot be saved anyway; a proxy that does not answer now may work later
+    if (!/^(Не понял|Укажите|Прокси должен)/.test(msg)) {
+      btn.dataset.label = label;
+      btn.textContent = before === undefined ? 'Добавить всё равно' : 'Сохранить всё равно';
+    }
+    alertErr(msg);
+    return false;
+  }
 }
 
 function formValues() {
@@ -631,6 +667,7 @@ async function openOverlay(kind, a) {
     $('#f-ok').onclick = async () => {
       const v = formValues();
       $('#f-ok').disabled = true;
+      if (!(await proxyChecked(v))) { $('#f-ok').disabled = false; return; }
       try { await invoke('add_account', { name: v.name, color: v.color, proxy: v.proxy }); closeOverlay(false); }
       catch (e) { $('#f-ok').disabled = false; alertErr(e); }
     };
@@ -643,6 +680,7 @@ async function openOverlay(kind, a) {
     $('#f-ok').onclick = async () => {
       const v = formValues();
       $('#f-ok').disabled = true;
+      if (!(await proxyChecked(v, a.proxy))) { $('#f-ok').disabled = false; return; }
       try {
         const restart = await invoke('update_account', { id: a.id, ...v });
         if (restart) {
