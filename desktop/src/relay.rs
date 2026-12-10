@@ -30,7 +30,7 @@ pub fn needs_relay(url: &Url) -> bool {
 
 /// The proxy address without the login and password, for showing.
 pub fn masked(url: &Url) -> String {
-    format!("{}://{}:{}", url.scheme(), url.host_str().unwrap_or_default(), url.port().unwrap_or_default())
+    format!("{}://{}:{}", url.scheme(), url.host_str().unwrap_or_default(), url.port_or_known_default().unwrap_or_default())
 }
 
 struct Relay {
@@ -196,7 +196,8 @@ async fn read_addr<S: AsyncRead + Unpin>(s: &mut S, atyp: u8) -> Result<String, 
 /// Opens host:port through the proxy, logging in when it has a login.
 pub async fn open(upstream: &Url, host: &str, port: u16) -> Result<TcpStream, Fail> {
     let proxy_host = upstream.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_string();
-    let proxy_port = upstream.port().unwrap_or(1080);
+    // the URL leaves out a port that is the scheme's default (an HTTP proxy on port 80)
+    let proxy_port = upstream.port_or_known_default().unwrap_or(1080);
     let mut s = match timeout(STEP, TcpStream::connect((proxy_host.as_str(), proxy_port))).await {
         Err(_) => return Err(Fail::Timeout),
         Ok(Err(_)) => return Err(Fail::Unreachable),
@@ -290,6 +291,10 @@ async fn socks_connect<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, user: &str,
 
 /// The client side of an HTTP CONNECT with Basic authorization.
 async fn http_connect<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, user: &str, pass: &str, host: &str, port: u16) -> Result<(), Fail> {
+    // the address goes into the request line: nothing that could end it or add a header
+    if host.is_empty() || host.chars().any(|c| c.is_ascii_control() || c == ' ') {
+        return Err(Fail::Garbled);
+    }
     let target = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
     let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
     if !user.is_empty() || !pass.is_empty() {
@@ -373,6 +378,17 @@ mod tests {
         assert!(needs_relay(&u));
         assert_eq!(masked(&u), "socks5://10.0.0.1:1080");
         assert!(!needs_relay(&Url::parse("http://10.0.0.1:8080").unwrap()));
+        assert_eq!(masked(&Url::parse("http://u:p@10.0.0.1:80").unwrap()), "http://10.0.0.1:80");
+    }
+
+    #[test]
+    fn http_target_cannot_add_headers() {
+        rt().block_on(async {
+            let mut buf: Vec<u8> = Vec::new();
+            let bad = http_connect(&mut tokio::io::join(&b""[..], &mut buf), "u", "p", "a.test:443 HTTP/1.1\r\nX-Evil: 1\r\n", 443).await;
+            assert_eq!(bad.unwrap_err(), Fail::Garbled);
+            assert!(buf.is_empty());
+        });
     }
 
     /// A fake SOCKS5 proxy with a login, in front of a fake site that answers "pong" to "ping".

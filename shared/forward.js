@@ -17,6 +17,7 @@
 
   // the limits, as Hovi Space gives them with the menus' data (__hoviMeta(...).send)
   var S = { limit: 50, min: 25, max: 70, today: 0, recent: [], hour: 30, every: 10, rest_min: 180, rest_max: 360, warned: false };
+  var known = false; // the real limits and today's count have come from Hovi Space (not only the defaults above)
   var prevMeta = window.__hoviMeta;
   window.__hoviMeta = function (m) {
     if (prevMeta) { try { prevMeta(m); } catch (e) {} }
@@ -24,6 +25,9 @@
     if (s && typeof s === 'object') {
       for (var k in S) if (Object.prototype.hasOwnProperty.call(s, k)) S[k] = s[k];
       if (!Array.isArray(S.recent)) S.recent = [];
+      // never looser than the defaults' shape: a missing or zero limit must not turn into "no limit"
+      ['hour', 'every'].forEach(function (k) { S[k] = Math.max(1, Number(S[k]) || 1); });
+      known = true;
     }
   };
   function edit(e) {
@@ -31,6 +35,11 @@
   }
   function ui() { return window.__hoviUi; }
   function toast(m) { if (ui()) ui().toast(m); }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
 
   // ---------- Gem Space's own services, from its webpack bundle ----------
 
@@ -85,7 +94,7 @@
       m.handleMessageError = function (a) {
         try {
           var f = a && a.message && pending[a.message.clientUuid];
-          if (f) f(false, String((a.error && (a.error.message || a.error.code)) || 'ошибка'));
+          if (f) f(false, String((a.error && (a.error.code || a.error.message)) || 'ошибка'));
         } catch (e) {}
         return her.apply(this, arguments);
       };
@@ -240,6 +249,8 @@
     var json = contentOf(msg);
     if (!json) return toast('Такое сообщение нельзя переслать без имени');
     if (run && !run.done) return toast('Предыдущая пересылка ещё идёт');
+    // without today's count from Hovi Space the daily limit could be passed: ask for it and try again
+    if (!known) { edit({ get: true }); return toast('Hovi Space ещё передаёт лимиты аккаунта, попробуйте через пару секунд'); }
     var pv = preview(msg, json);
     var picked = {};
     var q = '';
@@ -247,19 +258,18 @@
     var all = [];
     css();
     U.modal(function (box, close) {
-      var esc = U.esc;
       box.classList.add('hvf-modal');
       box.innerHTML =
         '<div class="hvf-top"><span class="hvf-badge">' + ico('fwd', 22) + '</span>' +
-          '<div class="hvf-ttl"><h3>Переслать без имени</h3><small>Новым сообщением от этого аккаунта, без «Переслано от»</small></div>' +
-          '<button type="button" class="hvf-x" title="Закрыть">' + ico('x') + '</button></div>' +
+          '<div class="hvf-ttl"><h3 id="hvf-title">Переслать без имени</h3><small>Новым сообщением от этого аккаунта, без «Переслано от»</small></div>' +
+          '<button type="button" class="hvf-x" title="Закрыть" aria-label="Закрыть">' + ico('x') + '</button></div>' +
         '<div class="hvf-msg"><div class="hvf-bubble"><b>' + esc(pv.kind) + '</b>' + (pv.text ? '<span class="hvf-txt"></span>' : '') + '</div></div>' +
         '<div class="hvf-tools"><div class="hvf-seg" role="tablist">' +
-          '<button type="button" data-t="p2p">' + ico('user', 18) + '<span>Личные</span><i></i></button>' +
-          '<button type="button" data-t="group">' + ico('group', 18) + '<span>Группы</span><i></i></button></div>' +
-          '<label class="hvf-search">' + ico('search', 18) + '<input type="text" placeholder="Найти чат" autocomplete="off" spellcheck="false"></label></div>' +
+          '<button type="button" role="tab" data-t="p2p">' + ico('user', 18) + '<span>Личные</span><i></i></button>' +
+          '<button type="button" role="tab" data-t="group">' + ico('group', 18) + '<span>Группы</span><i></i></button></div>' +
+          '<label class="hvf-search">' + ico('search', 18) + '<input type="text" placeholder="Найти чат" aria-label="Найти чат" autocomplete="off" spellcheck="false"></label></div>' +
         '<label class="hvf-all"><span class="hvf-cb"></span><b>Выбрать все</b><small></small><em class="hvf-keys"></em></label>' +
-        '<div class="hvf-list"></div>' +
+        '<div class="hvf-list" role="listbox" aria-multiselectable="true" aria-label="Чаты"></div>' +
         '<div class="hvf-foot">' +
           '<div class="hvf-facts"></div>' +
           (S.warned ? '' : '<label class="hvf-warn"><input type="checkbox"><span class="hvf-cb"></span><span>' + ico('warn', 18) +
@@ -270,6 +280,7 @@
       if (pv.text) box.querySelector('.hvf-txt').textContent = pv.text;
       var list = box.querySelector('.hvf-list');
       list.tabIndex = -1;
+      box.setAttribute('aria-labelledby', 'hvf-title');
       var allRow = box.querySelector('.hvf-all');
       var warnOk = box.querySelector('.hvf-warn input');
       var go = box.querySelector('.hvf-go');
@@ -305,6 +316,8 @@
         view.forEach(function (c, i) {
           var row = document.createElement('label');
           row.className = 'hvf-row' + (picked[c.id] ? ' on' : '') + (i === cur ? ' cur' : '');
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', picked[c.id] ? 'true' : 'false');
           row.innerHTML = avatar(c) + '<span class="hvf-who"><b></b><small>' + (c.p2p ? 'личный чат' : 'группа') + ' · ' + esc(ago(c.last)) + '</small></span><span class="hvf-cb"></span>';
           row.querySelector('b').textContent = c.name;
           row.addEventListener('mousedown', function (e) { if (e.shiftKey) e.preventDefault(); }); // no text selection on Shift+click
@@ -323,7 +336,11 @@
       }
       // ---- keyboard, as in Telegram: arrows move, Space marks, Shift+arrows or Shift+click mark several ----
       var view = [], els = [], cur = -1, anchor = -1;
-      function paintRow(i) { if (els[i]) els[i].classList.toggle('on', !!picked[view[i].id]); }
+      function paintRow(i) {
+        if (!els[i]) return;
+        els[i].classList.toggle('on', !!picked[view[i].id]);
+        els[i].setAttribute('aria-selected', picked[view[i].id] ? 'true' : 'false');
+      }
       function set(i, on) { var c = view[i]; if (!c) return; if (on) picked[c.id] = c; else delete picked[c.id]; paintRow(i); }
       function toggle(i) { var c = view[i]; if (!c) return; set(i, !picked[c.id]); sum(); }
       function setRange(a, b, on) { for (var k = Math.min(a, b); k <= Math.max(a, b); k++) set(k, on); sum(); }
@@ -340,6 +357,8 @@
         var inSearch = e.target === searchEl;
         var k = e.key;
         if (e.target && e.target.tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) return;
+        // the risk checkbox keeps its own Space (otherwise it could not be ticked from the keyboard)
+        if (e.target === warnOk && k === ' ') return;
         if ((k === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); go.click(); return; }
         if (k === 'ArrowDown' || k === 'ArrowUp') {
           e.preventDefault();
@@ -347,7 +366,7 @@
           var next = cur < 0 ? 0 : cur + (k === 'ArrowDown' ? 1 : -1);
           if (e.shiftKey && cur >= 0) {
             // Shift+arrow: the chat moved onto gets the state of the one where the run started
-            if (anchor < 0) anchor = cur;
+            if (anchor < 0 || anchor >= view.length) anchor = cur;
             var on = !!picked[view[anchor].id] || anchor === cur;
             if (anchor === cur) set(cur, true);
             moveTo(next);
@@ -418,6 +437,7 @@
       box.querySelector('.hvf-cancel').addEventListener('click', close);
       if (warnOk) warnOk.addEventListener('change', function () { box.querySelector('.hvf-warn').classList.toggle('on', warnOk.checked); sum(); });
       go.addEventListener('click', function () {
+        if (run && !run.done) return toast('Предыдущая пересылка ещё идёт'); // never two runs at once
         var k = Math.min(count(), left());
         if (!k || (warnOk && !warnOk.checked)) return;
         if (warnOk) { S.warned = true; edit({ warned: true }); }
@@ -533,8 +553,9 @@
     bar();
   }
 
+  // the progress card: built once per run and then only updated, so "Стоп" stays the same element (a click
+  // or keyboard focus on it is never lost to the redraw every second) and the list keeps its scroll
   function bar() {
-    var U = ui();
     var el = document.querySelector('.hvf-bar');
     if (!run) { if (el) el.remove(); return; }
     css();
@@ -542,6 +563,20 @@
       el = document.createElement('div');
       el.className = 'hvf-bar';
       el.setAttribute('data-hovi', '1');
+      el.setAttribute('role', 'region');
+      el.setAttribute('aria-label', 'Пересылка без имени');
+      el.innerHTML = '<div class="hvf-head"><span class="hvf-tt"><b>Пересылка без имени</b><small></small></span>' +
+        '<button type="button" class="hovi-btn hvf-stop">Стоп</button></div>' +
+        '<div class="hvf-prog"></div><div class="hvf-reason" hidden></div>' +
+        '<button type="button" class="hovi-btn link hvf-more" aria-expanded="false"></button><div class="hvf-items" hidden></div>';
+      el.querySelector('.hvf-stop').addEventListener('click', function () {
+        if (!run) return;
+        if (run.done) { run = null; bar(); return; }
+        run.stop = true;
+        if (!run.reason) run.reason = 'Остановлено вами';
+        bar();
+      });
+      el.querySelector('.hvf-more').addEventListener('click', function () { if (run) { run.open = !run.open; bar(); } });
       document.body.appendChild(el);
     }
     var items = run.items, total = items.length;
@@ -550,24 +585,30 @@
     var wait = run.nextAt ? Math.max(0, Math.ceil((run.nextAt - Date.now()) / 1000)) : 0;
     var line = run.done
       ? 'Готово: отправлено ' + ok + ' из ' + total + (bad ? ', ошибок ' + bad : '') + (skip ? ', пропущено ' + skip : '')
+      : run.stop ? 'Останавливаю… отправлено ' + ok + ' из ' + total
       : 'Отправлено ' + ok + ' из ' + total + (bad ? ', ошибок ' + bad : '') +
         (run.note ? ' · ' + run.note : '') + (wait ? ' · следующее через ' + (wait >= 120 ? Math.ceil(wait / 60) + ' мин' : wait + ' с') : ' · отправляется…');
-    var esc = U ? U.esc : String;
-    el.innerHTML = '<div class="hvf-head"><span class="hvf-tt"><b>Пересылка без имени</b><small></small></span>' +
-      (run.done ? '<button type="button" class="hovi-btn hvf-close">Закрыть</button>' : '<button type="button" class="hovi-btn hvf-stop">Стоп</button>') + '</div>' +
-      '<div class="hvf-prog">' + [['ok', ok], ['bad', bad], ['skip', skip]].map(function (x) { return x[1] ? '<span class="' + x[0] + '" style="width:' + (x[1] / total * 100) + '%"></span>' : ''; }).join('') + '</div>' +
-      (run.reason ? '<div class="hvf-reason"></div>' : '') +
-      '<button type="button" class="hovi-btn link hvf-more">' + (run.open ? 'Скрыть список' : 'Показать список') + '</button>' +
-      (run.open ? '<div class="hvf-items">' + items.map(function (x) {
+    el.querySelector('.hvf-tt small').textContent = line;
+    var btn = el.querySelector('.hvf-stop');
+    btn.textContent = run.done ? 'Закрыть' : 'Стоп';
+    btn.disabled = !run.done && run.stop;
+    el.querySelector('.hvf-prog').innerHTML = [['ok', ok], ['bad', bad], ['skip', skip]].map(function (x) {
+      return x[1] ? '<span class="' + x[0] + '" style="width:' + (x[1] / total * 100) + '%"></span>' : '';
+    }).join('');
+    var reason = el.querySelector('.hvf-reason');
+    reason.hidden = !run.reason;
+    reason.textContent = run.reason || '';
+    var more = el.querySelector('.hvf-more');
+    more.textContent = run.open ? 'Скрыть список' : 'Показать список';
+    more.setAttribute('aria-expanded', run.open ? 'true' : 'false');
+    var box = el.querySelector('.hvf-items');
+    box.hidden = !run.open;
+    if (run.open) {
+      var html = items.map(function (x) {
         return '<div class="hvf-it ' + x.status + '"><i>' + ({ ok: '✓', err: '!', skip: '–', sending: '…', wait: '' }[x.status]) + '</i><span>' + esc(x.name) + '</span>' + (x.error ? '<small>' + esc(x.error) + '</small>' : '') + '</div>';
-      }).join('') + '</div>' : '');
-    el.querySelector('small').textContent = line;
-    if (run.reason) el.querySelector('.hvf-reason').textContent = run.reason;
-    var stop = el.querySelector('.hvf-stop');
-    if (stop) stop.addEventListener('click', function () { run.stop = true; run.reason = 'Остановлено вами'; bar(); });
-    var cl = el.querySelector('.hvf-close');
-    if (cl) cl.addEventListener('click', function () { run = null; bar(); });
-    el.querySelector('.hvf-more').addEventListener('click', function () { run.open = !run.open; bar(); });
+      }).join('');
+      if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
+    }
   }
   // the page is closed or reloaded in the middle: Hovi Space may put the account to sleep again
   window.addEventListener('pagehide', function () { if (run && !run.done) edit({ busy: false }); });
@@ -599,6 +640,7 @@
       '.hvf-search{flex:1;display:flex !important;align-items:center;gap:8px;margin:0 !important;padding:0 12px;border-radius:12px;background:var(--base-20,#edecee);color:var(--base-80,#65636b) !important}',
       '.hovi-modal .hvf-search input{flex:1;padding:0 !important;height:40px;background:none !important;border:0 !important;border-radius:0}',
       '.hvf-all{display:flex !important;align-items:center;gap:10px;margin:0 !important;padding:6px 26px 6px 30px;color:var(--base-110,#1f1f21) !important;cursor:pointer;font:inherit !important}',
+      '.hvf-all[hidden]{display:none !important}',
       '.hvf-all .hvf-cb{order:3}.hvf-all b{font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif)}',
       '.hvf-all small{flex:1;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
       '.hvf-list{flex:1;min-height:120px;overflow:auto;padding:0 10px;border-top:1px solid var(--base-120_08,#1c1b1e14);border-bottom:1px solid var(--base-120_08,#1c1b1e14)}',

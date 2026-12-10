@@ -381,7 +381,11 @@ impl Store {
                 if id != a.id {
                     renamed.insert(a.id.clone(), id.clone());
                 }
-                self.accounts.push(Account::new(id, name, color, proxy, a.pinned));
+                let mut account = Account::new(id, name, color, proxy, a.pinned);
+                // as in add_account: a new account has no data yet, so without a proxy it starts in the shared
+                // browser instead of a browser of its own each (dozens of browsers until the next start)
+                account.shared = account.wants_shared();
+                self.accounts.push(account);
                 added += 1;
             }
         }
@@ -493,7 +497,10 @@ pub fn parse_proxy(s: &str) -> Result<Url, String> {
     if !matches!(url.scheme(), "http" | "socks5") {
         return Err("Прокси должен быть http:// или socks5://".into());
     }
-    if url.host_str().is_none() || url.port().is_none() {
+    // port() is None for http://host:80 as well (the scheme's default), which is still a port given
+    let host_port = full.split_once("://").map_or("", |(_, r)| r).rsplit('@').next().unwrap_or_default();
+    let port_80 = host_port.split(['/', '?', '#']).next().is_some_and(|hp| hp.ends_with(":80"));
+    if url.host_str().is_none() || (url.port().is_none() && !port_80) {
         return Err("Укажите прокси как хост:порт, например socks5://1.2.3.4:1080".into());
     }
     Ok(url)
@@ -515,6 +522,9 @@ mod tests {
         assert_eq!(parse_proxy("1.2.3.4:8080:login:pw").unwrap().scheme(), "http");
         assert!(!parse_proxy("socks5://u:secret@").unwrap_err().contains("secret"));
         assert!(parse_proxy("host").is_err());
+        assert_eq!(parse_proxy("http://1.2.3.4:80").unwrap().port_or_known_default(), Some(80));
+        assert!(parse_proxy("socks5://1.2.3.4").is_err());
+        assert!(parse_proxy("http://1.2.3.4").is_err());
     }
 
     fn acc(id: &str, name: &str) -> Account {
@@ -536,6 +546,8 @@ mod tests {
         assert_eq!(b.settings.max_awake, 5);
         assert_eq!(b.labels.len(), 1);
         assert_eq!(b.chat_labels.get("k1-0|Ирина"), Some(&vec!["l1".to_string()]));
+        // the added account has no proxy: it starts in the shared browser
+        assert!(b.accounts.iter().find(|x| x.id == "k1-0").unwrap().shared);
     }
 
     #[test]
