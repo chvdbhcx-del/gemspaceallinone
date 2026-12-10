@@ -4,6 +4,7 @@
 
 mod crm;
 mod feed;
+mod relay;
 mod store;
 mod update;
 
@@ -447,13 +448,21 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
                 _ => PermissionResponse::Default,
             }
         });
-    let proxy = account.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty() && !account.shared).and_then(|p| match store::parse_proxy(p) {
-        Ok(url) => Some(url),
-        Err(e) => {
-            eprintln!("gemspace: bad proxy for {}: {e}", account.id);
-            None
-        }
-    });
+    // an account whose proxy cannot be used stays closed rather than going online without it
+    let mut proxy = match account.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty() && !account.shared) {
+        Some(p) => Some(store::parse_proxy(p).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?),
+        None => None,
+    };
+    // a proxy with a login goes through a local server that logs in for the browser (relay.rs). If that
+    // server cannot start, the account stays closed rather than going online without its proxy.
+    if let Some(url) = proxy.as_ref().filter(|u| relay::needs_relay(u)) {
+        let local = relay::local_for(&account.id, url, |task| {
+            tauri::async_runtime::spawn(task);
+        })
+        .map_err(|e| tauri::Error::Io(std::io::Error::other(format!("Не удалось запустить прокси аккаунта: {e}"))))?;
+        diag(app, &account.id, &format!("proxy {} via local {}", relay::masked(url), local));
+        proxy = Some(local);
+    }
     // WebView2 introduces itself as "Microsoft Edge WebView2" (user agent "Edg/", Sec-CH-UA). The page
     // runs as in Chrome instead, where Gem Space's sign-in works: Chrome's user agent of the same version,
     // no client hints. wry's own arguments are kept (they are replaced once any are given), proxy included.
@@ -929,6 +938,14 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
     save(&app);
     switch_to(&app, &id)?;
     Ok(id)
+}
+
+/// Checks a proxy before it is saved: opens a connection through it to Gem Space. Returns the time it took in
+/// milliseconds, or why it failed.
+#[tauri::command]
+async fn check_proxy(proxy: String) -> Result<u64, String> {
+    let url = store::parse_proxy(&proxy)?;
+    relay::check(&url).await.map(|ms| ms as u64).map_err(|e| e.text())
 }
 
 /// Returns true when the account has to be restarted for a new proxy to apply.
@@ -1775,6 +1792,7 @@ pub fn run() {
             get_state,
             add_account,
             update_account,
+            check_proxy,
             remove_account,
             move_account,
             switch_account,
