@@ -159,7 +159,8 @@
         if (!last) return; // never a chat without messages: those look like new contacts
         var name = String(get(g, 'title') || get(g, 'avatarTitle') || '').trim();
         if (!name) return;
-        out.push({ id: get(g, 'id'), name: name.slice(0, 80), p2p: p2p, last: last });
+        var ava = String(get(g, 'avatarUrl') || '');
+        out.push({ id: get(g, 'id'), name: name.slice(0, 80), p2p: p2p, last: last, ava: /^https:\/\//.test(ava) ? ava : '', color: Number(get(g, 'avatarColorIndex')) || 0 });
       });
     } catch (e) {}
     out.sort(function (a, b) { return b.last - a.last; });
@@ -192,97 +193,186 @@
 
   // ---------- the dialog ----------
 
+  var COLORS = ['#ec407a', '#7e57c2', '#26a69a', '#ffa726', '#66bb6a', '#8d6e63', '#3aa0ff', '#ef5350', '#5c6bc0', '#ff7043'];
+  function initials(n) {
+    var w = String(n).replace(/[«»"“”:,.()]/g, ' ').trim().split(/\s+/);
+    return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
+  }
+  function colorOf(c) {
+    if (c.color) return COLORS[c.color % COLORS.length];
+    var h = 0;
+    for (var i = 0; i < c.name.length; i++) h = (h * 31 + c.name.charCodeAt(i)) >>> 0;
+    return COLORS[h % COLORS.length];
+  }
+  function ago(ts) {
+    var d = new Date(ts), now = new Date();
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (ts >= day) return d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+    if (ts >= day - 864e5) return 'вчера';
+    var m = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+    return d.getDate() + ' ' + m[d.getMonth()];
+  }
+  function plural(n, one, few, many) {
+    var t = n % 10, h = n % 100;
+    return n + ' ' + (t === 1 && h !== 11 ? one : t >= 2 && t <= 4 && (h < 12 || h > 14) ? few : many);
+  }
+  function duration(mins) {
+    return mins >= 60 ? Math.floor(mins / 60) + ' ч ' + (mins % 60) + ' мин' : Math.max(1, mins) + ' мин';
+  }
+  var IC = {
+    fwd: 'M13.3 4.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 1 1-1.4-1.4l4.3-4.3H11a6 6 0 0 0-6 6v1a1 1 0 1 1-2 0v-1a8 8 0 0 1 8-8h6.6l-4.3-4.3a1 1 0 0 1 0-1.4',
+    x: 'M6.3 6.3a1 1 0 0 1 1.4 0L12 10.6l4.3-4.3a1 1 0 1 1 1.4 1.4L13.4 12l4.3 4.3a1 1 0 0 1-1.4 1.4L12 13.4l-4.3 4.3a1 1 0 0 1-1.4-1.4l4.3-4.3-4.3-4.3a1 1 0 0 1 0-1.4',
+    search: 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+    user: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8m0 10c4.4 0 8 1.8 8 4v2H4v-2c0-2.2 3.6-4 8-4',
+    group: 'M9 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7m7 1a3 3 0 1 1 0 6 3 3 0 0 1 0-6M9 13.5c3.9 0 7 1.6 7 3.5v2H2v-2c0-1.9 3.1-3.5 7-3.5m7.6.1c2.6.3 5.4 1.4 5.4 3.4v2h-4v-2c0-1.3-.5-2.4-1.4-3.4',
+    shield: 'M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4z',
+    clock: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20m0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16m1 3v4.6l3.2 1.9-1 1.7-4.2-2.5V7z',
+    warn: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
+    check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
+  };
+  function ico(n, size) {
+    return '<svg viewBox="0 0 24 24" width="' + (size || 20) + '" height="' + (size || 20) + '" fill="currentColor" aria-hidden="true"><path d="' + IC[n] + '"/></svg>';
+  }
+
   function dialog(msg, groupId) {
     var U = ui();
     if (!U) return;
     var json = contentOf(msg);
     if (!json) return toast('Такое сообщение нельзя переслать без имени');
     if (run && !run.done) return toast('Предыдущая пересылка ещё идёт');
-    var all = chats(groupId);
     var pv = preview(msg, json);
     var picked = {};
     var q = '';
+    var tab = 'p2p';
+    var all = [];
     css();
     U.modal(function (box, close) {
       var esc = U.esc;
-      var nP = all.filter(function (c) { return c.p2p; }).length, nG = all.length - nP;
       box.classList.add('hvf-modal');
-      box.innerHTML = '<h3>Переслать без имени</h3>' +
-        '<p class="hovi-hint">Уйдёт новым сообщением от этого аккаунта, без «Переслано от». По одному чату, с паузами.</p>' +
-        '<div class="hvf-prev"><b>' + esc(pv.kind) + '</b>' + (pv.text ? '<span></span>' : '') + '</div>' +
-        '<div class="hvf-chips"><button type="button" class="hvf-chip" data-k="p2p">Все личные · ' + nP + '</button>' +
-        (nG ? '<button type="button" class="hvf-chip" data-k="group">Все группы · ' + nG + '</button>' : '') +
-        '<button type="button" class="hovi-btn link hvf-none" hidden>Снять все</button></div>' +
-        '<input type="text" class="hvf-q" placeholder="Найти чат" autocomplete="off" spellcheck="false">' +
+      box.innerHTML =
+        '<div class="hvf-top"><span class="hvf-badge">' + ico('fwd', 22) + '</span>' +
+          '<div class="hvf-ttl"><h3>Переслать без имени</h3><small>Новым сообщением от этого аккаунта, без «Переслано от»</small></div>' +
+          '<button type="button" class="hvf-x" title="Закрыть">' + ico('x') + '</button></div>' +
+        '<div class="hvf-msg"><div class="hvf-bubble"><b>' + esc(pv.kind) + '</b>' + (pv.text ? '<span class="hvf-txt"></span>' : '') + '</div></div>' +
+        '<div class="hvf-tools"><div class="hvf-seg" role="tablist">' +
+          '<button type="button" data-t="p2p">' + ico('user', 18) + '<span>Личные</span><i></i></button>' +
+          '<button type="button" data-t="group">' + ico('group', 18) + '<span>Группы</span><i></i></button></div>' +
+          '<label class="hvf-search">' + ico('search', 18) + '<input type="text" placeholder="Найти чат" autocomplete="off" spellcheck="false"></label></div>' +
+        '<label class="hvf-all"><span class="hvf-cb"></span><b>Выбрать все</b><small></small></label>' +
         '<div class="hvf-list"></div>' +
-        '<p class="hovi-hint hvf-safe"></p>' +
-        (S.warned ? '' : '<div class="hvf-warn"><b>Риск блокировки.</b> Правила Gem Space запрещают массовые рассылки, за спам аккаунт могут заблокировать. ' +
-          'Пересылайте тем, кто ждёт сообщения, а не всем подряд, и сначала попробуйте на паре своих чатов.' +
-          '<label class="hvf-ok"><input type="checkbox"> Понимаю риск</label></div>');
-      if (pv.text) box.querySelector('.hvf-prev span').textContent = pv.text;
+        '<div class="hvf-foot">' +
+          '<div class="hvf-facts"></div>' +
+          (S.warned ? '' : '<label class="hvf-warn"><input type="checkbox"><span class="hvf-cb"></span><span>' + ico('warn', 18) +
+            '<b>Понимаю риск блокировки.</b> Gem Space запрещает массовые рассылки. Пересылайте тем, кто ждёт, и сначала попробуйте на паре своих чатов.</span></label>') +
+          '<div class="hvf-btns"><span class="hvf-sum"></span><button type="button" class="hovi-btn hvf-cancel">Отмена</button>' +
+          '<button type="button" class="hovi-btn primary hvf-go">' + ico('fwd', 18) + '<span>Переслать</span></button></div>' +
+        '</div>';
+      if (pv.text) box.querySelector('.hvf-txt').textContent = pv.text;
       var list = box.querySelector('.hvf-list');
-      var safe = box.querySelector('.hvf-safe');
-      var warnOk = box.querySelector('.hvf-ok input');
-      var go;
+      var allRow = box.querySelector('.hvf-all');
+      var warnOk = box.querySelector('.hvf-warn input');
+      var go = box.querySelector('.hvf-go');
       function count() { return Object.keys(picked).length; }
-      function draw() {
+      function shown() {
         var qq = q.trim().toLowerCase();
-        var shown = all.filter(function (c) { return !qq || c.name.toLowerCase().indexOf(qq) >= 0; });
-        list.innerHTML = shown.length ? '' : '<div class="hovi-empty">' + (all.length ? 'Ничего не найдено' : 'Нет чатов, куда можно переслать') + '</div>';
-        shown.slice(0, 500).forEach(function (c) {
+        return all.filter(function (c) { return c.p2p === (tab === 'p2p') && (!qq || c.name.toLowerCase().indexOf(qq) >= 0); });
+      }
+      function avatar(c) {
+        return c.ava ? '<span class="hvf-ava"><img src="' + esc(c.ava) + '" alt=""></span>'
+          : '<span class="hvf-ava" style="background:' + colorOf(c) + '">' + esc(initials(c.name)) + '</span>';
+      }
+      function draw() {
+        var nP = all.filter(function (c) { return c.p2p; }).length;
+        var segs = box.querySelectorAll('.hvf-seg button');
+        segs.forEach(function (b) {
+          var t = b.getAttribute('data-t');
+          var n = t === 'p2p' ? nP : all.length - nP;
+          var on = all.filter(function (c) { return c.p2p === (t === 'p2p') && picked[c.id]; }).length;
+          b.classList.toggle('on', t === tab);
+          b.setAttribute('aria-selected', t === tab);
+          b.querySelector('i').textContent = on ? on + '/' + n : n;
+        });
+        var rows = shown();
+        list.innerHTML = '';
+        if (!rows.length) {
+          var loading = ROOT && ROOT.GroupsStore && ROOT.GroupsStore.isLoading && !all.length;
+          list.innerHTML = '<div class="hvf-empty">' + (loading ? '<span class="hvf-spin"></span>Загружаю чаты аккаунта…' : q ? 'Ничего не найдено' : tab === 'p2p' ? 'Нет личных чатов с перепиской' : 'Нет групп, где можно писать') + '</div>';
+        }
+        rows.slice(0, 600).forEach(function (c) {
           var row = document.createElement('label');
-          row.className = 'hovi-row hvf-row';
-          row.innerHTML = '<input type="checkbox"><span class="hovi-grow"><b></b></span><small>' + (c.p2p ? 'личный' : 'группа') + '</small>';
+          row.className = 'hvf-row' + (picked[c.id] ? ' on' : '');
+          row.innerHTML = avatar(c) + '<span class="hvf-who"><b></b><small>' + (c.p2p ? 'личный чат' : 'группа') + ' · ' + esc(ago(c.last)) + '</small></span><span class="hvf-cb"></span>';
           row.querySelector('b').textContent = c.name;
-          var cb = row.querySelector('input');
-          cb.checked = !!picked[c.id];
-          cb.addEventListener('change', function () { if (cb.checked) picked[c.id] = c; else delete picked[c.id]; sum(); });
+          row.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (picked[c.id]) delete picked[c.id]; else picked[c.id] = c;
+            row.classList.toggle('on', !!picked[c.id]);
+            sum();
+          });
           list.appendChild(row);
         });
         sum();
       }
       function sum() {
-        var n = count(), l = left();
-        box.querySelectorAll('.hvf-chip').forEach(function (b) {
-          var keys = all.filter(function (c) { return c.p2p === (b.getAttribute('data-k') === 'p2p'); });
-          b.classList.toggle('on', keys.length > 0 && keys.every(function (c) { return picked[c.id]; }));
+        var n = count(), l = left(), rows = shown();
+        var allOn = rows.length > 0 && rows.every(function (c) { return picked[c.id]; });
+        allRow.classList.toggle('on', allOn);
+        allRow.hidden = !rows.length;
+        allRow.querySelector('small').textContent = rows.length + (q ? ' найдено' : tab === 'p2p' ? ' личных' : ' групп');
+        box.querySelectorAll('.hvf-seg button').forEach(function (b) {
+          var t = b.getAttribute('data-t');
+          var tot = all.filter(function (c) { return c.p2p === (t === 'p2p'); }).length;
+          var on = all.filter(function (c) { return c.p2p === (t === 'p2p') && picked[c.id]; }).length;
+          b.querySelector('i').textContent = on ? on + '/' + tot : tot;
         });
-        box.querySelector('.hvf-none').hidden = !n;
-        var avg = (S.min + S.max) / 2;
-        var mins = Math.ceil(Math.min(n, l) * avg / 60 + Math.floor(Math.min(n, l) / S.every) * (S.rest_min + S.rest_max) / 120);
-        safe.textContent = 'Пауза ' + S.min + '–' + S.max + ' сек, после каждых ' + S.every + ' перерыв ' + Math.round(S.rest_min / 60) + '–' + Math.round(S.rest_max / 60) +
-          ' мин, не больше ' + S.hour + ' в час и ' + S.limit + ' в день с аккаунта. Сегодня можно ещё ' + l + '.' +
-          (n > l ? ' Уйдёт только ' + l + ' из ' + n + ', остальные пропущу.' : '') +
-          (n && l ? ' Займёт примерно ' + (mins >= 60 ? Math.floor(mins / 60) + ' ч ' + (mins % 60) + ' мин' : mins + ' мин') + '.' : '');
-        if (go) {
-          go.textContent = n ? 'Переслать (' + Math.min(n, l) + ')' : 'Переслать';
-          go.disabled = !n || !l || (warnOk && !warnOk.checked);
-        }
+        var k = Math.min(n, l);
+        var mins = Math.ceil(k * (S.min + S.max) / 120 + Math.floor(k / S.every) * (S.rest_min + S.rest_max) / 120);
+        box.querySelector('.hvf-facts').innerHTML =
+          '<span>' + ico('clock', 16) + 'пауза ' + S.min + '–' + S.max + ' с</span>' +
+          '<span>' + ico('shield', 16) + 'не больше ' + S.hour + ' в час</span>' +
+          '<span' + (n > l ? ' class="bad"' : '') + '>' + ico('check', 16) + 'сегодня можно ещё ' + l + ' из ' + S.limit + '</span>';
+        box.querySelector('.hvf-sum').textContent = !n ? 'Выберите чаты' :
+          (n > l ? 'Уйдёт ' + k + ' из ' + n + ' (лимит)' : plural(n, 'чат', 'чата', 'чатов')) + (k ? ' · ~' + duration(mins) : '');
+        go.querySelector('span').textContent = k ? 'Переслать · ' + k : 'Переслать';
+        go.disabled = !k || (warnOk && !warnOk.checked);
       }
-      box.querySelectorAll('.hvf-chip').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var p2p = b.getAttribute('data-k') === 'p2p';
-          var on = b.classList.contains('on');
-          all.forEach(function (c) { if (c.p2p === p2p) { if (on) delete picked[c.id]; else picked[c.id] = c; } });
-          draw();
-        });
+      function load() {
+        all = chats(groupId);
+        if (!all.some(function (c) { return c.p2p; }) && all.length) tab = 'group';
+        draw();
+      }
+      box.querySelectorAll('.hvf-seg button').forEach(function (b) {
+        b.addEventListener('click', function () { tab = b.getAttribute('data-t'); draw(); list.scrollTop = 0; });
       });
-      box.querySelector('.hvf-none').addEventListener('click', function () { picked = {}; draw(); });
-      box.querySelector('.hvf-q').addEventListener('input', function (e) { q = e.target.value; draw(); });
-      if (warnOk) warnOk.addEventListener('change', sum);
-      U.buttons(box, [
-        { title: 'Отмена', onClick: close },
-        { title: 'Переслать', kind: 'primary', onClick: function () {
-          var n = count();
-          if (!n || !left() || (warnOk && !warnOk.checked)) return;
-          if (warnOk) { S.warned = true; edit({ warned: true }); }
-          var order = all.filter(function (c) { return picked[c.id]; });
-          close();
-          start(json, pv, order);
-        } },
-      ]);
-      go = box.querySelector('.hovi-btn.primary');
-      draw();
+      allRow.addEventListener('click', function (e) {
+        e.preventDefault();
+        var rows = shown();
+        var on = rows.every(function (c) { return picked[c.id]; });
+        rows.forEach(function (c) { if (on) delete picked[c.id]; else picked[c.id] = c; });
+        draw();
+      });
+      box.querySelector('.hvf-search input').addEventListener('input', function (e) { q = e.target.value; draw(); });
+      box.querySelector('.hvf-x').addEventListener('click', close);
+      box.querySelector('.hvf-cancel').addEventListener('click', close);
+      if (warnOk) warnOk.addEventListener('change', function () { box.querySelector('.hvf-warn').classList.toggle('on', warnOk.checked); sum(); });
+      go.addEventListener('click', function () {
+        var k = Math.min(count(), left());
+        if (!k || (warnOk && !warnOk.checked)) return;
+        if (warnOk) { S.warned = true; edit({ warned: true }); }
+        var order = all.filter(function (c) { return picked[c.id]; });
+        close();
+        start(json, pv, order);
+      });
+      load();
+      // a page that has just opened is still loading its chats: the list fills in as they come
+      var tries = 0;
+      (function wait() {
+        if (!document.contains(box) || tries++ > 40) return;
+        var busy = ROOT && ROOT.GroupsStore && ROOT.GroupsStore.isLoading;
+        var n = chats(groupId).length;
+        if (n !== all.length) load();
+        if (busy || !n) setTimeout(wait, 500);
+      })();
     });
   }
 
@@ -426,24 +516,57 @@
     var st = document.createElement('style');
     st.id = 'hovi-fwd-css';
     st.textContent = [
-      '.hvf-modal{width:min(520px,94vw)}',
-      '.hvf-prev{margin:0 0 12px;padding:10px 12px;border-left:3px solid var(--brand-secondary-40,#8c6df2);border-radius:4px 8px 8px 4px;background:var(--base-17,#f3f3f3);',
-      'font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
-      '.hvf-prev b{display:block;color:var(--brand-secondary-40,#8c6df2)}',
-      '.hvf-prev span{display:block;max-height:54px;overflow:hidden;white-space:pre-wrap;word-break:break-word}',
-      '.hvf-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px}',
-      '.hvf-chip{height:32px;padding:0 12px;border:1px solid var(--base-30,#e7e6e8);border-radius:16px;background:none;color:inherit;font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif);cursor:pointer}',
-      '.hvf-chip:hover{background:var(--base-17,#f3f3f3)}',
-      '.hvf-chip.on{border-color:var(--brand-secondary-40,#8c6df2);background:var(--brand-secondary-40,#8c6df2);color:#fff}',
-      '.hvf-list{max-height:min(320px,40vh);overflow:auto;margin:8px -8px 4px}',
-      '.hvf-row{display:flex !important;align-items:center;gap:10px;cursor:pointer;margin:0 !important;color:inherit !important;font:inherit !important}',
-      '.hovi-modal .hvf-row input,.hovi-modal .hvf-ok input{flex-shrink:0;width:18px !important;height:18px;margin:0;padding:0 !important;accent-color:var(--brand-secondary-40,#8c6df2);cursor:pointer}',
-      '.hvf-row b{font-weight:400 !important}',
-      '.hvf-row small{color:var(--base-80,#65636b)}',
-      '.hvf-safe{margin-top:10px !important}',
-      '.hvf-warn{margin-top:8px;padding:10px 12px;border-radius:8px;background:#ffa72622;font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
-      '.hvf-ok{display:flex !important;align-items:center;gap:8px;margin:8px 0 0 !important;color:inherit !important;cursor:pointer}',
-      
+      '.hovi-modal.hvf-modal{display:flex;flex-direction:column;width:min(560px,94vw);height:min(720px,90vh);max-height:none;padding:0;overflow:hidden;border-radius:16px}',
+      '.hvf-top{display:flex;align-items:center;gap:14px;padding:20px 20px 14px 24px}',
+      '.hvf-badge{display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;border-radius:50%;color:#fff;background:linear-gradient(135deg,#8c6df2,#ff4d4d)}',
+      '.hvf-ttl{flex:1;min-width:0}.hvf-ttl h3{margin:0 !important}',
+      '.hvf-ttl small{display:block;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-x{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:50%;background:none;color:var(--base-80,#65636b);cursor:pointer}',
+      '.hvf-x:hover{background:var(--base-20,#edecee)}',
+      '.hvf-msg{display:flex;justify-content:flex-end;margin:0 24px 12px;padding:10px;border-radius:12px;background:var(--base-17,#f3f3f3)}',
+      '.hvf-bubble{max-width:85%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:var(--brand-secondary-40,#8c6df2);color:#fff;font:var(--font-body-4,14px/20px Roboto,Arial,sans-serif)}',
+      '.hvf-bubble b{display:block;font-size:12px;opacity:.8;font-weight:500}',
+      '.hvf-txt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}',
+      '.hvf-tools{display:flex;gap:10px;margin:0 24px 8px}',
+      '.hvf-seg{display:flex;flex-shrink:0;padding:3px;border-radius:12px;background:var(--base-20,#edecee)}',
+      '.hvf-seg button{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-radius:9px;background:none;color:var(--base-80,#65636b);',
+      'font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif);cursor:pointer}',
+      '.hvf-seg button.on{background:var(--base-10,#fff);color:var(--base-110,#1f1f21);box-shadow:0 1px 4px #0000002a}',
+      '.hvf-seg i{font-style:normal;padding:0 6px;border-radius:8px;background:var(--base-30,#e7e6e8);font-size:12px;line-height:18px}',
+      '.hvf-seg button.on i{background:var(--brand-secondary-40,#8c6df2);color:#fff}',
+      '.hvf-search{flex:1;display:flex !important;align-items:center;gap:8px;margin:0 !important;padding:0 12px;border-radius:12px;background:var(--base-20,#edecee);color:var(--base-80,#65636b) !important}',
+      '.hovi-modal .hvf-search input{flex:1;padding:0 !important;height:40px;background:none !important;border:0 !important;border-radius:0}',
+      '.hvf-all{display:flex !important;align-items:center;gap:10px;margin:0 !important;padding:8px 24px 8px 34px;color:var(--base-110,#1f1f21) !important;cursor:pointer;font:inherit !important}',
+      '.hvf-all .hvf-cb{order:3}.hvf-all b{font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-all small{flex:1;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-list{flex:1;min-height:120px;overflow:auto;padding:0 12px;border-top:1px solid var(--base-120_08,#1c1b1e14);border-bottom:1px solid var(--base-120_08,#1c1b1e14)}',
+      '.hvf-row{display:flex !important;align-items:center;gap:12px;margin:0 !important;padding:8px 12px;border-radius:10px;color:var(--base-110,#1f1f21) !important;font:inherit !important;cursor:pointer}',
+      '.hvf-row:hover{background:var(--base-17,#f3f3f3)}',
+      '.hvf-row.on{background:color-mix(in srgb,var(--brand-secondary-40,#8c6df2) 12%,transparent)}',
+      '.hvf-ava{display:grid;place-items:center;width:40px;height:40px;flex-shrink:0;border-radius:50%;overflow:hidden;color:#fff;font:600 14px/1 Roboto,Arial,sans-serif}',
+      '.hvf-ava img{width:100%;height:100%;object-fit:cover}',
+      '.hvf-who{flex:1;min-width:0}',
+      '.hvf-who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--font-body-2,500 15px/22px Roboto,Arial,sans-serif)}',
+      '.hvf-who small{display:block;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-cb{position:relative;width:22px;height:22px;flex-shrink:0;box-sizing:border-box;border:2px solid var(--base-50,#a9a8ad);border-radius:50%;transition:all .15s}',
+      '.on>.hvf-cb,.hvf-warn.on .hvf-cb{border-color:var(--brand-secondary-40,#8c6df2);background:var(--brand-secondary-40,#8c6df2)}',
+      '.on>.hvf-cb:after,.hvf-warn.on .hvf-cb:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}',
+      '.hvf-empty{display:flex;align-items:center;justify-content:center;gap:10px;padding:40px 12px;color:var(--base-80,#65636b)}',
+      '.hvf-spin{width:18px;height:18px;border:2px solid var(--base-30,#e7e6e8);border-top-color:var(--brand-secondary-40,#8c6df2);border-radius:50%;animation:hvfspin .8s linear infinite}',
+      '@keyframes hvfspin{to{transform:rotate(360deg)}}',
+      '.hvf-foot{padding:12px 24px 18px}',
+      '.hvf-facts{display:flex;flex-wrap:wrap;gap:6px}',
+      '.hvf-facts span{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:12px;background:var(--base-17,#f3f3f3);color:var(--base-80,#65636b);',
+      'font:var(--font-subtitle-4,12px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-facts span.bad{background:#ffa72626;color:#c77800}',
+      '.hvf-warn{display:flex !important;align-items:flex-start;gap:10px;margin:10px 0 0 !important;padding:10px 12px;border-radius:10px;background:#ffa7261f;color:var(--base-110,#1f1f21) !important;',
+      'cursor:pointer;font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif) !important}',
+      '.hvf-warn input{position:absolute;opacity:0;pointer-events:none}',
+      '.hvf-warn svg{vertical-align:-4px;margin-right:4px;color:#f59f00}',
+      '.hvf-btns{display:flex;align-items:center;gap:8px;margin-top:14px}',
+      '.hvf-sum{flex:1;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-go{display:inline-flex;align-items:center;gap:6px;height:40px !important;padding:0 18px !important;border-radius:10px !important}',
+      '.hvf-cancel{height:40px !important;border-radius:10px !important}',
       '.hovi-btn:disabled{opacity:.45;cursor:default}',
       '.hvf-bar{position:fixed;top:72px;right:16px;z-index:2147482999;box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:12px;',
       'background:var(--base-10,#fafafa);color:var(--base-110,#1f1f21);border:1px solid var(--base-30,#e7e6e8);box-shadow:var(--box-shadow-popover,0 10px 40px #0000001a);',
