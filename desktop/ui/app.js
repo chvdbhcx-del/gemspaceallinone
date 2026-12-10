@@ -497,6 +497,19 @@ function wireColors(root) {
 
 const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт';
 // a proxy for showing: without its login and password
+// the proxy with its password as dots: what the field shows while it is not being edited
+function hideProxyPass(p) {
+  const s = String(p || '');
+  const url = s.match(/^([a-z0-9]+:\/\/[^:@\/]*:)([^@]*)(@.*)$/i) || (s.includes('://') ? null : s.match(/^([^:@\/]*:)([^@]*)(@.*)$/));
+  if (url) return url[1] + (url[2] ? '•'.repeat(8) : '') + url[3];
+  const parts = s.replace(/^[a-z0-9]+:\/\//i, '').split(':');
+  if (!s.includes('@') && parts.length === 4 && parts[3]) return s.slice(0, s.length - parts[3].length) + '•'.repeat(8);
+  return s;
+}
+// the proxy field's real text (the field shows dots instead of the password while not focused)
+function proxyText(field) {
+  return document.activeElement === field || field.dataset.real === undefined ? field.value : field.dataset.real;
+}
 function maskProxy(p) {
   const m = String(p || '').match(/^([a-z0-9]+:\/\/)?(.*)$/i);
   const scheme = m[1] || '', rest = m[2];
@@ -520,7 +533,7 @@ function accountForm(a) {
     </div>
     <details class="af-card af-more"${a && a.proxy ? ' open' : ''}>
       <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
-      <input type="text" id="f-proxy" value="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://логин:пароль@1.2.3.4:1080" autocomplete="off" spellcheck="false">
+      <input type="text" id="f-proxy" value="${esc(a && a.proxy ? hideProxyPass(a.proxy) : '')}" data-real="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://логин:пароль@1.2.3.4:1080" autocomplete="off" spellcheck="false">
       <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
@@ -542,6 +555,11 @@ function submitOnEnter(root) {
 function wireProxy(root) {
   const proxy = root.querySelector('#f-proxy');
   const hint = root.querySelector('#f-proxy-hint');
+  // the password is shown only while the field is being edited
+  if (proxy) {
+    proxy.addEventListener('focus', () => { proxy.value = proxyText(proxy); delete proxy.dataset.real; });
+    proxy.addEventListener('blur', () => { proxy.dataset.real = proxy.value; proxy.value = hideProxyPass(proxy.value); });
+  }
   if (proxy) proxy.addEventListener('input', () => {
     proxy.removeAttribute('aria-invalid');
     if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad', 'good'); }
@@ -589,7 +607,7 @@ function formValues() {
   return {
     name: $('#f-name').value,
     color: on ? on.dataset.c : COLORS[0],
-    proxy: $('#f-proxy').value.trim() || null,
+    proxy: proxyText($('#f-proxy')).trim() || null,
     pinned: $('#f-pin') ? $('#f-pin').checked : false,
   };
 }

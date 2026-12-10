@@ -4,7 +4,7 @@
   var state = {
     accounts: [
       { id: 'a1', name: 'Продажи', color: '#3aa0ff', proxy: null, pinned: true, unread: 4, attention: false, awake: true },
-      { id: 'a2', name: 'Поддержка', color: '#26a69a', proxy: 'socks5://10.0.0.5:1080', pinned: false, unread: 12, attention: false, awake: true },
+      { id: 'a2', name: 'Поддержка', color: '#26a69a', proxy: 'socks5://demo:secret@10.0.0.5:1080', pinned: false, unread: 12, attention: false, awake: true },
       { id: 'a3', name: 'Опт', color: '#7e57c2', proxy: null, pinned: false, unread: 0, attention: true, awake: true },
       { id: 'a4', name: 'Магазин', color: '#ffa726', proxy: null, pinned: false, unread: 2, attention: false, awake: true },
       { id: 'a5', name: 'Доставка', color: '#ef5350', proxy: null, pinned: false, unread: 0, attention: false, awake: false },
