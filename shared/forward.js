@@ -1,0 +1,717 @@
+// Hovi Space: "Переслать без имени", as Telegram's "hide sender name". A menu item next to Gem Space's own
+// "Переслать" in a message's menu opens a dialog to pick chats of this account (all personal chats in one
+// click); the message then goes to them as a NEW message from this account, without the "Переслано от ..."
+// header, one chat at a time. Gem Space's own forward has no "hide sender" option, so the content is sent
+// again the way Gem Space itself sends a message (its own messaging service, with the same text or the same
+// already uploaded file), never by typing or by new uploads.
+// Ban safety comes first: only chats that already have messages, never channels, bots or new contacts; a
+// random pause between messages, a longer break after every few, a limit per hour and per day for the
+// account (shared with the broadcast, counted by Hovi Space), it stops at once on any limit or spam answer
+// from Gem Space and after two failures in a row, and the user can stop it at any moment.
+// It relies on Gem Space's webpack bundle (its messaging service and stores) and data-test="menu-item-forward";
+// if those change, the item simply does not show.
+(function () {
+  if (window.__hoviForward) return;
+  window.__hoviForward = true;
+  if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
+
+  // the limits, as Hovi Space gives them with the menus' data (__hoviMeta(...).send)
+  var S = { limit: 50, min: 25, max: 70, today: 0, recent: [], hour: 30, every: 10, rest_min: 180, rest_max: 360, warned: false };
+  var prevMeta = window.__hoviMeta;
+  window.__hoviMeta = function (m) {
+    if (prevMeta) { try { prevMeta(m); } catch (e) {} }
+    var s = m && m.send;
+    if (s && typeof s === 'object') {
+      for (var k in S) if (Object.prototype.hasOwnProperty.call(s, k)) S[k] = s[k];
+      if (!Array.isArray(S.recent)) S.recent = [];
+    }
+  };
+  function edit(e) {
+    try { if (window.__gemspaceMeta) window.__gemspaceMeta(e); } catch (_) {}
+  }
+  function ui() { return window.__hoviUi; }
+  function toast(m) { if (ui()) ui().toast(m); }
+
+  // ---------- Gem Space's own services, from its webpack bundle ----------
+
+  var GD = null; // the app's services: messaging, app (popups)...
+  var ROOT = null; // the stores: GroupsStore, UsersStore...
+  var tried = 0;
+  function internals() {
+    if (GD && ROOT) return true;
+    if (tried > 5) return false;
+    tried++;
+    var req = null;
+    try {
+      var key = Object.keys(window).filter(function (k) { return /^webpackChunk/.test(k); })[0];
+      var chunk = key && window[key];
+      if (chunk && chunk.push) chunk.push([['hovi-forward-' + Date.now()], {}, function (r) { req = r; }]);
+    } catch (e) {}
+    if (!req || !req.m) return false;
+    var fts = Function.prototype.toString;
+    for (var id in req.m) {
+      var src = '';
+      try { src = fts.call(req.m[id]); } catch (e) { continue; }
+      if (!/^[^{]*\{[^]{0,200}default:\(\)=>/.test(src)) continue;
+      var d = null;
+      if (!GD && src.indexOf('createNewMessages') >= 0 && src.indexOf('handleMessageError') >= 0) {
+        try { d = req(id).default; } catch (e) {}
+        if (d && d.messaging && typeof d.messaging.createNewMessages === 'function' && d.app && typeof d.app.openPopup === 'function') GD = d;
+      } else if (!ROOT && src.indexOf('GroupsStore') >= 0 && src.indexOf('UsersStore') >= 0) {
+        try { d = req(id).default; } catch (e) {}
+        if (d && d.GroupsStore && typeof d.GroupsStore.getGroupById === 'function' && d.GroupsStore.data) ROOT = d;
+      }
+      if (GD && ROOT) break;
+    }
+    if (GD && ROOT) hook();
+    return !!(GD && ROOT);
+  }
+
+  // what happens to the messages we send: Gem Space hands the server's answer to these two
+  var pending = {}; // clientUuid -> function (ok, code)
+  var grab = null; // set while our menu item asks Gem Space's "Переслать" which message it is for
+  function hook() {
+    var m = GD.messaging;
+    if (!m.__hovi) {
+      m.__hovi = true;
+      var upd = m.updateOldOrFakeMessages;
+      m.updateOldOrFakeMessages = function (a) {
+        try {
+          (a && a.messages || []).forEach(function (x) { var f = x && pending[x.clientUuid]; if (f) f(true, ''); });
+        } catch (e) {}
+        return upd.apply(this, arguments);
+      };
+      var her = m.handleMessageError;
+      m.handleMessageError = function (a) {
+        try {
+          var f = a && a.message && pending[a.message.clientUuid];
+          if (f) f(false, String((a.error && (a.error.message || a.error.code)) || 'ошибка'));
+        } catch (e) {}
+        return her.apply(this, arguments);
+      };
+    }
+    var app = GD.app;
+    if (!app.__hovi) {
+      app.__hovi = true;
+      var open = app.openPopup;
+      app.openPopup = function (c, o) {
+        var p = o && o.params;
+        if (grab && p && p.groupId && p.messageIds && p.messageIds.length) {
+          var g = grab;
+          grab = null;
+          try { g(p.groupId, p.messageIds[0]); } catch (e) {}
+          return undefined;
+        }
+        return open.apply(this, arguments);
+      };
+    }
+  }
+
+  // ---------- the message and the chats ----------
+
+  var TYPES = {
+    RichText: 'Текст', Image: 'Фото', Album: 'Альбом', Video: 'Видео', CircleVideo: 'Видеосообщение', File: 'Файл',
+    AudioMessage: 'Аудио', VoiceMessage: 'Голосовое', Sticker: 'Стикер', Location: 'Место', Contact: 'Контакт',
+  };
+  function plain(v) { return JSON.parse(JSON.stringify(v)); }
+  // the message's content as Gem Space would send it again: same text, same file already on its server
+  function contentOf(msg) {
+    var p = msg && msg.payload;
+    if (!p || !TYPES[p.payloadType] || typeof p.toJSON !== 'function') return null;
+    var json;
+    try { json = plain(p.toJSON()); } catch (e) { return null; }
+    var ok = true;
+    function ready(j) {
+      if (!j || typeof j !== 'object') return;
+      delete j.localPreview;
+      delete j.userFile;
+      if (j.url) j.uploaded = true;
+      else if (j.payloadType && j.payloadType !== 'RichText' && j.payloadType !== 'Location' && j.payloadType !== 'Contact' && j.payloadType !== 'Album' && j.payloadType !== 'Sticker') ok = false;
+    }
+    ready(json);
+    (json.payloads || []).forEach(function (x) { ready(x && x.payload); });
+    return ok ? json : null;
+  }
+  function payload(json) {
+    var p = plain(json);
+    p.toJSON = function () { return plain(json); };
+    return p;
+  }
+  function preview(msg, json) {
+    var t = String(json.text || json.comment || (msg.payload && (msg.payload.text || msg.payload.comment)) || '').replace(/\s+/g, ' ').trim();
+    var kind = TYPES[json.payloadType] || 'Сообщение';
+    return { kind: kind, text: t.slice(0, 220) + (t.length > 220 ? '…' : '') };
+  }
+  function get(g, k) { try { return g[k]; } catch (e) { return undefined; } }
+  // chats of this account that may get it: personal chats and groups that already have messages and where
+  // this account may write; never channels, bots, saved or service messages, blocked chats or the chat itself
+  function chats(except) {
+    var out = [];
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'id') === except || get(g, 'isFake') || get(g, 'isChannel') || get(g, 'isBot')) return;
+        if (get(g, 'isSavedMessages') || get(g, 'isServiceMessages') || get(g, 'blockedByMe') || get(g, 'blockedMe') || get(g, 'withoutMe')) return;
+        if (!get(g, 'canSendMessages')) return;
+        var type = String(get(g, 'type') || '');
+        var p2p = type === 'group.private.single';
+        if (!p2p && !(type === 'group.open' || type === 'group.private')) return;
+        var last = Number(get(g, 'lastMessageTs')) || 0;
+        if (!last) return; // never a chat without messages: those look like new contacts
+        var name = String(get(g, 'title') || get(g, 'avatarTitle') || '').trim();
+        if (!name) return;
+        var ava = String(get(g, 'avatarUrl') || '');
+        out.push({ id: get(g, 'id'), name: name.slice(0, 80), p2p: p2p, last: last, ava: /^https:\/\//.test(ava) ? ava : '', color: Number(get(g, 'avatarColorIndex')) || 0 });
+      });
+    } catch (e) {}
+    out.sort(function (a, b) { return b.last - a.last; });
+    return out;
+  }
+
+  // ---------- the limits ----------
+
+  var HOUR = 3600e3;
+  function sentLastHour(now) { return S.recent.filter(function (t) { return now - t < HOUR; }); }
+  // how long to wait before this account may send again within its hourly limit (0: now)
+  function hourWait(now) {
+    var r = sentLastHour(now).sort(function (a, b) { return a - b; });
+    if (r.length < S.hour) return 0;
+    return r[r.length - S.hour] + HOUR - now + 1000;
+  }
+  function left() { return Math.max(0, S.limit - S.today); }
+  function rand(a, b) { return (a + Math.random() * Math.max(0, b - a)) * 1000; }
+  function clock(ms) { var d = new Date(Date.now() + ms); return d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+
+  // Gem Space's answers that mean "this chat only" (the run goes on); any other error code stops it at once
+  var CHAT_ONLY = /^E_(HAS_NO_PERMISSIONS|CHANNEL_CLOSED|GROUP_DOES_NOT_EXIST|PARTICIPANT_NOT_IN_GROUP|USER_IS_BANNED_IN_THE_GROUP|USER_GROUP_RELATIONSHIP_DOES_NOT_EXIST|PREMIUM_REQUIRED)/;
+  function why(code) {
+    if (/FILTER/.test(code)) return 'Gem Space счёл сообщение спамом (фильтр сообщений)';
+    if (/LIMIT|TOO_MANY|ATTEMPTS/.test(code)) return 'Gem Space ограничил отправку (' + code + ')';
+    if (/RISK/.test(code)) return 'Gem Space пометил аккаунт как рискованный';
+    if (/UNAUTHORIZED|SESSION|TOKEN/.test(code)) return 'Аккаунт вышел из Gem Space';
+    return 'Gem Space ответил ошибкой ' + code;
+  }
+
+  // ---------- the dialog ----------
+
+  var COLORS = ['#ec407a', '#7e57c2', '#26a69a', '#ffa726', '#66bb6a', '#8d6e63', '#3aa0ff', '#ef5350', '#5c6bc0', '#ff7043'];
+  function initials(n) {
+    var w = String(n).replace(/[«»"“”:,.()]/g, ' ').trim().split(/\s+/);
+    return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
+  }
+  function colorOf(c) {
+    if (c.color) return COLORS[c.color % COLORS.length];
+    var h = 0;
+    for (var i = 0; i < c.name.length; i++) h = (h * 31 + c.name.charCodeAt(i)) >>> 0;
+    return COLORS[h % COLORS.length];
+  }
+  function ago(ts) {
+    var d = new Date(ts), now = new Date();
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (ts >= day) return d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+    if (ts >= day - 864e5) return 'вчера';
+    var m = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+    return d.getDate() + ' ' + m[d.getMonth()];
+  }
+  function plural(n, one, few, many) {
+    var t = n % 10, h = n % 100;
+    return n + ' ' + (t === 1 && h !== 11 ? one : t >= 2 && t <= 4 && (h < 12 || h > 14) ? few : many);
+  }
+  function duration(mins) {
+    return mins >= 60 ? Math.floor(mins / 60) + ' ч ' + (mins % 60) + ' мин' : Math.max(1, mins) + ' мин';
+  }
+  var IC = {
+    fwd: 'M13.3 4.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 1 1-1.4-1.4l4.3-4.3H11a6 6 0 0 0-6 6v1a1 1 0 1 1-2 0v-1a8 8 0 0 1 8-8h6.6l-4.3-4.3a1 1 0 0 1 0-1.4',
+    x: 'M6.3 6.3a1 1 0 0 1 1.4 0L12 10.6l4.3-4.3a1 1 0 1 1 1.4 1.4L13.4 12l4.3 4.3a1 1 0 0 1-1.4 1.4L12 13.4l-4.3 4.3a1 1 0 0 1-1.4-1.4l4.3-4.3-4.3-4.3a1 1 0 0 1 0-1.4',
+    search: 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+    user: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8m0 10c4.4 0 8 1.8 8 4v2H4v-2c0-2.2 3.6-4 8-4',
+    group: 'M9 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7m7 1a3 3 0 1 1 0 6 3 3 0 0 1 0-6M9 13.5c3.9 0 7 1.6 7 3.5v2H2v-2c0-1.9 3.1-3.5 7-3.5m7.6.1c2.6.3 5.4 1.4 5.4 3.4v2h-4v-2c0-1.3-.5-2.4-1.4-3.4',
+    shield: 'M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4z',
+    clock: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20m0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16m1 3v4.6l3.2 1.9-1 1.7-4.2-2.5V7z',
+    warn: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
+    check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
+  };
+  function ico(n, size) {
+    return '<svg viewBox="0 0 24 24" width="' + (size || 20) + '" height="' + (size || 20) + '" fill="currentColor" aria-hidden="true"><path d="' + IC[n] + '"/></svg>';
+  }
+
+  function dialog(msg, groupId) {
+    var U = ui();
+    if (!U) return;
+    var json = contentOf(msg);
+    if (!json) return toast('Такое сообщение нельзя переслать без имени');
+    if (run && !run.done) return toast('Предыдущая пересылка ещё идёт');
+    var pv = preview(msg, json);
+    var picked = {};
+    var q = '';
+    var tab = 'p2p';
+    var all = [];
+    css();
+    U.modal(function (box, close) {
+      var esc = U.esc;
+      box.classList.add('hvf-modal');
+      box.innerHTML =
+        '<div class="hvf-top"><span class="hvf-badge">' + ico('fwd', 22) + '</span>' +
+          '<div class="hvf-ttl"><h3>Переслать без имени</h3><small>Новым сообщением от этого аккаунта, без «Переслано от»</small></div>' +
+          '<button type="button" class="hvf-x" title="Закрыть">' + ico('x') + '</button></div>' +
+        '<div class="hvf-msg"><div class="hvf-bubble"><b>' + esc(pv.kind) + '</b>' + (pv.text ? '<span class="hvf-txt"></span>' : '') + '</div></div>' +
+        '<div class="hvf-tools"><div class="hvf-seg" role="tablist">' +
+          '<button type="button" data-t="p2p">' + ico('user', 18) + '<span>Личные</span><i></i></button>' +
+          '<button type="button" data-t="group">' + ico('group', 18) + '<span>Группы</span><i></i></button></div>' +
+          '<label class="hvf-search">' + ico('search', 18) + '<input type="text" placeholder="Найти чат" autocomplete="off" spellcheck="false"></label></div>' +
+        '<label class="hvf-all"><span class="hvf-cb"></span><b>Выбрать все</b><small></small><em class="hvf-keys"></em></label>' +
+        '<div class="hvf-list"></div>' +
+        '<div class="hvf-foot">' +
+          '<div class="hvf-facts"></div>' +
+          (S.warned ? '' : '<label class="hvf-warn"><input type="checkbox"><span class="hvf-cb"></span><span>' + ico('warn', 18) +
+            '<b>Понимаю риск блокировки.</b> Gem Space запрещает массовые рассылки: пересылайте тем, кто ждёт, сначала на паре своих чатов.</span></label>') +
+          '<div class="hvf-btns"><span class="hvf-sum"></span><button type="button" class="hovi-btn hvf-cancel">Отмена</button>' +
+          '<button type="button" class="hovi-btn primary hvf-go">' + ico('fwd', 18) + '<span>Переслать</span></button></div>' +
+        '</div>';
+      if (pv.text) box.querySelector('.hvf-txt').textContent = pv.text;
+      var list = box.querySelector('.hvf-list');
+      list.tabIndex = -1;
+      var allRow = box.querySelector('.hvf-all');
+      var warnOk = box.querySelector('.hvf-warn input');
+      var go = box.querySelector('.hvf-go');
+      function count() { return Object.keys(picked).length; }
+      function shown() {
+        var qq = q.trim().toLowerCase();
+        return all.filter(function (c) { return c.p2p === (tab === 'p2p') && (!qq || c.name.toLowerCase().indexOf(qq) >= 0); });
+      }
+      function avatar(c) {
+        return c.ava ? '<span class="hvf-ava"><img src="' + esc(c.ava) + '" alt=""></span>'
+          : '<span class="hvf-ava" style="background:' + colorOf(c) + '">' + esc(initials(c.name)) + '</span>';
+      }
+      function draw() {
+        var nP = all.filter(function (c) { return c.p2p; }).length;
+        var segs = box.querySelectorAll('.hvf-seg button');
+        segs.forEach(function (b) {
+          var t = b.getAttribute('data-t');
+          var n = t === 'p2p' ? nP : all.length - nP;
+          var on = all.filter(function (c) { return c.p2p === (t === 'p2p') && picked[c.id]; }).length;
+          b.classList.toggle('on', t === tab);
+          b.setAttribute('aria-selected', t === tab);
+          b.querySelector('i').textContent = on ? on + '/' + n : n;
+        });
+        var rows = shown();
+        list.innerHTML = '';
+        if (!rows.length) {
+          var loading = ROOT && ROOT.GroupsStore && ROOT.GroupsStore.isLoading && !all.length;
+          list.innerHTML = '<div class="hvf-empty">' + (loading ? '<span class="hvf-spin"></span>Загружаю чаты аккаунта…' : q ? 'Ничего не найдено' : tab === 'p2p' ? 'Нет личных чатов с перепиской' : 'Нет групп, где можно писать') + '</div>';
+        }
+        view = rows.slice(0, 600);
+        els = [];
+        if (cur >= view.length) cur = view.length - 1;
+        view.forEach(function (c, i) {
+          var row = document.createElement('label');
+          row.className = 'hvf-row' + (picked[c.id] ? ' on' : '') + (i === cur ? ' cur' : '');
+          row.innerHTML = avatar(c) + '<span class="hvf-who"><b></b><small>' + (c.p2p ? 'личный чат' : 'группа') + ' · ' + esc(ago(c.last)) + '</small></span><span class="hvf-cb"></span>';
+          row.querySelector('b').textContent = c.name;
+          row.addEventListener('mousedown', function (e) { if (e.shiftKey) e.preventDefault(); }); // no text selection on Shift+click
+          row.addEventListener('click', function (e) {
+            e.preventDefault();
+            // Shift+click: everything from the last chat clicked to this one gets this one's new state
+            if (e.shiftKey && anchor >= 0 && anchor < view.length) setRange(anchor, i, !picked[c.id]);
+            else toggle(i);
+            anchor = i;
+            moveTo(i, false);
+          });
+          els.push(row);
+          list.appendChild(row);
+        });
+        sum();
+      }
+      // ---- keyboard, as in Telegram: arrows move, Space marks, Shift+arrows or Shift+click mark several ----
+      var view = [], els = [], cur = -1, anchor = -1;
+      function paintRow(i) { if (els[i]) els[i].classList.toggle('on', !!picked[view[i].id]); }
+      function set(i, on) { var c = view[i]; if (!c) return; if (on) picked[c.id] = c; else delete picked[c.id]; paintRow(i); }
+      function toggle(i) { var c = view[i]; if (!c) return; set(i, !picked[c.id]); sum(); }
+      function setRange(a, b, on) { for (var k = Math.min(a, b); k <= Math.max(a, b); k++) set(k, on); sum(); }
+      function moveTo(i, scroll) {
+        if (!view.length) return;
+        i = Math.max(0, Math.min(view.length - 1, i));
+        if (els[cur]) els[cur].classList.remove('cur');
+        cur = i;
+        els[cur].classList.add('cur');
+        if (scroll !== false) els[cur].scrollIntoView({ block: 'nearest' });
+      }
+      var searchEl = null;
+      box.addEventListener('keydown', function (e) {
+        var inSearch = e.target === searchEl;
+        var k = e.key;
+        if (e.target && e.target.tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) return;
+        if ((k === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); go.click(); return; }
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+          e.preventDefault();
+          if (inSearch) list.focus({ preventScroll: true });
+          var next = cur < 0 ? 0 : cur + (k === 'ArrowDown' ? 1 : -1);
+          if (e.shiftKey && cur >= 0) {
+            // Shift+arrow: the chat moved onto gets the state of the one where the run started
+            if (anchor < 0) anchor = cur;
+            var on = !!picked[view[anchor].id] || anchor === cur;
+            if (anchor === cur) set(cur, true);
+            moveTo(next);
+            set(cur, on);
+            sum();
+          } else {
+            moveTo(next);
+            anchor = cur;
+          }
+          return;
+        }
+        if (k === 'Home' && !inSearch) { e.preventDefault(); moveTo(0); anchor = cur; return; }
+        if (k === 'End' && !inSearch) { e.preventDefault(); moveTo(view.length - 1); anchor = cur; return; }
+        if ((k === ' ' && !inSearch) || (k === 'Enter' && !e.shiftKey)) {
+          if (cur < 0 && view.length) moveTo(0);
+          if (cur < 0) return;
+          e.preventDefault();
+          toggle(cur);
+          anchor = cur;
+          return;
+        }
+        if ((k === 'a' || k === 'A' || k === 'ф' || k === 'Ф') && (e.ctrlKey || e.metaKey) && !inSearch) { e.preventDefault(); allRow.click(); return; }
+        // typing anywhere goes to the search
+        if (!inSearch && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && k !== ' ') { searchEl.focus(); }
+      });
+      function sum() {
+        var n = count(), l = left(), rows = shown();
+        var allOn = rows.length > 0 && rows.every(function (c) { return picked[c.id]; });
+        allRow.classList.toggle('on', allOn);
+        allRow.hidden = !rows.length;
+        allRow.querySelector('small').textContent = rows.length + (q ? ' найдено' : tab === 'p2p' ? ' личных' : ' групп');
+        allRow.querySelector('em').textContent = '↑↓ пробел · Shift — несколько · Ctrl+Enter — переслать';
+        box.querySelectorAll('.hvf-seg button').forEach(function (b) {
+          var t = b.getAttribute('data-t');
+          var tot = all.filter(function (c) { return c.p2p === (t === 'p2p'); }).length;
+          var on = all.filter(function (c) { return c.p2p === (t === 'p2p') && picked[c.id]; }).length;
+          b.querySelector('i').textContent = on ? on + '/' + tot : tot;
+        });
+        var k = Math.min(n, l);
+        var mins = Math.ceil(k * (S.min + S.max) / 120 + Math.floor(k / S.every) * (S.rest_min + S.rest_max) / 120);
+        box.querySelector('.hvf-facts').innerHTML =
+          '<span>' + ico('clock', 16) + 'пауза ' + S.min + '–' + S.max + ' с</span>' +
+          '<span>' + ico('shield', 16) + 'не больше ' + S.hour + ' в час</span>' +
+          '<span' + (n > l ? ' class="bad"' : '') + '>' + ico('check', 16) + 'сегодня можно ещё ' + l + ' из ' + S.limit + '</span>';
+        box.querySelector('.hvf-sum').textContent = !n ? 'Выберите чаты' :
+          (n > l ? 'Уйдёт ' + k + ' из ' + n + ' (лимит)' : plural(n, 'чат', 'чата', 'чатов')) + (k ? ' · ~' + duration(mins) : '');
+        go.querySelector('span').textContent = k ? 'Переслать · ' + k : 'Переслать';
+        go.disabled = !k || (warnOk && !warnOk.checked);
+      }
+      function load() {
+        all = chats(groupId);
+        if (!all.some(function (c) { return c.p2p; }) && all.length) tab = 'group';
+        draw();
+      }
+      box.querySelectorAll('.hvf-seg button').forEach(function (b) {
+        b.addEventListener('click', function () { tab = b.getAttribute('data-t'); cur = -1; anchor = -1; draw(); list.scrollTop = 0; });
+      });
+      allRow.addEventListener('click', function (e) {
+        e.preventDefault();
+        var rows = shown();
+        var on = rows.every(function (c) { return picked[c.id]; });
+        rows.forEach(function (c) { if (on) delete picked[c.id]; else picked[c.id] = c; });
+        draw();
+      });
+      searchEl = box.querySelector('.hvf-search input');
+      searchEl.addEventListener('input', function (e) { q = e.target.value; cur = q ? 0 : -1; anchor = cur; draw(); });
+      box.querySelector('.hvf-x').addEventListener('click', close);
+      box.querySelector('.hvf-cancel').addEventListener('click', close);
+      if (warnOk) warnOk.addEventListener('change', function () { box.querySelector('.hvf-warn').classList.toggle('on', warnOk.checked); sum(); });
+      go.addEventListener('click', function () {
+        var k = Math.min(count(), left());
+        if (!k || (warnOk && !warnOk.checked)) return;
+        if (warnOk) { S.warned = true; edit({ warned: true }); }
+        var order = all.filter(function (c) { return picked[c.id]; });
+        close();
+        start(json, pv, order);
+      });
+      load();
+      // a page that has just opened is still loading its chats: the list fills in as they come
+      var tries = 0;
+      (function wait() {
+        if (!document.contains(box) || tries++ > 40) return;
+        var busy = ROOT && ROOT.GroupsStore && ROOT.GroupsStore.isLoading;
+        var n = chats(groupId).length;
+        if (n !== all.length) load();
+        if (busy || !n) setTimeout(wait, 500);
+      })();
+    });
+  }
+
+  // ---------- sending, one chat at a time ----------
+
+  var run = null; // { items, i, stop, done, reason, nextAt, note, open }
+  function sleep(r, ms) {
+    return new Promise(function (resolve) {
+      var end = Date.now() + ms;
+      r.nextAt = end;
+      (function tick() {
+        if (r.stop || Date.now() >= end) { r.nextAt = 0; return resolve(); }
+        bar();
+        setTimeout(tick, 1000);
+      })();
+    });
+  }
+  function sendOne(groupId, json) {
+    return new Promise(function (resolve) {
+      var uuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'h' + Date.now() + Math.random().toString(16).slice(2);
+      var t = null;
+      function fin(ok, code) {
+        if (!pending[uuid]) return;
+        delete pending[uuid];
+        clearTimeout(t);
+        resolve({ ok: ok, code: code });
+      }
+      pending[uuid] = fin;
+      t = setTimeout(function () { fin(false, 'TIMEOUT'); }, 45000);
+      try {
+        var p = payload(json);
+        var can = GD.messaging.canSendMessage ? GD.messaging.canSendMessage({ groupId: groupId, payload: p }) : { result: true };
+        if (can && can.result === false) return fin(false, 'NO_RIGHTS:' + (can.error || ''));
+        GD.messaging.createNewMessages(groupId, [{ payload: p, clientUuid: uuid }]);
+      } catch (e) {
+        fin(false, 'EXC:' + (e && e.message || e));
+      }
+    });
+  }
+
+  async function start(json, pv, order) {
+    var r = run = { items: order.map(function (c) { return { id: c.id, name: c.name, status: 'wait', error: '' }; }), pv: pv, i: 0, stop: false, done: false, reason: '', nextAt: 0, note: '', open: false };
+    edit({ busy: true });
+    bar();
+    var fails = 0, sent = 0, deferred = {};
+    try {
+      for (; r.i < r.items.length && !r.stop; r.i++) {
+        var it = r.items[r.i];
+        if (!left()) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; continue; }
+        var w = hourWait(Date.now());
+        if (w > 0) {
+          r.note = 'Лимит ' + S.hour + ' в час, продолжу в ' + clock(w);
+          await sleep(r, w);
+          r.note = '';
+          if (r.stop) break;
+        }
+        // the chat the user has open now: Gem Space would clear its message field, so it goes last
+        if (ROOT.GroupsStore.activeGroupId === it.id) {
+          if (!deferred[it.id] && r.i < r.items.length - 1) { deferred[it.id] = 1; r.items.push(r.items.splice(r.i, 1)[0]); r.i--; continue; }
+          it.status = 'skip'; it.error = 'Чат был открыт у вас'; continue;
+        }
+        it.status = 'sending'; bar();
+        var res = await sendOne(it.id, json);
+        if (res.ok) {
+          it.status = 'ok'; fails = 0; sent++;
+          S.today++; S.recent.push(Date.now());
+          edit({ sent: true });
+        } else {
+          var code = res.code;
+          it.status = 'err';
+          if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) {
+            it.error = 'Нельзя писать в этот чат';
+          } else if (/^E_/.test(code)) {
+            it.error = why(code);
+            r.stop = true;
+            r.reason = why(code) + '. Пересылка остановлена, чтобы не рисковать аккаунтом.';
+          } else {
+            it.error = code === 'TIMEOUT' ? 'Gem Space не ответил' : 'Не отправлено';
+            if (++fails >= 2) { r.stop = true; r.reason = 'Две ошибки подряд, пересылка остановлена. Проверьте аккаунт и связь.'; }
+          }
+        }
+        bar();
+        if (r.stop || r.i >= r.items.length - 1) break;
+        var ms = res.ok ? rand(S.min, S.max) : 5000;
+        if (res.ok && sent % S.every === 0) { ms += rand(S.rest_min, S.rest_max); r.note = 'Перерыв после ' + sent + ' сообщений'; }
+        await sleep(r, ms);
+        r.note = '';
+      }
+    } catch (e) {
+      r.reason = 'Ошибка: ' + (e && e.message || e);
+    }
+    r.items.forEach(function (x) { if (x.status === 'wait' || x.status === 'sending') { x.status = 'skip'; x.error = x.error || 'Остановлено'; } });
+    r.done = true;
+    r.nextAt = 0;
+    edit({ busy: false });
+    bar();
+  }
+
+  function bar() {
+    var U = ui();
+    var el = document.querySelector('.hvf-bar');
+    if (!run) { if (el) el.remove(); return; }
+    css();
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'hvf-bar';
+      el.setAttribute('data-hovi', '1');
+      document.body.appendChild(el);
+    }
+    var items = run.items, total = items.length;
+    var n = function (s) { return items.filter(function (x) { return x.status === s; }).length; };
+    var ok = n('ok'), bad = n('err'), skip = n('skip');
+    var wait = run.nextAt ? Math.max(0, Math.ceil((run.nextAt - Date.now()) / 1000)) : 0;
+    var line = run.done
+      ? 'Готово: отправлено ' + ok + ' из ' + total + (bad ? ', ошибок ' + bad : '') + (skip ? ', пропущено ' + skip : '')
+      : 'Отправлено ' + ok + ' из ' + total + (bad ? ', ошибок ' + bad : '') +
+        (run.note ? ' · ' + run.note : '') + (wait ? ' · следующее через ' + (wait >= 120 ? Math.ceil(wait / 60) + ' мин' : wait + ' с') : ' · отправляется…');
+    var esc = U ? U.esc : String;
+    el.innerHTML = '<div class="hvf-head"><span class="hvf-tt"><b>Пересылка без имени</b><small></small></span>' +
+      (run.done ? '<button type="button" class="hovi-btn hvf-close">Закрыть</button>' : '<button type="button" class="hovi-btn hvf-stop">Стоп</button>') + '</div>' +
+      '<div class="hvf-prog">' + [['ok', ok], ['bad', bad], ['skip', skip]].map(function (x) { return x[1] ? '<span class="' + x[0] + '" style="width:' + (x[1] / total * 100) + '%"></span>' : ''; }).join('') + '</div>' +
+      (run.reason ? '<div class="hvf-reason"></div>' : '') +
+      '<button type="button" class="hovi-btn link hvf-more">' + (run.open ? 'Скрыть список' : 'Показать список') + '</button>' +
+      (run.open ? '<div class="hvf-items">' + items.map(function (x) {
+        return '<div class="hvf-it ' + x.status + '"><i>' + ({ ok: '✓', err: '!', skip: '–', sending: '…', wait: '' }[x.status]) + '</i><span>' + esc(x.name) + '</span>' + (x.error ? '<small>' + esc(x.error) + '</small>' : '') + '</div>';
+      }).join('') + '</div>' : '');
+    el.querySelector('small').textContent = line;
+    if (run.reason) el.querySelector('.hvf-reason').textContent = run.reason;
+    var stop = el.querySelector('.hvf-stop');
+    if (stop) stop.addEventListener('click', function () { run.stop = true; run.reason = 'Остановлено вами'; bar(); });
+    var cl = el.querySelector('.hvf-close');
+    if (cl) cl.addEventListener('click', function () { run = null; bar(); });
+    el.querySelector('.hvf-more').addEventListener('click', function () { run.open = !run.open; bar(); });
+  }
+  // the page is closed or reloaded in the middle: Hovi Space may put the account to sleep again
+  window.addEventListener('pagehide', function () { if (run && !run.done) edit({ busy: false }); });
+
+  function css() {
+    if (ui()) ui().css();
+    if (document.getElementById('hovi-fwd-css')) return;
+    var st = document.createElement('style');
+    st.id = 'hovi-fwd-css';
+    st.textContent = [
+      '.hovi-modal.hvf-modal{display:flex;flex-direction:column;width:min(560px,94vw);height:min(880px,94vh);max-height:none;padding:0;overflow:hidden;border-radius:16px}',
+      '.hvf-top{display:flex;align-items:center;gap:12px;padding:14px 16px 10px 20px}',
+      '.hvf-badge{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:50%;color:#fff;background:linear-gradient(135deg,#8c6df2,#ff4d4d)}',
+      '.hvf-ttl{flex:1;min-width:0}.hvf-ttl h3{margin:0 !important}',
+      '.hvf-ttl small{display:block;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-x{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:50%;background:none;color:var(--base-80,#65636b);cursor:pointer}',
+      '.hvf-x:hover{background:var(--base-20,#edecee)}',
+      '.hvf-msg{display:flex;justify-content:flex-end;margin:0 20px 10px;padding:8px;border-radius:12px;background:var(--base-17,#f3f3f3)}',
+      '.hvf-bubble{max-width:85%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:var(--brand-secondary-40,#8c6df2);color:#fff;font:var(--font-body-4,14px/20px Roboto,Arial,sans-serif)}',
+      '.hvf-bubble b{display:block;font-size:12px;opacity:.8;font-weight:500}',
+      '.hvf-txt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}',
+      '.hvf-tools{display:flex;gap:8px;margin:0 20px 4px}',
+      '.hvf-seg{display:flex;flex-shrink:0;padding:3px;border-radius:12px;background:var(--base-20,#edecee)}',
+      '.hvf-seg button{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-radius:9px;background:none;color:var(--base-80,#65636b);',
+      'font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif);cursor:pointer}',
+      '.hvf-seg button.on{background:var(--base-10,#fff);color:var(--base-110,#1f1f21);box-shadow:0 1px 4px #0000002a}',
+      '.hvf-seg i{font-style:normal;padding:0 6px;border-radius:8px;background:var(--base-30,#e7e6e8);font-size:12px;line-height:18px}',
+      '.hvf-seg button.on i{background:var(--brand-secondary-40,#8c6df2);color:#fff}',
+      '.hvf-search{flex:1;display:flex !important;align-items:center;gap:8px;margin:0 !important;padding:0 12px;border-radius:12px;background:var(--base-20,#edecee);color:var(--base-80,#65636b) !important}',
+      '.hovi-modal .hvf-search input{flex:1;padding:0 !important;height:40px;background:none !important;border:0 !important;border-radius:0}',
+      '.hvf-all{display:flex !important;align-items:center;gap:10px;margin:0 !important;padding:6px 26px 6px 30px;color:var(--base-110,#1f1f21) !important;cursor:pointer;font:inherit !important}',
+      '.hvf-all .hvf-cb{order:3}.hvf-all b{font:var(--font-subtitle-3,500 13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-all small{flex:1;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-list{flex:1;min-height:120px;overflow:auto;padding:0 10px;border-top:1px solid var(--base-120_08,#1c1b1e14);border-bottom:1px solid var(--base-120_08,#1c1b1e14)}',
+      '.hvf-row{display:flex !important;align-items:center;gap:10px;margin:0 !important;padding:5px 10px;border-radius:10px;color:var(--base-110,#1f1f21) !important;font:inherit !important;cursor:pointer}',
+      '.hvf-row:hover{background:var(--base-17,#f3f3f3)}',
+      '.hvf-list:focus{outline:none}',
+      '.hvf-row.cur{box-shadow:inset 0 0 0 2px var(--brand-secondary-40,#8c6df2)}',
+      '.hvf-keys{flex-shrink:0;margin-inline-end:6px;font-style:normal;color:var(--base-80,#65636b);opacity:.75;font:11px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
+      '.hvf-row.on{background:color-mix(in srgb,var(--brand-secondary-40,#8c6df2) 12%,transparent)}',
+      // chosen chats next to each other make one block
+      '.hvf-row.on+.hvf-row.on{border-top-left-radius:0;border-top-right-radius:0}',
+      '.hvf-row.on:has(+.hvf-row.on){border-bottom-left-radius:0;border-bottom-right-radius:0}',
+      '.hvf-ava{display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;border-radius:50%;overflow:hidden;color:#fff;font:600 13px/1 Roboto,Arial,sans-serif}',
+      '.hvf-ava img{width:100%;height:100%;object-fit:cover}',
+      '.hvf-who{flex:1;min-width:0}',
+      '.hvf-who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 14px/19px var(--primary-font-family,Roboto,Arial,sans-serif)}',
+      '.hvf-who small{display:block;color:var(--base-80,#65636b);font:12px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
+      '.hvf-cb{position:relative;width:22px;height:22px;flex-shrink:0;box-sizing:border-box;border:2px solid var(--base-50,#a9a8ad);border-radius:50%;transition:all .15s}',
+      '.on>.hvf-cb,.hvf-warn.on .hvf-cb{border-color:var(--brand-secondary-40,#8c6df2);background:var(--brand-secondary-40,#8c6df2)}',
+      '.on>.hvf-cb:after,.hvf-warn.on .hvf-cb:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}',
+      '.hvf-empty{display:flex;align-items:center;justify-content:center;gap:10px;padding:40px 12px;color:var(--base-80,#65636b)}',
+      '.hvf-spin{width:18px;height:18px;border:2px solid var(--base-30,#e7e6e8);border-top-color:var(--brand-secondary-40,#8c6df2);border-radius:50%;animation:hvfspin .8s linear infinite}',
+      '@keyframes hvfspin{to{transform:rotate(360deg)}}',
+      '.hvf-foot{padding:10px 20px 14px}',
+      '.hvf-facts{display:flex;flex-wrap:wrap;gap:6px}',
+      '.hvf-facts span{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:12px;background:var(--base-17,#f3f3f3);color:var(--base-80,#65636b);',
+      'font:var(--font-subtitle-4,12px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-facts span.bad{background:#ffa72626;color:#c77800}',
+      '.hvf-warn{display:flex !important;align-items:flex-start;gap:10px;margin:8px 0 0 !important;padding:8px 12px;border-radius:10px;background:#ffa7261f;color:var(--base-110,#1f1f21) !important;',
+      'cursor:pointer;font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif) !important}',
+      '.hvf-warn input{position:absolute;opacity:0;pointer-events:none}',
+      '.hvf-warn svg{vertical-align:-4px;margin-right:4px;color:#f59f00}',
+      '.hvf-btns{display:flex;align-items:center;gap:8px;margin-top:10px}',
+      '.hvf-sum{flex:1;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-go{display:inline-flex;align-items:center;gap:6px;height:40px !important;padding:0 18px !important;border-radius:10px !important}',
+      '.hvf-cancel{height:40px !important;border-radius:10px !important}',
+      '.hovi-btn:disabled{opacity:.45;cursor:default}',
+      '.hvf-bar{position:fixed;top:72px;right:16px;z-index:2147482999;box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:12px;',
+      'background:var(--base-10,#fafafa);color:var(--base-110,#1f1f21);border:1px solid var(--base-30,#e7e6e8);box-shadow:var(--box-shadow-popover,0 10px 40px #0000001a);',
+      'font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hvf-head{display:flex;align-items:center;gap:10px}',
+      '.hvf-tt{flex:1;min-width:0}',
+      '.hvf-tt b{display:block;font:var(--font-body-2,500 15px/22px Roboto,Arial,sans-serif)}',
+      '.hvf-tt small{display:block;color:var(--base-80,#65636b)}',
+      '.hvf-prog{display:flex;height:4px;margin:10px 0 4px;border-radius:2px;overflow:hidden;background:var(--base-20,#edecee)}',
+      '.hvf-prog .ok{background:#43a047}.hvf-prog .bad{background:#e34646}.hvf-prog .skip{background:#9e9e9e}',
+      '.hvf-reason{margin:6px 0;color:var(--danger-40,#e34646)}',
+      '.hvf-more{height:28px;padding:0 !important}',
+      '.hvf-items{max-height:220px;overflow:auto}',
+      '.hvf-it{display:flex;align-items:baseline;gap:6px;padding:2px 0}',
+      '.hvf-it i{width:14px;font-style:normal;text-align:center}',
+      '.hvf-it span{flex-shrink:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.hvf-it small{color:var(--base-80,#65636b);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.hvf-it.ok i{color:#43a047}.hvf-it.err i,.hvf-it.err small{color:#e34646}',
+    ].join('');
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  // ---------- our item in a message's menu, next to Gem Space's own "Переслать" ----------
+
+  function addItem(fwd) {
+    var box = fwd.parentElement;
+    if (!box || box.querySelector('[data-hovi-fwd]')) return;
+    var b = fwd.cloneNode(true);
+    b.removeAttribute('data-test');
+    b.removeAttribute('id');
+    b.setAttribute('data-hovi', '1');
+    b.setAttribute('data-hovi-fwd', '1');
+    var t = b.querySelector('[title]');
+    var label = 'Переслать без имени';
+    if (t) { t.textContent = label; t.setAttribute('title', label); }
+    else {
+      var leaves = [].filter.call(b.querySelectorAll('*'), function (el) { return !el.children.length && !el.closest('svg') && el.textContent.trim(); });
+      if (leaves.length) leaves[leaves.length - 1].textContent = label; else b.textContent = label;
+    }
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!internals()) return toast('Эта версия Gem Space не поддерживает пересылку без имени');
+      // Gem Space's own "Переслать" knows the message: its window is caught before it opens (hook)
+      grab = function (groupId, messageId) {
+        var g = ROOT.GroupsStore.getGroupById(groupId);
+        var msg = g && g.messagesStore && g.messagesStore.getMessageById(messageId);
+        if (!msg) return toast('Сообщение не найдено');
+        setTimeout(function () { dialog(msg, groupId); }, 0);
+      };
+      try { fwd.click(); } catch (_) {}
+      setTimeout(function () {
+        if (grab) { grab = null; toast('Не удалось взять сообщение'); }
+      }, 400);
+    });
+    fwd.after(b);
+  }
+  function scan() {
+    timer = null;
+    var list = document.querySelectorAll('[data-test="menu-item-forward"]');
+    for (var i = 0; i < list.length; i++) addItem(list[i]);
+  }
+  var timer = null;
+  function soon() { if (!timer) timer = setTimeout(scan, 40); }
+  function boot() {
+    try {
+      new MutationObserver(function (l) {
+        for (var i = 0; i < l.length; i++) if (l[i].addedNodes.length) return soon();
+      }).observe(document.body, { childList: true, subtree: true });
+    } catch (e) {}
+    // the services are looked up once the page has started (they exist on the login page already)
+    setTimeout(internals, 3000);
+  }
+  if (document.body) boot();
+  else document.addEventListener('DOMContentLoaded', boot);
+
+  // for Hovi Space's own checks (docs/ui-audit): the dialog without a real message
+  window.__hoviForwardTest = { internals: internals, chats: chats, dialog: dialog };
+})();

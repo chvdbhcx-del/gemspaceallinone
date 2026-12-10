@@ -65,8 +65,26 @@ pub struct Settings {
     pub bc_warned: bool,
 }
 
-pub const BC_LIMIT_MAX: u32 = 300;
-pub const BC_PAUSE_FLOOR: u32 = 10;
+pub const BC_LIMIT_MAX: u32 = 150;
+pub const BC_PAUSE_FLOOR: u32 = 20;
+/// Ban safety for broadcasts and forwards alike: at most this many messages from one account in any hour,
+/// and after every `BC_BREAK_EVERY` messages of a run a break of `BC_BREAK_MIN`..`BC_BREAK_MAX` seconds.
+pub const BC_HOUR_MAX: usize = 30;
+pub const BC_BREAK_EVERY: u32 = 10;
+pub const BC_BREAK_MIN: u32 = 180;
+pub const BC_BREAK_MAX: u32 = 360;
+
+/// How long (ms) an account that sent at `times` (ms) must wait at `now` before its next message, so it
+/// never sends more than `max` in an hour; 0 when it may send now.
+pub fn hour_wait(times: &[i64], now: i64, max: usize) -> i64 {
+    const HOUR: i64 = 3_600_000;
+    let mut recent: Vec<i64> = times.iter().copied().filter(|t| now - t < HOUR).collect();
+    if recent.len() < max.max(1) {
+        return 0;
+    }
+    recent.sort_unstable();
+    (recent[recent.len() - max.max(1)] + HOUR - now).max(1)
+}
 
 impl Settings {
     /// Keeps the broadcast limits sane whatever the rail or a backup file says.
@@ -571,7 +589,21 @@ mod tests {
         assert_eq!(clean_color("red;background:url(x)"), "#3aa0ff");
         let mut s = Settings { max_awake: 0, ui_scale: 500, bc_pause_min: 1, bc_pause_max: 5, bc_limit: 0, ..Settings::default() };
         s.clamp();
-        assert_eq!((s.max_awake, s.ui_scale, s.bc_pause_min, s.bc_pause_max, s.bc_limit), (1, 150, 10, 10, 1));
+        assert_eq!((s.max_awake, s.ui_scale, s.bc_pause_min, s.bc_pause_max, s.bc_limit), (1, 150, 20, 20, 1));
+        s.bc_limit = 1000;
+        s.clamp();
+        assert_eq!(s.bc_limit, BC_LIMIT_MAX);
+    }
+
+    #[test]
+    fn hourly_limit() {
+        let h = 3_600_000;
+        assert_eq!(hour_wait(&[], 10 * h, 30), 0);
+        let times: Vec<i64> = (0..30).map(|i| 10 * h + i * 1000).collect();
+        // the 31st message waits until the first one is an hour old
+        assert_eq!(hour_wait(&times, 10 * h + 60_000, 30), h - 60_000);
+        assert_eq!(hour_wait(&times[1..], 10 * h + 60_000, 30), 0);
+        assert_eq!(hour_wait(&times, 11 * h + 1, 30), 0);
     }
 
     #[test]

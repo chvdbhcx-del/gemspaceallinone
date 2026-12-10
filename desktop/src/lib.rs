@@ -64,7 +64,15 @@ const ACC_PREFIX: &str = "acc-";
 /// notifications to Hovi Space (so they carry the account name), forwards account hotkeys and reads the
 /// chat list the page shows for "Все чаты" (shared/chats.js). It types only when the user asks: a broadcast
 /// (`__gemspaceSend`) or a template put into the message field without sending (`__gemspaceInsert`).
-const INJECT_JS: &str = concat!(include_str!("inject.js"), "\n", include_str!("../../shared/chats.js"), "\n", include_str!("../../shared/crm.js"));
+const INJECT_JS: &str = concat!(
+    include_str!("inject.js"),
+    "\n",
+    include_str!("../../shared/chats.js"),
+    "\n",
+    include_str!("../../shared/crm.js"),
+    "\n",
+    include_str!("../../shared/forward.js")
+);
 
 #[derive(Default)]
 pub(crate) struct Live {
@@ -104,6 +112,10 @@ pub(crate) struct Live {
     patrol: HashMap<String, (std::time::Instant, bool)>,
     /// when the patrol last visited each account, and the unread count it found then
     patrol_seen: HashMap<String, (std::time::Instant, u32)>,
+    /// when each account sent its broadcast and forwarded messages of the last hour (ms), for the hourly limit
+    sent_at: HashMap<String, Vec<i64>>,
+    /// accounts whose page is forwarding a message right now (shared/forward.js): they are never put to sleep
+    busy: HashSet<String>,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -694,7 +706,7 @@ fn patrol(app: &AppHandle) {
         live.patrol
             .iter()
             .filter(|(id, (t, chats))| {
-                let busy = live.waiters.values().any(|(a, _)| a == *id) || live.lru.contains(*id);
+                let busy = live.waiters.values().any(|(a, _)| a == *id) || live.lru.contains(*id) || live.busy.contains(*id);
                 !busy && (now.duration_since(*t) >= PATROL_MAX || (*chats && now.duration_since(*t) >= PATROL_MIN))
             })
             .map(|(id, _)| id.clone())
@@ -805,7 +817,7 @@ fn enforce_sleep(app: &AppHandle) {
         let sleepable: Vec<&String> = live
             .lru
             .iter()
-            .filter(|id| Some(id.as_str()) != active.as_deref() && !pinned.contains(*id))
+            .filter(|id| Some(id.as_str()) != active.as_deref() && !pinned.contains(*id) && !live.busy.contains(*id))
             .collect();
         let awake_unpinned_limit = limit.saturating_sub(live.lru.len() - sleepable.len());
         let extra = sleepable.len().saturating_sub(awake_unpinned_limit);
@@ -829,6 +841,7 @@ fn sleep(app: &AppHandle, id: &str) {
     live.low_mem.remove(id);
     // its next page starts without the menus' data, so it gets it in full again
     live.meta_sent.remove(id);
+    live.busy.remove(id);
 }
 
 fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
@@ -1101,6 +1114,9 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
             return Err(format!("Дневной лимит аккаунта исчерпан ({n})"));
         }
     }
+    if hour_wait_of(&app, &account) > 0 {
+        return Err(format!("Не больше {} сообщений в час с аккаунта", store::BC_HOUR_MAX));
+    }
     switch_to(&app, &account)?;
     let wv = app.get_webview(&label_of(&account)).ok_or("Аккаунт не загружен")?;
     // an account woken up for this message has no Gem Space page yet to send it
@@ -1132,20 +1148,53 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     app.state::<AppState>().live.lock().unwrap().waiters.remove(&token);
     match answer {
         Ok(Ok((true, _))) => {
-            let n = {
-                let st = app.state::<AppState>();
-                let mut store = st.store.lock().unwrap();
-                let n = store.sent.entry(account).or_insert(0);
-                *n += 1;
-                *n
-            };
+            let n = count_sent(&app, &account);
             save(&app);
             publish(&app);
+            push_meta(&app);
             Ok(n)
         }
         Ok(Ok((false, error))) => Err(if error.is_empty() { "Не отправлено".into() } else { error.chars().take(200).collect() }),
         _ => Err("Страница не ответила".into()),
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// One more message sent by `account` (a broadcast or a forward): today's count and the last hour's times.
+fn count_sent(app: &AppHandle, account: &str) -> u32 {
+    let st = app.state::<AppState>();
+    let now = now_ms();
+    {
+        let mut live = st.live.lock().unwrap();
+        let times = live.sent_at.entry(account.to_string()).or_default();
+        times.retain(|t| now - t < 3_600_000);
+        times.push(now);
+    }
+    let mut store = st.store.lock().unwrap();
+    let today = chrono_day();
+    if store.sent_day != today {
+        store.sent_day = today;
+        store.sent.clear();
+    }
+    let n = store.sent.entry(account.to_string()).or_insert(0);
+    *n += 1;
+    *n
+}
+
+/// How long (ms) `account` must wait before its next broadcast or forwarded message (the hourly limit).
+fn hour_wait_of(app: &AppHandle, account: &str) -> i64 {
+    let st = app.state::<AppState>();
+    let live = st.live.lock().unwrap();
+    store::hour_wait(live.sent_at.get(account).map(Vec::as_slice).unwrap_or(&[]), now_ms(), store::BC_HOUR_MAX)
+}
+
+/// Asked by the rail before each broadcast message: how long to wait for the account's hourly limit (ms).
+#[tauri::command]
+async fn send_wait(app: AppHandle, account: String) -> i64 {
+    hour_wait_of(&app, &account)
 }
 
 /// The page's answer for one broadcast message (shared/chats.js via inject.js).
@@ -1183,7 +1232,21 @@ fn push_meta(app: &AppHandle) {
     let store = st.store.lock().unwrap().clone();
     for wv in window.webviews() {
         let Some(id) = id_of(wv.label()).map(str::to_string) else { continue };
-        let json = crm::page_meta(&store.meta, &store.templates, &id).to_string();
+        let mut v = crm::page_meta(&store.meta, &store.templates, &id);
+        let s = &store.settings;
+        let recent: Vec<i64> = {
+            let now = now_ms();
+            let live = st.live.lock().unwrap();
+            live.sent_at.get(&id).map(|t| t.iter().copied().filter(|t| now - t < 3_600_000).collect()).unwrap_or_default()
+        };
+        let today = if store.sent_day == chrono_day() { store.sent.get(&id).copied().unwrap_or(0) } else { 0 };
+        // the limits a forward started in this page keeps to (shared/forward.js)
+        v["send"] = serde_json::json!({
+            "limit": s.bc_limit, "min": s.bc_pause_min, "max": s.bc_pause_max, "today": today, "recent": recent,
+            "hour": store::BC_HOUR_MAX, "every": store::BC_BREAK_EVERY, "rest_min": store::BC_BREAK_MIN, "rest_max": store::BC_BREAK_MAX,
+            "warned": s.bc_warned,
+        });
+        let json = v.to_string();
         let fresh = st.live.lock().unwrap().meta_sent.get(&id) != Some(&json);
         if fresh {
             let _ = wv.eval(format!("window.__hoviMeta && window.__hoviMeta({json});"));
@@ -1199,6 +1262,33 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
     if edit.get {
         app.state::<AppState>().live.lock().unwrap().meta_sent.remove(&id);
         push_meta(&app);
+        return;
+    }
+    if !app.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id) {
+        return;
+    }
+    if let Some(busy) = edit.busy {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        if busy {
+            live.busy.insert(id.clone());
+        } else {
+            live.busy.remove(&id);
+        }
+    }
+    if edit.sent || edit.warned {
+        if edit.sent {
+            count_sent(&app, &id);
+        }
+        if edit.warned {
+            app.state::<AppState>().store.lock().unwrap().settings.bc_warned = true;
+        }
+        save(&app);
+        publish(&app);
+        push_meta(&app);
+        return;
+    }
+    if edit.busy.is_some() {
         return;
     }
     {
@@ -1706,6 +1796,7 @@ pub fn run() {
             backup_export,
             backup_import,
             broadcast_send,
+            send_wait,
             acc_sent,
             acc_log,
             acc_meta,

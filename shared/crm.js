@@ -497,6 +497,9 @@
     });
   }
 
+  // the forward dialog (shared/forward.js) is drawn with the same styles, dialogs and toasts
+  window.__hoviUi = { css: css, modal: modal, buttons: buttons, toast: toast, esc: esc, svg: svg };
+
   // ---------- Gem Space's own menus: our items at their end, made like their own items ----------
 
   function nativeItem(tpl, icon, title, arrow, onClick) {

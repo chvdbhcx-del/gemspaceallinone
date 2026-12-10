@@ -209,6 +209,12 @@ pub struct MetaEdit {
     pub remind: Option<i64>,
     pub statuses: Option<Vec<Label>>,
     pub templates: Option<Vec<Template>>,
+    /// one forwarded message went out (shared/forward.js): counts toward the account's daily and hourly limits
+    pub sent: bool,
+    /// the user has read the ban-risk warning in the forward dialog
+    pub warned: bool,
+    /// a forward is running in this page (true) or is over (false): the account must not be put to sleep
+    pub busy: Option<bool>,
 }
 
 impl ChatMeta {
