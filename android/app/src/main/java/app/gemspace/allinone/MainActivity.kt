@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity() {
     private val injectJs by lazy {
         // inject.js reroutes notifications; chats.js (shared with Windows) reads the chat list for "Все чаты";
         // crm.js puts statuses, reminders, notes and templates into Gem Space's own menus
-        listOf("inject.js", "chats.js", "crm.js").joinToString("\n") { f -> assets.open(f).bufferedReader().use { it.readText() } }
+        listOf("inject.js", "chats.js", "crm.js", "forward.js").joinToString("\n") { f -> assets.open(f).bufferedReader().use { it.readText() } }
     }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -1228,10 +1228,37 @@ class MainActivity : AppCompatActivity() {
     /** What each account's page was last given for Gem Space's own menus, to send only changes. */
     private val metaSent = mutableMapOf<String, String>()
 
+    /** When each account sent its broadcast and forwarded messages of the last hour, for the hourly limit. */
+    private val sentAt = mutableMapOf<String, MutableList<Long>>()
+    /** Accounts whose page is forwarding a message right now (shared/forward.js): never put to sleep. */
+    private val busy = mutableSetOf<String>()
+
+    /** One more message sent by [account] (a broadcast or a forward): today's count and the last hour's times. */
+    private fun countSent(account: String) {
+        val now = System.currentTimeMillis()
+        val t = sentAt.getOrPut(account) { mutableListOf() }
+        t.removeAll { now - it >= 3_600_000L }
+        t += now
+        store.sent[account] = store.sentToday(account) + 1
+        store.save()
+        pushMeta()
+    }
+
+    /** The limits a forward started in the page of [id] keeps to (shared/forward.js), the same as on Windows. */
+    private fun sendLimits(id: String): JSONObject {
+        val s = store.settings
+        val now = System.currentTimeMillis()
+        val recent = JSONArray()
+        sentAt[id].orEmpty().filter { now - it < 3_600_000L }.forEach { recent.put(it) }
+        return JSONObject().put("limit", s.bcLimit).put("min", s.bcPauseMin).put("max", s.bcPauseMax).put("today", store.sentToday(id))
+            .put("recent", recent).put("hour", BC_HOUR_MAX).put("every", BC_BREAK_EVERY).put("rest_min", BC_BREAK_MIN).put("rest_max", BC_BREAK_MAX)
+            .put("warned", s.bcWarned)
+    }
+
     /** Gives each loaded account's page its statuses, reminders, notes and templates (shared/crm.js). */
     private fun pushMeta() {
         for ((id, wv) in views) {
-            val json = meta.page(id).toString()
+            val json = meta.page(id).put("send", sendLimits(id)).toString()
             if (metaSent[id] == json) continue
             metaSent[id] = json
             wv.evaluateJavascript("window.__hoviMeta && window.__hoviMeta($json)", null)
@@ -1572,6 +1599,7 @@ class MainActivity : AppCompatActivity() {
     private class BcItem(val account: String, val name: String) { var status = "wait"; var error = "" }
     private class Bc(val items: List<BcItem>, val text: String) {
         var i = 0; var stop = false; var done = false; var nextAt = 0L; var reason = ""; var fails = 0; var token = ""; var waitedMs = 0
+        var sent = 0; var note = ""
     }
     private var bc: Bc? = null
     private val bcHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1685,7 +1713,7 @@ class MainActivity : AppCompatActivity() {
             addView(pMax, LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT))
         })
         // the helper under the fields, in line with the advice of the risk warning
-        c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше 10. Советуем от 20."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
+        c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше $BC_PAUSE_FLOOR. Советуем от 30. Кроме того, не больше $BC_HOUR_MAX в час и перерыв после каждых $BC_BREAK_EVERY."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
         c3.addView(sheet.fieldLabel("Не больше в день с одного аккаунта").apply { setPadding(0, dp(16), 0, dp(8)) })
         val usedToday = store.accounts.filter { store.sentToday(it.id) > 0 }.joinToString(", ") { "${it.name} ${store.sent[it.id]}" }
         c3.addView(LinearLayout(this).apply {
@@ -1727,7 +1755,8 @@ class MainActivity : AppCompatActivity() {
             // bullets with a hanging indent: a wrapped line starts under the text, not under the "•"
             val bullets = listOf(
                 "пишите тем, кто ждёт сообщения от вас, а не всем подряд;",
-                "ставьте паузу не меньше 20–30 секунд и небольшой дневной лимит;",
+                "ставьте паузу не меньше 30 секунд и небольшой дневной лимит;",
+                "Hovi Space сам держит не больше $BC_HOUR_MAX сообщений в час с аккаунта и делает перерыв после каждых $BC_BREAK_EVERY;",
                 "меняйте текст, {имя} делает сообщения разными;",
                 "сначала попробуйте на одном-двух своих чатах.")
             val indent = paint.measureText("• ").toInt()
@@ -1770,6 +1799,15 @@ class MainActivity : AppCompatActivity() {
         if (store.find(it.account) == null) { bcSkip(run, it, "Аккаунт удалён"); return }
         if (chats[it.account]?.any { c -> c.name == it.name } != true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
         if (store.sentToday(it.account) >= store.settings.bcLimit) { bcSkip(run, it, "Дневной лимит аккаунта"); return }
+        // the account's hourly limit, broadcasts and forwards together
+        val wait = hourWait(sentAt[it.account].orEmpty(), System.currentTimeMillis())
+        if (wait > 0) {
+            run.note = "лимит $BC_HOUR_MAX в час, продолжу в " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() + wait))
+            run.nextAt = System.currentTimeMillis() + wait
+            renderBc()
+            bcHandler.postDelayed({ if (bc === run) { run.nextAt = 0; run.note = ""; if (run.stop) bcFinish(run) else bcStep() } }, wait)
+            return
+        }
         it.status = "sending"
         renderBc()
         switchTo(it.account)
@@ -1805,9 +1843,8 @@ class MainActivity : AppCompatActivity() {
         if (it.account != account) return
         run.token = ""
         if (ok) {
-            it.status = "ok"; run.fails = 0
-            store.sent[account] = store.sentToday(account) + 1
-            store.save()
+            it.status = "ok"; run.fails = 0; run.sent++
+            countSent(account)
         } else {
             it.status = "err"; it.error = error.take(200).ifEmpty { "Не отправлено" }
             if (++run.fails >= 3) { run.stop = true; run.reason = "Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен." }
@@ -1815,10 +1852,15 @@ class MainActivity : AppCompatActivity() {
         run.i++
         if (run.stop || run.i >= run.items.size) { bcFinish(run); return }
         val s = store.settings
-        val ms = if (ok) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
+        var ms = if (ok) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
+        // a longer break after every few messages, as a person would take
+        if (ok && run.sent % BC_BREAK_EVERY == 0) {
+            ms += ((BC_BREAK_MIN + Math.random() * (BC_BREAK_MAX - BC_BREAK_MIN)) * 1000).toLong()
+            run.note = "перерыв после ${run.sent} сообщений"
+        }
         run.nextAt = System.currentTimeMillis() + ms
         renderBc()
-        bcHandler.postDelayed({ if (bc === run) { run.nextAt = 0; bcStep() } }, ms)
+        bcHandler.postDelayed({ if (bc === run) { run.nextAt = 0; run.note = ""; bcStep() } }, ms)
     }
 
     private fun bcFinish(run: Bc) {
@@ -1849,7 +1891,8 @@ class MainActivity : AppCompatActivity() {
         val skip = run.items.count { it.status == "skip" }
         val left = if (run.nextAt > 0) ((run.nextAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0) else 0
         val line = if (run.done) "Готово: отправлено $ok из ${run.items.size}" + (if (bad > 0) ", ошибок $bad" else "") + (if (skip > 0) ", пропущено $skip" else "")
-            else "Отправлено $ok из ${run.items.size}" + (if (bad > 0) ", ошибок $bad" else "") + (if (left > 0) " · следующее через $left с" else " · отправляется…")
+            else "Отправлено $ok из ${run.items.size}" + (if (bad > 0) ", ошибок $bad" else "") + (if (run.note.isNotEmpty()) " · ${run.note}" else "") +
+                (if (left >= 120) " · следующее через ${(left + 59) / 60} мин" else if (left > 0) " · следующее через $left с" else " · отправляется…")
         bcCard.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(LinearLayout(context).apply {
@@ -2679,6 +2722,15 @@ class MainActivity : AppCompatActivity() {
             if (store.find(id) == null) return
             val e = o.optJSONObject("edit") ?: return
             if (e.optBoolean("get")) { metaSent.remove(id); pushMeta(); return }
+            // a forward in this page (shared/forward.js): it runs, it is over, one message went out, the warning was read
+            if (e.has("busy")) { if (e.optBoolean("busy")) busy += id else busy -= id }
+            if (e.optBoolean("sent") || e.optBoolean("warned")) {
+                if (e.optBoolean("sent")) countSent(id)
+                if (e.optBoolean("warned")) { store.settings.bcWarned = true; store.save() }
+                pushMeta()
+                return
+            }
+            if (e.has("busy")) return
             meta.apply(id, e)
             saveMeta()
             return
@@ -2706,7 +2758,7 @@ class MainActivity : AppCompatActivity() {
     private fun enforceSleep() {
         if (!store.settings.sleepEnabled) return
         val limit = store.settings.maxAwake
-        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true }
+        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true && it !in busy }
         val fixed = views.size - sleepable.size
         val extra = sleepable.size - (limit - fixed).coerceAtLeast(0)
         sleepable.take(extra.coerceAtLeast(0)).forEach { sleep(it) }
@@ -2733,7 +2785,7 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         val some = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_MODERATE
         if (!all && !some) return
-        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true }
+        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true && it !in busy }
         val n = if (all) sleepable.size else (sleepable.size + 1) / 2
         if (n == 0) return
         sleepable.take(n).forEach { sleep(it) }
@@ -2749,6 +2801,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sleep(id: String) {
         pageReady -= id
+        busy -= id
         metaSent.remove(id)
         val wv = views.remove(id) ?: return
         pages.removeView(wv)

@@ -11,6 +11,10 @@ const SEARCH_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 
 const DONE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
 const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7z';
 
+// ban safety, the same as Rust's store.rs (BC_HOUR_MAX, BC_BREAK_*) and the forward (shared/forward.js)
+const BC_HOUR = 30, BC_EVERY = 10, BC_REST_MIN = 180, BC_REST_MAX = 360;
+const bcClock = (ms) => new Date(Date.now() + ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
 let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
 let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open }
 
@@ -62,10 +66,10 @@ function bcForm(body) {
       </div>
     </div>
     <div class="af-card set-card">
-      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, лучше от 30</small></span>
-        <span class="bc-range"><input type="number" id="bc-min" min="10" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="10" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">сек</i></span></div>
-      <div class="set-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Не больше в день</b><small>С одного аккаунта${used ? `. Сегодня: ${used}` : ''}</small></span>
-        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="300" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
+      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, не меньше 20 сек</small></span>
+        <span class="bc-range"><input type="number" id="bc-min" min="20" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="20" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">сек</i></span></div>
+      <div class="set-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Не больше в день</b><small>С одного аккаунта, и не больше ${BC_HOUR} в час${used ? `. Сегодня: ${used}` : ''}</small></span>
+        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
     </div>
     <div class="err"></div>
     <button class="btn primary big wide" id="f-ok">Начать рассылку</button>
@@ -120,8 +124,8 @@ function bcForm(body) {
     if (bcRunning()) { err('Предыдущая рассылка ещё идёт'); return; }
     let min = parseInt($('#bc-min').value, 10) || 25;
     let max = parseInt($('#bc-max').value, 10) || 70;
-    min = Math.min(Math.max(min, 10), 600); max = Math.min(Math.max(max, min), 900);
-    const limit = Math.min(Math.max(parseInt($('#bc-limit').value, 10) || 50, 1), 300);
+    min = Math.min(Math.max(min, 20), 600); max = Math.min(Math.max(max, min), 900);
+    const limit = Math.min(Math.max(parseInt($('#bc-limit').value, 10) || 50, 1), 150);
     bcDraft.range = { min, max, limit };
     const settings = { ...state.settings, bc_pause_min: min, bc_pause_max: max, bc_limit: limit };
     const start = async () => {
@@ -150,6 +154,7 @@ function bcWarn(body, start, back) {
       <b>Чтобы снизить риск:</b>
       <ul><li>пишите тем, кто ждёт сообщения от вас, а не всем подряд;</li>
       <li>ставьте паузу не меньше 30 секунд и небольшой дневной лимит;</li>
+      <li>Hovi Space сам держит не больше ${BC_HOUR} сообщений в час с аккаунта и делает перерыв после каждых ${BC_EVERY};</li>
       <li>меняйте текст, {имя} делает сообщения разными;</li>
       <li>сначала попробуйте на одном-двух своих чатах.</li></ul>
     </div>
@@ -171,17 +176,27 @@ const bcSleep = (run, ms) => new Promise((resolve) => {
 
 async function runBroadcast() {
   const run = bc;
-  let fails = 0;
+  let fails = 0, sent = 0;
   for (; run.i < run.items.length && !run.stop; run.i++) {
     const it = run.items[run.i];
     // the rail's own windows (settings, account editor) cover the pages: wait until they are closed
     while (overlayKind && !run.stop) await bcSleep(run, 500);
     if (run.stop) break;
     if (((state.sent_today || {})[it.account] || 0) >= state.settings.bc_limit) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; renderBc(); continue; }
+    // the account's hourly limit (Rust counts broadcasts and forwards together)
+    let wait = 0;
+    try { wait = await invoke('send_wait', { account: it.account }); } catch (e) {}
+    if (wait > 0) {
+      run.note = `лимит ${BC_HOUR} в час, продолжу в ${bcClock(wait)}`;
+      run.nextAt = Date.now() + wait;
+      await bcSleep(run, wait);
+      run.nextAt = 0; run.note = '';
+      if (run.stop) break;
+    }
     it.status = 'sending'; renderBc();
     try {
       await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name) });
-      it.status = 'ok'; fails = 0;
+      it.status = 'ok'; fails = 0; sent++;
     } catch (e) {
       it.status = 'err'; it.error = typeof e === 'string' ? e : (e && e.message) || String(e);
       if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
@@ -189,10 +204,12 @@ async function runBroadcast() {
     renderBc();
     if (run.stop || run.i === run.items.length - 1) break;
     const min = state.settings.bc_pause_min, max = state.settings.bc_pause_max;
-    const ms = it.status === 'ok' ? (min + Math.random() * (max - min)) * 1000 : 3000;
+    let ms = it.status === 'ok' ? (min + Math.random() * (max - min)) * 1000 : 3000;
+    // a longer break after every few messages, as a person would take
+    if (it.status === 'ok' && sent % BC_EVERY === 0) { ms += (BC_REST_MIN + Math.random() * (BC_REST_MAX - BC_REST_MIN)) * 1000; run.note = `перерыв после ${sent} сообщений`; }
     run.nextAt = Date.now() + ms;
     await bcSleep(run, ms);
-    run.nextAt = 0;
+    run.nextAt = 0; run.note = '';
   }
   run.items.forEach((x) => { if (x.status === 'wait' || x.status === 'sending') { x.status = 'skip'; x.error = x.error || 'Остановлено'; } });
   run.done = true;
@@ -213,7 +230,7 @@ function renderBc() {
   const left = bc.nextAt ? Math.max(0, Math.ceil((bc.nextAt - Date.now()) / 1000)) : 0;
   const line = bc.done
     ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
-    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${left ? ` · следующее через ${left} с` : ' · отправляется…'}`;
+    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.note ? ` · ${bc.note}` : ''}${left ? ` · следующее через ${left >= 120 ? `${Math.ceil(left / 60)} мин` : `${left} с`}` : ' · отправляется…'}`;
   const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
   box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small>${esc(line)}</small></span>
       ${bc.done ? '<button class="btn small" id="bc-close">Закрыть</button>' : '<button class="btn small danger" id="bc-stop">Стоп</button>'}</div>

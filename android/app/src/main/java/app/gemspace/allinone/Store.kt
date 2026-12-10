@@ -26,10 +26,27 @@ data class Settings(
     var bcWarned: Boolean = false,
 ) {
     fun clampBroadcast() {
-        bcLimit = bcLimit.coerceIn(1, 300)
-        bcPauseMin = bcPauseMin.coerceIn(10, 600)
+        bcLimit = bcLimit.coerceIn(1, BC_LIMIT_MAX)
+        bcPauseMin = bcPauseMin.coerceIn(BC_PAUSE_FLOOR, 600)
         bcPauseMax = bcPauseMax.coerceIn(bcPauseMin, 900)
     }
+}
+
+/** Ban safety for broadcasts and forwards alike, the same as on Windows (store.rs). */
+const val BC_LIMIT_MAX = 150
+const val BC_PAUSE_FLOOR = 20
+/** at most this many messages from one account in any hour */
+const val BC_HOUR_MAX = 30
+/** after every BC_BREAK_EVERY messages of a run, a break of BC_BREAK_MIN..BC_BREAK_MAX seconds */
+const val BC_BREAK_EVERY = 10
+const val BC_BREAK_MIN = 180
+const val BC_BREAK_MAX = 360
+
+/** How long (ms) an account that sent at [times] must wait at [now] for its hourly limit; 0: it may send now. */
+fun hourWait(times: List<Long>, now: Long, max: Int = BC_HOUR_MAX): Long {
+    val recent = times.filter { now - it < 3_600_000L }.sorted()
+    if (recent.size < max) return 0
+    return (recent[recent.size - max] + 3_600_000L - now).coerceAtLeast(1)
 }
 
 /** Accounts and settings, kept as one JSON string in SharedPreferences. */
