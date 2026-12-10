@@ -258,7 +258,7 @@
           '<button type="button" data-t="p2p">' + ico('user', 18) + '<span>Личные</span><i></i></button>' +
           '<button type="button" data-t="group">' + ico('group', 18) + '<span>Группы</span><i></i></button></div>' +
           '<label class="hvf-search">' + ico('search', 18) + '<input type="text" placeholder="Найти чат" autocomplete="off" spellcheck="false"></label></div>' +
-        '<label class="hvf-all"><span class="hvf-cb"></span><b>Выбрать все</b><small></small></label>' +
+        '<label class="hvf-all"><span class="hvf-cb"></span><b>Выбрать все</b><small></small><em class="hvf-keys"></em></label>' +
         '<div class="hvf-list"></div>' +
         '<div class="hvf-foot">' +
           '<div class="hvf-facts"></div>' +
@@ -269,6 +269,7 @@
         '</div>';
       if (pv.text) box.querySelector('.hvf-txt').textContent = pv.text;
       var list = box.querySelector('.hvf-list');
+      list.tabIndex = -1;
       var allRow = box.querySelector('.hvf-all');
       var warnOk = box.querySelector('.hvf-warn input');
       var go = box.querySelector('.hvf-go');
@@ -298,27 +299,87 @@
           var loading = ROOT && ROOT.GroupsStore && ROOT.GroupsStore.isLoading && !all.length;
           list.innerHTML = '<div class="hvf-empty">' + (loading ? '<span class="hvf-spin"></span>Загружаю чаты аккаунта…' : q ? 'Ничего не найдено' : tab === 'p2p' ? 'Нет личных чатов с перепиской' : 'Нет групп, где можно писать') + '</div>';
         }
-        rows.slice(0, 600).forEach(function (c) {
+        view = rows.slice(0, 600);
+        els = [];
+        if (cur >= view.length) cur = view.length - 1;
+        view.forEach(function (c, i) {
           var row = document.createElement('label');
-          row.className = 'hvf-row' + (picked[c.id] ? ' on' : '');
+          row.className = 'hvf-row' + (picked[c.id] ? ' on' : '') + (i === cur ? ' cur' : '');
           row.innerHTML = avatar(c) + '<span class="hvf-who"><b></b><small>' + (c.p2p ? 'личный чат' : 'группа') + ' · ' + esc(ago(c.last)) + '</small></span><span class="hvf-cb"></span>';
           row.querySelector('b').textContent = c.name;
+          row.addEventListener('mousedown', function (e) { if (e.shiftKey) e.preventDefault(); }); // no text selection on Shift+click
           row.addEventListener('click', function (e) {
             e.preventDefault();
-            if (picked[c.id]) delete picked[c.id]; else picked[c.id] = c;
-            row.classList.toggle('on', !!picked[c.id]);
-            sum();
+            // Shift+click: everything from the last chat clicked to this one gets this one's new state
+            if (e.shiftKey && anchor >= 0 && anchor < view.length) setRange(anchor, i, !picked[c.id]);
+            else toggle(i);
+            anchor = i;
+            moveTo(i, false);
           });
+          els.push(row);
           list.appendChild(row);
         });
         sum();
       }
+      // ---- keyboard, as in Telegram: arrows move, Space marks, Shift+arrows or Shift+click mark several ----
+      var view = [], els = [], cur = -1, anchor = -1;
+      function paintRow(i) { if (els[i]) els[i].classList.toggle('on', !!picked[view[i].id]); }
+      function set(i, on) { var c = view[i]; if (!c) return; if (on) picked[c.id] = c; else delete picked[c.id]; paintRow(i); }
+      function toggle(i) { var c = view[i]; if (!c) return; set(i, !picked[c.id]); sum(); }
+      function setRange(a, b, on) { for (var k = Math.min(a, b); k <= Math.max(a, b); k++) set(k, on); sum(); }
+      function moveTo(i, scroll) {
+        if (!view.length) return;
+        i = Math.max(0, Math.min(view.length - 1, i));
+        if (els[cur]) els[cur].classList.remove('cur');
+        cur = i;
+        els[cur].classList.add('cur');
+        if (scroll !== false) els[cur].scrollIntoView({ block: 'nearest' });
+      }
+      var searchEl = null;
+      box.addEventListener('keydown', function (e) {
+        var inSearch = e.target === searchEl;
+        var k = e.key;
+        if (e.target && e.target.tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) return;
+        if ((k === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); go.click(); return; }
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+          e.preventDefault();
+          if (inSearch) list.focus({ preventScroll: true });
+          var next = cur < 0 ? 0 : cur + (k === 'ArrowDown' ? 1 : -1);
+          if (e.shiftKey && cur >= 0) {
+            // Shift+arrow: the chat moved onto gets the state of the one where the run started
+            if (anchor < 0) anchor = cur;
+            var on = !!picked[view[anchor].id] || anchor === cur;
+            if (anchor === cur) set(cur, true);
+            moveTo(next);
+            set(cur, on);
+            sum();
+          } else {
+            moveTo(next);
+            anchor = cur;
+          }
+          return;
+        }
+        if (k === 'Home' && !inSearch) { e.preventDefault(); moveTo(0); anchor = cur; return; }
+        if (k === 'End' && !inSearch) { e.preventDefault(); moveTo(view.length - 1); anchor = cur; return; }
+        if ((k === ' ' && !inSearch) || (k === 'Enter' && !e.shiftKey)) {
+          if (cur < 0 && view.length) moveTo(0);
+          if (cur < 0) return;
+          e.preventDefault();
+          toggle(cur);
+          anchor = cur;
+          return;
+        }
+        if ((k === 'a' || k === 'A' || k === 'ф' || k === 'Ф') && (e.ctrlKey || e.metaKey) && !inSearch) { e.preventDefault(); allRow.click(); return; }
+        // typing anywhere goes to the search
+        if (!inSearch && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && k !== ' ') { searchEl.focus(); }
+      });
       function sum() {
         var n = count(), l = left(), rows = shown();
         var allOn = rows.length > 0 && rows.every(function (c) { return picked[c.id]; });
         allRow.classList.toggle('on', allOn);
         allRow.hidden = !rows.length;
         allRow.querySelector('small').textContent = rows.length + (q ? ' найдено' : tab === 'p2p' ? ' личных' : ' групп');
+        allRow.querySelector('em').textContent = '↑↓ пробел · Shift — несколько · Ctrl+Enter — переслать';
         box.querySelectorAll('.hvf-seg button').forEach(function (b) {
           var t = b.getAttribute('data-t');
           var tot = all.filter(function (c) { return c.p2p === (t === 'p2p'); }).length;
@@ -342,7 +403,7 @@
         draw();
       }
       box.querySelectorAll('.hvf-seg button').forEach(function (b) {
-        b.addEventListener('click', function () { tab = b.getAttribute('data-t'); draw(); list.scrollTop = 0; });
+        b.addEventListener('click', function () { tab = b.getAttribute('data-t'); cur = -1; anchor = -1; draw(); list.scrollTop = 0; });
       });
       allRow.addEventListener('click', function (e) {
         e.preventDefault();
@@ -351,7 +412,8 @@
         rows.forEach(function (c) { if (on) delete picked[c.id]; else picked[c.id] = c; });
         draw();
       });
-      box.querySelector('.hvf-search input').addEventListener('input', function (e) { q = e.target.value; draw(); });
+      searchEl = box.querySelector('.hvf-search input');
+      searchEl.addEventListener('input', function (e) { q = e.target.value; cur = q ? 0 : -1; anchor = cur; draw(); });
       box.querySelector('.hvf-x').addEventListener('click', close);
       box.querySelector('.hvf-cancel').addEventListener('click', close);
       if (warnOk) warnOk.addEventListener('change', function () { box.querySelector('.hvf-warn').classList.toggle('on', warnOk.checked); sum(); });
@@ -542,6 +604,9 @@
       '.hvf-list{flex:1;min-height:120px;overflow:auto;padding:0 10px;border-top:1px solid var(--base-120_08,#1c1b1e14);border-bottom:1px solid var(--base-120_08,#1c1b1e14)}',
       '.hvf-row{display:flex !important;align-items:center;gap:10px;margin:0 !important;padding:5px 10px;border-radius:10px;color:var(--base-110,#1f1f21) !important;font:inherit !important;cursor:pointer}',
       '.hvf-row:hover{background:var(--base-17,#f3f3f3)}',
+      '.hvf-list:focus{outline:none}',
+      '.hvf-row.cur{box-shadow:inset 0 0 0 2px var(--brand-secondary-40,#8c6df2)}',
+      '.hvf-keys{flex-shrink:0;margin-inline-end:6px;font-style:normal;color:var(--base-80,#65636b);opacity:.75;font:11px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
       '.hvf-row.on{background:color-mix(in srgb,var(--brand-secondary-40,#8c6df2) 12%,transparent)}',
       // chosen chats next to each other make one block
       '.hvf-row.on+.hvf-row.on{border-top-left-radius:0;border-top-right-radius:0}',
