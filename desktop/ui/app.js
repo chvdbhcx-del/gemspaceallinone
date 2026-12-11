@@ -59,11 +59,43 @@ function tileAvatar(ava, a) {
   ava.appendChild(im);
 }
 
+// motion: off with the system's «reduce motion» (CSS animations follow the same setting in style.css)
+const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((r) => setTimeout(r, motionOk() ? ms : 0));
+// FLIP: the elements glide from where they were (before: Map el -> top) to where they are now
+function glide(before) {
+  if (!motionOk()) return;
+  before.forEach((top, el) => {
+    if (!el.isConnected) return;
+    const dy = top - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+}
+// a removed tile or row shrinks and fades, then its gap closes, instead of vanishing
+function leave(el, then) {
+  if (el.dataset.leaving) return;
+  el.dataset.leaving = '1';
+  el.style.pointerEvents = 'none';
+  if (!motionOk()) { el.remove(); if (then) then(); return; }
+  const h = el.getBoundingClientRect().height;
+  const cs = getComputedStyle(el);
+  el.style.overflow = 'hidden';
+  const a = el.animate([
+    { opacity: 1, transform: 'scale(1)', height: h + 'px', marginTop: cs.marginTop, marginBottom: cs.marginBottom },
+    { opacity: 0, transform: 'scale(.6)', height: h + 'px', marginTop: cs.marginTop, marginBottom: cs.marginBottom, offset: 0.55 },
+    { opacity: 0, transform: 'scale(.6)', height: '0px', marginTop: '0px', marginBottom: '0px' },
+  ], { duration: 300, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+  a.onfinish = () => { el.remove(); if (then) then(); };
+}
+
 // Updates the tiles in place (keyed by account id): a state push every few seconds must not replay animations.
 function renderRail() {
   const tiles = $('#tiles');
   const keep = new Set(state.accounts.map((a) => a.id));
-  tiles.querySelectorAll('.tile').forEach((t) => { if (!keep.has(t.dataset.id)) { t.remove(); shown.delete(t.dataset.id); } });
+  // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
+  const was = new Map();
+  tiles.querySelectorAll('.tile:not([data-leaving])').forEach((t) => was.set(t, t.getBoundingClientRect().top));
+  tiles.querySelectorAll('.tile').forEach((t) => { if (!keep.has(t.dataset.id)) { shown.delete(t.dataset.id); was.delete(t); leave(t, moveIndicator); } });
   state.accounts.forEach((a, i) => {
     let b = tiles.querySelector(`.tile[data-id="${CSS.escape(a.id)}"]`);
     if (!b) {
@@ -80,7 +112,8 @@ function renderRail() {
         if (idx >= 0) accountMenu(state.accounts[idx], idx);
       };
     }
-    if (tiles.children[i] !== b) tiles.insertBefore(b, tiles.children[i] || null);
+    const live = [...tiles.children].filter((x) => !x.dataset.leaving);
+    if (live[i] !== b) tiles.insertBefore(b, live[i] || null);
     // while "Все чаты" is open the feed tile is the selected one, not the account behind it
     b.className = 'tile' + (a.id === state.active && !panelOpen ? ' active' : '') + (a.awake ? '' : ' sleeping');
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
@@ -107,6 +140,8 @@ function renderRail() {
     if (a.pinned) b.insertAdjacentHTML('beforeend', `<span class="pin" title="не усыпляется">${PIN_SVG}</span>`);
   });
   tiles.classList.toggle('scrolls', tiles.scrollHeight > tiles.clientHeight + 1);
+  // only a real move glides: a tile that stayed in its place has the same top
+  if ([...was.keys()].some((t) => Math.abs(was.get(t) - t.getBoundingClientRect().top) > 1)) glide(was);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
   $('#feed').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
@@ -980,7 +1015,7 @@ async function closeOverlay(restore = true) {
   renderFeedButton();
   const ov = $('#overlay');
   ov.classList.add('closing');
-  await new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150));
+  await wait(150);
   ov.classList.remove('closing');
   if (overlayKind) return; // another sheet opened while this one faded out
   ov.hidden = true;
@@ -1018,7 +1053,15 @@ $('#feed-chips').addEventListener('focusin', (e) => {
   if (t.offsetLeft - 8 < c.scrollLeft) c.scrollLeft = t.offsetLeft - 8;
   else if (t.offsetLeft + t.offsetWidth + 36 > c.scrollLeft + c.clientWidth) c.scrollLeft = t.offsetLeft + t.offsetWidth + 36 - c.clientWidth;
 });
-$('#feed-clear').onclick = () => invoke('feed_clear', { account: feedFilter }).catch(alertErr);
+$('#feed-clear').onclick = async () => {
+  // the rows sweep out one after another before the list empties
+  const rows = [...$('#feed-list').querySelectorAll('.feed-row, .gs-row')].slice(0, 14);
+  if (motionOk() && rows.length) {
+    rows.forEach((r, i) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 200, delay: i * 18, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }));
+    await wait(200 + rows.length * 18);
+  }
+  invoke('feed_clear', { account: feedFilter }).catch(alertErr);
+};
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
     if (feedTab === b.dataset.t) return;
@@ -1038,6 +1081,15 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panelOpen 
 async function setPanel(open) {
   // closing with the focus inside the column: it goes back to the «Все чаты» tile, not to the page start
   const refocus = !open && $('#panel').contains(document.activeElement);
+  if (!open && panelOpen && motionOk()) {
+    // the column slides back toward the rail before the page takes its place again
+    panelOpen = false;
+    $('#panel').classList.add('closing');
+    renderFeedButton();
+    await wait(150);
+    $('#panel').classList.remove('closing');
+    if (panelOpen) return; // opened again meanwhile
+  }
   panelOpen = open;
   document.body.classList.toggle('panel-open', open);
   $('#panel').hidden = !open;

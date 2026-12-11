@@ -417,6 +417,12 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
   font-variant-numeric: tabular-nums;
   display: grid; place-items: center; flex: none; }
 @keyframes panel-in { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes panel-out { to { opacity: 0; transform: translateX(-16px); } }
+#panel.closing { animation: panel-out 150ms cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+.bc-bar { animation: rise 260ms var(--ease) both; }
+/* feed rows and chips: the picked state and the hover fade instead of flipping */
+.gs-row, .gs-row .cav, .chip, .tile .lbl { transition: background var(--fast) ease, color var(--fast) ease, border-color var(--fast) ease, transform var(--fast) var(--ease); }
+.gs-row:active, .feed-row:active, .chip:active, .seg button:active { transform: scale(.98); }
 @keyframes spin-in { from { opacity: 0; transform: rotate(-120deg) scale(.6); } }
 @keyframes logo-in { from { opacity: 0; transform: scale(.6) rotate(-8deg); } 60% { transform: scale(1.06); } }
 

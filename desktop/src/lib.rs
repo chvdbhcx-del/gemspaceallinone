@@ -72,7 +72,9 @@ const INJECT_JS: &str = concat!(
     "\n",
     include_str!("../../shared/crm.js"),
     "\n",
-    include_str!("../../shared/forward.js")
+    include_str!("../../shared/forward.js"),
+    "\n",
+    include_str!("../../shared/motion.js")
 );
 
 #[derive(Default)]

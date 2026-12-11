@@ -15,6 +15,12 @@
         <item name="android:popupBackground">@drawable/popup_bg</item>
         <!-- starts a little below the anchor tile, clear of the neighbouring tiles' labels -->
         <item name="android:dropDownVerticalOffset">6dp</item>
+        <item name="android:popupAnimationStyle">@style/Gemspace.PopupAnimation</item>
+    </style>
+
+    <style name="Gemspace.PopupAnimation">
+        <item name="android:windowEnterAnimation">@anim/popup_in</item>
+        <item name="android:windowExitAnimation">@anim/popup_out</item>
     </style>
 
     <!-- AlertDialogs in the sheets' look: card fill with 24dp corners and a hairline, Nunito ExtraBold
