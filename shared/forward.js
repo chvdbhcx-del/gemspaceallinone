@@ -99,20 +99,27 @@
         return her.apply(this, arguments);
       };
     }
+    // GD.app is a module export: its openPopup is a getter that ignores assignment, so the whole
+    // GD.app (a plain, writable property) is swapped for an object that inherits from it
     var app = GD.app;
-    if (!app.__hovi) {
-      app.__hovi = true;
+    if (!Object.prototype.hasOwnProperty.call(app, '__hoviWrap')) {
       var open = app.openPopup;
-      app.openPopup = function (c, o) {
-        var p = o && o.params;
-        if (grab && p && p.groupId && p.messageIds && p.messageIds.length) {
-          var g = grab;
-          grab = null;
-          try { g(p.groupId, p.messageIds[0]); } catch (e) {}
-          return undefined;
-        }
-        return open.apply(this, arguments);
-      };
+      var wrap = Object.create(app);
+      Object.defineProperty(wrap, '__hoviWrap', { value: true });
+      Object.defineProperty(wrap, 'openPopup', {
+        configurable: true, writable: true,
+        value: function (c, o) {
+          var p = o && o.params;
+          if (grab && p && p.groupId && p.messageIds && p.messageIds.length) {
+            var g = grab;
+            grab = null;
+            try { g(p.groupId, p.messageIds[0]); } catch (e) {}
+            return undefined;
+          }
+          return open.apply(app, arguments);
+        },
+      });
+      GD.app = wrap;
     }
   }
 
