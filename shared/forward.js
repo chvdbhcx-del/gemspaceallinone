@@ -119,13 +119,15 @@
       Object.defineProperty(wrap, '__hoviWrap', { value: true });
       H.open = function (c, o) {
         var p = o && o.params;
-        var ours = p && p.messageIds && p.messageIds.length;
+        var ids = [];
+        try { ids = p && p.messageIds ? Array.from(p.messageIds) : []; } catch (e) {}
+        var ours = ids.length > 0;
         // while our item waits for the message, no window of Gem Space's opens, whatever it is
         if (grab) {
           var g = grab;
           grab = null;
           holdUntil = Date.now() + 2000;
-          if (ours && p.groupId) { try { g(p.groupId, p.messageIds[0]); } catch (e) {} }
+          if (ours && p.groupId) { try { g(p.groupId, ids); } catch (e) {} }
           else toast('Не удалось определить сообщение. Ничего не отправлено.');
           return { close: function () {} };
         }
@@ -265,15 +267,29 @@
     return '<svg viewBox="0 0 24 24" width="' + (size || 20) + '" height="' + (size || 20) + '" fill="currentColor" aria-hidden="true"><path d="' + IC[n] + '"/></svg>';
   }
 
-  function dialog(msg, groupId) {
+  var MAX_MSGS = 10; // several messages at once: at most this many, they go to each chat in their order
+  function dialog(msgs, groupId, onGo) {
     var U = ui();
     if (!U) return;
-    var json = contentOf(msg);
-    if (!json) return toast('Такое сообщение нельзя переслать без имени');
+    msgs = [].concat(msgs);
+    if (!msgs.length) return toast('Не выбрано ни одного сообщения');
+    if (msgs.length > MAX_MSGS) return toast('Без имени можно переслать не больше ' + MAX_MSGS + ' сообщений за раз');
+    var jsons = [];
+    for (var j = 0; j < msgs.length; j++) {
+      jsons.push(contentOf(msgs[j]));
+      if (!jsons[j]) return toast(msgs.length > 1 ? 'Сообщение ' + (j + 1) + ' из ' + msgs.length + ' нельзя переслать без имени. Ничего не отправлено.' : 'Такое сообщение нельзя переслать без имени');
+    }
+    var M = jsons.length;
+    var msg = msgs[0], json = jsons[0];
     if (run && !run.done) return toast('Предыдущая пересылка ещё идёт');
     // without today's count from Hovi Space the daily limit could be passed: ask for it and try again
     if (!known) { edit({ get: true }); return toast('Hovi Space ещё передаёт лимиты аккаунта, попробуйте через пару секунд'); }
     var pv = preview(msg, json);
+    if (M > 1) {
+      var firstText = '';
+      for (var f = 0; f < M && !firstText; f++) firstText = preview(msgs[f], jsons[f]).text;
+      pv = { kind: plural(M, 'сообщение', 'сообщения', 'сообщений'), text: firstText };
+    }
     var picked = {};
     var q = '';
     var tab = 'p2p';
@@ -283,7 +299,7 @@
       box.classList.add('hvf-modal');
       box.innerHTML =
         '<div class="hvf-top"><span class="hvf-badge">' + ico('fwd', 22) + '</span>' +
-          '<div class="hvf-ttl"><h3 id="hvf-title">Переслать без имени</h3><small>Новым сообщением от этого аккаунта, без «Переслано от»</small></div>' +
+          '<div class="hvf-ttl"><h3 id="hvf-title">Переслать без имени</h3><small>' + (M > 1 ? 'Новыми сообщениями' : 'Новым сообщением') + ' от этого аккаунта, без «Переслано от»</small></div>' +
           '<button type="button" class="hvf-x" title="Закрыть" aria-label="Закрыть">' + ico('x') + '</button></div>' +
         '<div class="hvf-msg"><div class="hvf-bubble"><b>' + esc(pv.kind) + '</b>' + (pv.text ? '<span class="hvf-txt"></span>' : '') + '</div></div>' +
         '<div class="hvf-tools"><div class="hvf-seg" role="tablist">' +
@@ -427,14 +443,15 @@
           var on = all.filter(function (c) { return c.p2p === (t === 'p2p') && picked[c.id]; }).length;
           b.querySelector('i').textContent = on ? on + '/' + tot : tot;
         });
-        var k = Math.min(n, l);
-        var mins = Math.ceil(k * (S.min + S.max) / 120 + Math.floor(k / S.every) * (S.rest_min + S.rest_max) / 120);
+        var fit = Math.floor(l / M); // chats that still fit into today's limit, each gets all M messages
+        var k = Math.min(n, fit);
+        var mins = Math.ceil(k * (S.min + S.max) / 120 + k * (M - 1) * (PART_MIN + PART_MAX) / 120 + Math.floor(k / S.every) * (S.rest_min + S.rest_max) / 120);
         box.querySelector('.hvf-facts').innerHTML =
           '<span>' + ico('clock', 16) + 'пауза ' + S.min + '–' + S.max + ' с</span>' +
           '<span>' + ico('shield', 16) + 'не больше ' + S.hour + ' в час</span>' +
-          '<span' + (n > l ? ' class="bad"' : '') + '>' + ico('check', 16) + 'сегодня можно ещё ' + l + ' из ' + S.limit + '</span>';
+          '<span' + (n > fit ? ' class="bad"' : '') + '>' + ico('check', 16) + 'сегодня можно ещё ' + l + ' из ' + S.limit + (M > 1 ? ' сообщений' : '') + '</span>';
         box.querySelector('.hvf-sum').textContent = !n ? 'Выберите чаты' :
-          (n > l ? 'Уйдёт ' + k + ' из ' + n + ' (лимит)' : plural(n, 'чат', 'чата', 'чатов')) + (k ? ' · ~' + duration(mins) : '');
+          (n > fit ? 'Уйдёт в ' + k + ' из ' + n + ' (лимит)' : plural(n, 'чат', 'чата', 'чатов')) + (k ? ' · ~' + duration(mins) : '');
         go.querySelector('span').textContent = k ? 'Переслать · ' + k : 'Переслать';
         go.disabled = !k || (warnOk && !warnOk.checked);
       }
@@ -460,12 +477,13 @@
       if (warnOk) warnOk.addEventListener('change', function () { box.querySelector('.hvf-warn').classList.toggle('on', warnOk.checked); sum(); });
       go.addEventListener('click', function () {
         if (run && !run.done) return toast('Предыдущая пересылка ещё идёт'); // never two runs at once
-        var k = Math.min(count(), left());
+        var k = Math.min(count(), Math.floor(left() / M));
         if (!k || (warnOk && !warnOk.checked)) return;
         if (warnOk) { S.warned = true; edit({ warned: true }); }
         var order = all.filter(function (c) { return picked[c.id]; });
         close();
-        start(json, pv, order);
+        start(jsons, pv, order);
+        if (typeof onGo === 'function') { try { onGo(); } catch (e) {} }
       });
       load();
       // a page that has just opened is still loading its chats: the list fills in as they come
@@ -517,7 +535,10 @@
     });
   }
 
-  async function start(json, pv, order) {
+  // between the messages of one chat when several are forwarded: short, like a person sending them one by one
+  var PART_MIN = 3, PART_MAX = 7;
+  async function start(jsons, pv, order) {
+    var M = jsons.length;
     var r = run = { items: order.map(function (c) { return { id: c.id, name: c.name, status: 'wait', error: '' }; }), pv: pv, i: 0, stop: false, done: false, reason: '', nextAt: 0, note: '', open: false };
     edit({ busy: true });
     bar();
@@ -525,55 +546,68 @@
     try {
       for (; r.i < r.items.length && !r.stop; r.i++) {
         var it = r.items[r.i];
-        if (!left()) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; continue; }
-        var w = hourWait(Date.now());
-        if (w > 0) {
-          r.note = 'Лимит ' + S.hour + ' в час, продолжу в ' + clock(w);
-          await sleep(r, w);
-          r.note = '';
-          if (r.stop) break;
-        }
+        // a chat gets all the messages or none: it is not started without room for all of them today
+        if (left() < M) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; continue; }
         // the chat the user has open now: Gem Space would clear its message field, so it goes last
         if (ROOT.GroupsStore.activeGroupId === it.id) {
           if (!deferred[it.id] && r.i < r.items.length - 1) { deferred[it.id] = 1; r.items.push(r.items.splice(r.i, 1)[0]); r.i--; continue; }
           it.status = 'skip'; it.error = 'Чат был открыт у вас'; continue;
         }
-        if (!hooked()) {
-          r.stop = true;
-          r.reason = 'Gem Space изменился во время пересылки, она остановлена. Отправленное раньше дошло.';
-          break;
-        }
-        it.status = 'sending'; bar();
-        var res = await sendOne(it.id, json);
-        if (res.ok) {
-          it.status = 'ok'; fails = 0; sent++;
+        var res = { ok: false, code: '' };
+        for (var part = 0; part < M && !r.stop; part++) {
+          var w = hourWait(Date.now());
+          if (w > 0) {
+            r.note = 'Лимит ' + S.hour + ' в час, продолжу в ' + clock(w);
+            await sleep(r, w);
+            r.note = '';
+            if (r.stop) break;
+          } else if (part) {
+            r.note = M > 1 ? 'сообщение ' + (part + 1) + ' из ' + M : '';
+            await sleep(r, rand(PART_MIN, PART_MAX));
+            if (r.stop) break;
+          }
+          if (!hooked()) {
+            r.stop = true;
+            r.reason = 'Gem Space изменился во время пересылки, она остановлена. Отправленное раньше дошло.';
+            break;
+          }
+          it.status = 'sending'; bar();
+          res = await sendOne(it.id, jsons[part]);
+          if (!res.ok) break;
           S.today++; S.recent.push(Date.now());
           edit({ sent: true });
+          it.done = part + 1;
+        }
+        r.note = '';
+        if (r.stop && !res.code && (it.done || 0) < M) { if (it.done) { it.status = 'err'; it.error = 'Остановлено: ушло ' + it.done + ' из ' + M; } break; }
+        if (res.ok) {
+          it.status = 'ok'; fails = 0; sent++;
         } else {
           var code = res.code;
           it.status = 'err';
+          var partly = it.done ? ' (ушло ' + it.done + ' из ' + M + ')' : '';
           if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) {
-            it.error = 'Нельзя писать в этот чат';
+            it.error = 'Нельзя писать в этот чат' + partly;
           } else if (/^E_/.test(code)) {
-            it.error = why(code);
+            it.error = why(code) + partly;
             r.stop = true;
             r.reason = why(code) + '. Пересылка остановлена, чтобы не рисковать аккаунтом.';
           } else if (code === 'TIMEOUT') {
             // it may still have gone out: it counts toward the limits, and nothing more is sent blindly
-            it.error = 'Gem Space не подтвердил отправку';
+            it.error = 'Gem Space не подтвердил отправку' + partly;
             S.today++; S.recent.push(Date.now());
             edit({ sent: true });
             r.stop = true;
             r.reason = 'Gem Space не подтвердил отправку, пересылка остановлена. Проверьте этот чат и связь.';
           } else {
-            it.error = 'Не отправлено';
+            it.error = 'Не отправлено' + partly;
             if (++fails >= 2) { r.stop = true; r.reason = 'Две ошибки подряд, пересылка остановлена. Проверьте аккаунт и связь.'; }
           }
         }
         bar();
         if (r.stop || r.i >= r.items.length - 1) break;
         var ms = res.ok ? rand(S.min, S.max) : 5000;
-        if (res.ok && sent % S.every === 0) { ms += rand(S.rest_min, S.rest_max); r.note = 'Перерыв после ' + sent + ' сообщений'; }
+        if (res.ok && sent % S.every === 0) { ms += rand(S.rest_min, S.rest_max); r.note = 'Перерыв после ' + (M > 1 ? plural(sent, 'чата', 'чатов', 'чатов') : sent + ' сообщений'); }
         await sleep(r, ms);
         r.note = '';
       }
@@ -735,7 +769,23 @@
 
   // ---------- our item in a message's menu, next to Gem Space's own "Переслать" ----------
 
-  function addItem(fwd) {
+  // the messages Gem Space's own "Переслать" was about to forward, in the order they are in the chat
+  function takeMessages(groupId, ids) {
+    var g = ROOT.GroupsStore.getGroupById(groupId);
+    var ms = g && g.messagesStore;
+    var out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var m = ms && ms.getMessageById(ids[i]);
+      if (!m) return null;
+      out.push(m);
+    }
+    out.sort(function (a, b) { return (Number(a.expectedServerTime) || 0) - (Number(b.expectedServerTime) || 0); });
+    return out;
+  }
+  // `fwd` is Gem Space's own "Переслать": a message's menu item, or the button of the bar shown while several
+  // messages are selected. Our copy next to it clicks it with the hook armed, so Gem Space itself says which
+  // messages it is about; its window never opens.
+  function addItem(fwd, multi) {
     var box = fwd.parentElement;
     if (!box || box.querySelector('[data-hovi-fwd]')) return;
     var b = fwd.cloneNode(true);
@@ -757,11 +807,15 @@
       // self-check first: without our hooks Gem Space's own window (with the name) would open, so nothing is clicked
       if (!internals(true)) return toast('Пересылка без имени сейчас недоступна: Gem Space изменился. Ничего не отправлено.');
       // Gem Space's own "Переслать" knows the message: its window is caught before it opens (hook)
-      grab = function (groupId, messageId) {
-        var g = ROOT.GroupsStore.getGroupById(groupId);
-        var msg = g && g.messagesStore && g.messagesStore.getMessageById(messageId);
-        if (!msg) return toast('Сообщение не найдено. Ничего не отправлено.');
-        setTimeout(function () { dialog(msg, groupId); }, 0);
+      grab = function (groupId, ids) {
+        var msgs = takeMessages(groupId, multi ? ids : ids.slice(0, 1));
+        if (!msgs || !msgs.length) return toast('Сообщение не найдено. Ничего не отправлено.');
+        setTimeout(function () {
+          dialog(msgs, groupId, multi ? function () {
+            // the selection is cleared once the forward has started, as Gem Space does after its own
+            try { ROOT.GroupsStore.getGroupById(groupId).messagesStore.multiSelect.clearSelectedMessages(); } catch (e) {}
+          } : null);
+        }, 0);
       };
       try { fwd.click(); } catch (_) {}
       setTimeout(function () {
@@ -774,6 +828,16 @@
     timer = null;
     var list = document.querySelectorAll('[data-test="menu-item-forward"]');
     for (var i = 0; i < list.length; i++) addItem(list[i]);
+    // several selected messages: the bar above the chat has a text button "Переслать"
+    var sel = false;
+    try { sel = !!(ROOT && ROOT.GroupsStore.activeGroup.messagesStore.multiSelect.hasSelectedMessages); } catch (e) {}
+    if (!sel) return;
+    var bs = document.querySelectorAll('button');
+    for (var j = 0; j < bs.length; j++) {
+      var bt = bs[j];
+      if (bt.hasAttribute('data-hovi') || bt.closest('[data-hovi],[role="menu"],[role="dialog"]')) continue;
+      if (/^(Переслать|Forward)$/i.test((bt.textContent || '').trim()) && bt.getClientRects().length) addItem(bt, true);
+    }
   }
   var timer = null;
   function soon() { if (!timer) timer = setTimeout(scan, 40); }
