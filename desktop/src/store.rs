@@ -29,11 +29,31 @@ pub struct Account {
     /// its sign-in did not survive the move to the shared browser: it keeps a browser of its own
     #[serde(default)]
     pub own_browser: bool,
+    /// the account's own Gem Space picture for its rail tile (shared/chats.js): a small JPEG as a data URL or an
+    /// https address; none shows the initials. Kept so a sleeping account still shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 impl Account {
+    /// What a page may set as its picture: a JPEG/PNG/WebP data URL up to 60 KB or an https address up to
+    /// 1000 characters; anything else (and '') means no picture.
+    pub fn clean_avatar(v: &str) -> Option<String> {
+        let v = v.trim();
+        let data = ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"];
+        if let Some(p) = data.iter().find(|p| v.starts_with(**p)) {
+            let body = &v[p.len()..];
+            let ok = v.len() <= 60_000 && !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=');
+            return ok.then(|| v.to_string());
+        }
+        if v.len() <= 1000 && Url::parse(v).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()) && !v.contains(['"', '\'', '<', '>', ' ']) {
+            return Some(v.to_string());
+        }
+        None
+    }
+
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
@@ -383,7 +403,8 @@ impl Store {
             app: BACKUP_APP.into(),
             format: 1,
             platform: "windows".into(),
-            accounts: self.accounts.clone(),
+            // a picture belongs to the signed-in page, which a backup does not carry
+            accounts: self.accounts.iter().cloned().map(|a| Account { avatar: None, ..a }).collect(),
             settings: serde_json::to_value(&self.settings).unwrap_or_default(),
             labels: self.labels.clone(),
             chat_labels: self.chat_labels.clone(),
@@ -692,6 +713,18 @@ mod tests {
         let got: serde_json::Value = serde_json::from_str(&fs::read_to_string(&to).unwrap()).unwrap();
         assert_eq!((got["os_crypt"]["encrypted_key"].as_str(), got["browser"]["x"].as_i64()), (Some("RFBBUEkx"), Some(2)));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_pictures_pass_as_an_avatar() {
+        assert_eq!(Account::clean_avatar("data:image/jpeg;base64,/9j/4AAQ+=="), Some("data:image/jpeg;base64,/9j/4AAQ+==".into()));
+        assert_eq!(Account::clean_avatar("https://cdn.gemspace.com/a/b.webp?x=1"), Some("https://cdn.gemspace.com/a/b.webp?x=1".into()));
+        assert_eq!(Account::clean_avatar(""), None);
+        assert_eq!(Account::clean_avatar("http://cdn.gemspace.com/a.png"), None);
+        assert_eq!(Account::clean_avatar("javascript:alert(1)"), None);
+        assert_eq!(Account::clean_avatar("data:text/html;base64,PGI+"), None);
+        assert_eq!(Account::clean_avatar("data:image/jpeg;base64,abc\"><script>"), None);
+        assert_eq!(Account::clean_avatar(&format!("data:image/jpeg;base64,{}", "A".repeat(70_000))), None);
     }
 
     #[test]

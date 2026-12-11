@@ -87,6 +87,8 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .tile.active { --tile-bg: color-mix(in srgb, var(--accent) 16%, var(--rail)); }
 .ava { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: none;
   font-weight: 800; font-size: 16px; letter-spacing: .02em; transition: opacity var(--mid) ease, transform var(--mid) var(--ease), border-radius var(--mid) var(--ease); }
+.tile .ava.img { overflow: hidden; }
+.tile .ava.img img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .tile:hover .ava { transform: scale(1.05); }
 .tile.active .ava { border-radius: 14px; }
 .tile.sleeping .ava { filter: saturate(.35) brightness(.85); }

@@ -62,9 +62,52 @@
     return out.map(function (c) { delete c.place; return c; });
   }
 
+  // The signed-in account's own picture (the "my profile" button over the chat list) for its tile in Hovi Space's
+  // rail. It is shrunk here to a small JPEG, loaded through this page's own connection (its proxy), so Hovi Space
+  // keeps it while the account sleeps and never loads it itself; if the picture's server does not allow that,
+  // its https address is handed over instead. No picture (Gem Space's letter avatar): '' and the tile keeps its
+  // initials. Nothing is reported while the button is not on the page.
+  var lastAva = null;
+  var avaBusy = false;
+  function shrink(src) {
+    return fetch(src, { mode: 'cors', credentials: 'omit' })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.blob(); })
+      .then(function (b) { return createImageBitmap(b); })
+      .then(function (bmp) {
+        var n = 96;
+        var c = document.createElement('canvas');
+        c.width = c.height = n;
+        var side = Math.min(bmp.width, bmp.height);
+        var g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, n, n);
+        g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, n, n);
+        var url = c.toDataURL('image/jpeg', 0.86);
+        return /^data:image\/jpeg;base64,/.test(url) ? url : src;
+      })
+      .catch(function () { return src; });
+  }
+  function myAvatar() {
+    var btn = document.querySelector('[data-test="my-profile"]');
+    if (!btn || avaBusy) return;
+    var img = btn.querySelector('img');
+    var src = img && /^https:\/\//.test(img.src) ? img.src : '';
+    if (src === lastAva) return;
+    // a picture still on its way shows neither; only Gem Space's letter avatar means "no picture"
+    if (!src && !btn.querySelector('[data-test="default-avatar"]')) return;
+    if (!window.__gemspaceSendAvatar) return;
+    avaBusy = true;
+    (src ? shrink(src) : Promise.resolve('')).then(function (v) {
+      avaBusy = false;
+      lastAva = src;
+      try { window.__gemspaceSendAvatar(String(v).slice(0, 60000)); } catch (e) {}
+    });
+  }
+
   var last = '';
   var timer = null;
   function flush() {
+    try { myAvatar(); } catch (e) {}
     timer = null;
     var list;
     try { list = read(); } catch (e) { return; }

@@ -9,6 +9,9 @@ data class Account(
     var name: String,
     var color: Int,
     var pinned: Boolean = false,
+    /** the account's own Gem Space picture for its tile (shared/chats.js): a small JPEG data URL or an https
+     *  address; empty shows the initials. Kept so a sleeping account still shows it. */
+    var avatar: String = "",
 )
 
 data class Settings(
@@ -49,6 +52,19 @@ fun hourWait(times: List<Long>, now: Long, max: Int = BC_HOUR_MAX): Long {
     return (recent[recent.size - max] + 3_600_000L - now).coerceAtLeast(1)
 }
 
+/** What a page may set as its account's picture: a JPEG/PNG/WebP data URL up to 60 KB or an https address up
+ *  to 1000 characters, the same as on Windows (store.rs); anything else means no picture. */
+fun cleanAvatar(v: String): String {
+    val s = v.trim()
+    val data = listOf("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,").firstOrNull { s.startsWith(it) }
+    if (data != null) {
+        val body = s.substring(data.length)
+        return if (s.length <= 60_000 && body.isNotEmpty() && body.all { it.isLetterOrDigit() && it.code < 128 || it == '+' || it == '/' || it == '=' }) s else ""
+    }
+    if (s.length <= 1000 && Regex("^https://[A-Za-z0-9.-]+(:\\d+)?(/[^\\s\"'<>\\\\]*)?$").matches(s)) return s
+    return ""
+}
+
 /** Accounts and settings, kept as one JSON string in SharedPreferences. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("gemspace", Context.MODE_PRIVATE)
@@ -80,7 +96,7 @@ class Store(context: Context) {
             val arr = o.optJSONArray("accounts") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONObject(i)
-                accounts += Account(a.getString("id"), a.getString("name"), a.getInt("color"), a.optBoolean("pinned"))
+                accounts += Account(a.getString("id"), a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")))
             }
             active = o.optString("active").ifEmpty { null }
             o.optJSONObject("settings")?.let { s ->
@@ -138,7 +154,8 @@ class Store(context: Context) {
     fun save() {
         val arr = JSONArray()
         accounts.forEach {
-            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color).put("pinned", it.pinned))
+            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color).put("pinned", it.pinned)
+                .apply { if (it.avatar.isNotEmpty()) put("avatar", it.avatar) })
         }
         val s = JSONObject()
             .put("notifications", settings.notifications)
