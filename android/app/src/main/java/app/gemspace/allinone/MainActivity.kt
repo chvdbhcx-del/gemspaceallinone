@@ -121,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     private val injectJs by lazy {
         // inject.js reroutes notifications; chats.js (shared with Windows) reads the chat list for "Все чаты";
         // crm.js puts statuses, reminders, notes and templates into Gem Space's own menus
-        listOf("inject.js", "chats.js", "crm.js", "forward.js").joinToString("\n") { f -> assets.open(f).bufferedReader().use { it.readText() } }
+        listOf("inject.js", "chats.js", "crm.js", "forward.js", "motion.js").joinToString("\n") { f -> assets.open(f).bufferedReader().use { it.readText() } }
     }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -1925,6 +1925,12 @@ class MainActivity : AppCompatActivity() {
         bcCard.removeAllViews()
         bcHandler.removeCallbacks(bcTick)
         if (run == null || feedTab != "all") { bcCard.visibility = View.GONE; return }
+        if (bcCard.visibility != View.VISIBLE) {
+            // the progress card slides in over the list when a broadcast starts
+            bcCard.alpha = 0f; bcCard.translationY = -dp(10).toFloat()
+            bcCard.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
         bcCard.visibility = View.VISIBLE
         val fg = ContextCompat.getColor(this, R.color.fg)
         val muted = ContextCompat.getColor(this, R.color.muted)
