@@ -18,7 +18,7 @@
         <item name="android:popupAnimationStyle">@style/Gemspace.PopupAnimation</item>
     </style>
 
-    <style name="Gemspace.PopupAnimation">
+    <style name="Gemspace.PopupAnimation" parent="">
         <item name="android:windowEnterAnimation">@anim/popup_in</item>
         <item name="android:windowExitAnimation">@anim/popup_out</item>
     </style>
