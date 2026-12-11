@@ -46,9 +46,9 @@
   var GD = null; // the app's services: messaging, app (popups)...
   var ROOT = null; // the stores: GroupsStore, UsersStore...
   var tried = 0;
-  function internals() {
-    if (GD && ROOT) return true;
-    if (tried > 5) return false;
+  function internals(force) {
+    if (GD && ROOT) return hooked() || (hook(), hooked());
+    if (tried > 5 && !force) return false;
     tried++;
     var req = null;
     try {
@@ -73,25 +73,36 @@
       if (GD && ROOT) break;
     }
     if (GD && ROOT) hook();
-    return !!(GD && ROOT);
+    return !!(GD && ROOT) && hooked();
   }
 
   // what happens to the messages we send: Gem Space hands the server's answer to these two
   var pending = {}; // clientUuid -> function (ok, code)
   var grab = null; // set while our menu item asks Gem Space's "Переслать" which message it is for
+  var holdUntil = 0; // a little after a grab: a late "Переслать" window is still swallowed, never shown with the name
+  var H = { upd: null, her: null, open: null }; // our hooks, to check they are still the ones Gem Space calls
+  // Self-check before anything is done: our hooks are the functions Gem Space calls right now. Without them
+  // the native window (with the sender's name) could open, or sent messages would not be confirmed.
+  function hooked() {
+    try {
+      return !!(GD && ROOT && H.open && H.upd && H.her &&
+        GD.app.openPopup === H.open && GD.messaging.updateOldOrFakeMessages === H.upd &&
+        GD.messaging.handleMessageError === H.her && typeof GD.messaging.createNewMessages === 'function' &&
+        typeof ROOT.GroupsStore.getGroupById === 'function');
+    } catch (e) { return false; }
+  }
   function hook() {
     var m = GD.messaging;
-    if (!m.__hovi) {
-      m.__hovi = true;
+    if (m.updateOldOrFakeMessages !== H.upd || m.handleMessageError !== H.her) {
       var upd = m.updateOldOrFakeMessages;
-      m.updateOldOrFakeMessages = function (a) {
+      H.upd = m.updateOldOrFakeMessages = function (a) {
         try {
           (a && a.messages || []).forEach(function (x) { var f = x && pending[x.clientUuid]; if (f) f(true, ''); });
         } catch (e) {}
         return upd.apply(this, arguments);
       };
       var her = m.handleMessageError;
-      m.handleMessageError = function (a) {
+      H.her = m.handleMessageError = function (a) {
         try {
           var f = a && a.message && pending[a.message.clientUuid];
           if (f) f(false, String((a.error && (a.error.code || a.error.message)) || 'ошибка'));
@@ -106,20 +117,24 @@
       var open = app.openPopup;
       var wrap = Object.create(app);
       Object.defineProperty(wrap, '__hoviWrap', { value: true });
-      Object.defineProperty(wrap, 'openPopup', {
-        configurable: true, writable: true,
-        value: function (c, o) {
-          var p = o && o.params;
-          if (grab && p && p.groupId && p.messageIds && p.messageIds.length) {
-            var g = grab;
-            grab = null;
-            try { g(p.groupId, p.messageIds[0]); } catch (e) {}
-            return undefined;
-          }
-          return open.apply(app, arguments);
-        },
-      });
-      GD.app = wrap;
+      H.open = function (c, o) {
+        var p = o && o.params;
+        var ours = p && p.messageIds && p.messageIds.length;
+        // while our item waits for the message, no window of Gem Space's opens, whatever it is
+        if (grab) {
+          var g = grab;
+          grab = null;
+          holdUntil = Date.now() + 2000;
+          if (ours && p.groupId) { try { g(p.groupId, p.messageIds[0]); } catch (e) {} }
+          else toast('Не удалось определить сообщение. Ничего не отправлено.');
+          return { close: function () {} };
+        }
+        if (ours && Date.now() < holdUntil) return { close: function () {} };
+        return open.apply(app, arguments);
+      };
+      Object.defineProperty(wrap, 'openPopup', { configurable: true, writable: true, value: H.open });
+      try { GD.app = wrap; } catch (e) {}
+      if (GD.app !== wrap) H.open = null;
     }
   }
 
@@ -523,6 +538,11 @@
           if (!deferred[it.id] && r.i < r.items.length - 1) { deferred[it.id] = 1; r.items.push(r.items.splice(r.i, 1)[0]); r.i--; continue; }
           it.status = 'skip'; it.error = 'Чат был открыт у вас'; continue;
         }
+        if (!hooked()) {
+          r.stop = true;
+          r.reason = 'Gem Space изменился во время пересылки, она остановлена. Отправленное раньше дошло.';
+          break;
+        }
         it.status = 'sending'; bar();
         var res = await sendOne(it.id, json);
         if (res.ok) {
@@ -538,8 +558,15 @@
             it.error = why(code);
             r.stop = true;
             r.reason = why(code) + '. Пересылка остановлена, чтобы не рисковать аккаунтом.';
+          } else if (code === 'TIMEOUT') {
+            // it may still have gone out: it counts toward the limits, and nothing more is sent blindly
+            it.error = 'Gem Space не подтвердил отправку';
+            S.today++; S.recent.push(Date.now());
+            edit({ sent: true });
+            r.stop = true;
+            r.reason = 'Gem Space не подтвердил отправку, пересылка остановлена. Проверьте этот чат и связь.';
           } else {
-            it.error = code === 'TIMEOUT' ? 'Gem Space не ответил' : 'Не отправлено';
+            it.error = 'Не отправлено';
             if (++fails >= 2) { r.stop = true; r.reason = 'Две ошибки подряд, пересылка остановлена. Проверьте аккаунт и связь.'; }
           }
         }
@@ -727,17 +754,18 @@
     b.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      if (!internals()) return toast('Эта версия Gem Space не поддерживает пересылку без имени');
+      // self-check first: without our hooks Gem Space's own window (with the name) would open, so nothing is clicked
+      if (!internals(true)) return toast('Пересылка без имени сейчас недоступна: Gem Space изменился. Ничего не отправлено.');
       // Gem Space's own "Переслать" knows the message: its window is caught before it opens (hook)
       grab = function (groupId, messageId) {
         var g = ROOT.GroupsStore.getGroupById(groupId);
         var msg = g && g.messagesStore && g.messagesStore.getMessageById(messageId);
-        if (!msg) return toast('Сообщение не найдено');
+        if (!msg) return toast('Сообщение не найдено. Ничего не отправлено.');
         setTimeout(function () { dialog(msg, groupId); }, 0);
       };
       try { fwd.click(); } catch (_) {}
       setTimeout(function () {
-        if (grab) { grab = null; toast('Не удалось взять сообщение'); }
+        if (grab) { grab = null; holdUntil = Date.now() + 2000; toast('Не удалось взять сообщение. Ничего не отправлено, попробуйте ещё раз.'); }
       }, 400);
     });
     fwd.after(b);
