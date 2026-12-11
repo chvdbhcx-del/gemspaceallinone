@@ -279,6 +279,8 @@
 
   // the chat list read by shared/chats.js goes to the rail's "Все чаты"
   window.__gemspaceSendChats = function (chats) { invoke('acc_chats', { chats: chats }); };
+  // the account's own picture for its rail tile (shared/chats.js): a small JPEG, its https address, or '' for none
+  window.__gemspaceSendAvatar = function (v) { invoke('acc_avatar', { avatar: String(v || '') }); };
   // the result of one message of a broadcast the user started (shared/chats.js, __gemspaceSend)
   window.__gemspaceSent = function (r) { invoke('acc_sent', { token: String(r.token || ''), ok: !!r.ok, error: String(r.error || '') }); };
   // a status, reminder, note or template changed in Gem Space's own menus (shared/crm.js), or the page asks for them

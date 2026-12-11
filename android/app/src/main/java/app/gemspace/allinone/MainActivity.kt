@@ -1024,6 +1024,19 @@ class MainActivity : AppCompatActivity() {
         return Color.parseColor(CHAT_COLORS[(h % CHAT_COLORS.size).toInt()])
     }
 
+    /** An account's picture sent by its page as a data URL (shared/chats.js), decoded once and kept by its text. */
+    private fun dataAvatar(url: String): android.graphics.Bitmap? {
+        avatars[url]?.let { return it }
+        if (url in avatarsFailed) return null
+        val bmp = try {
+            val bytes = android.util.Base64.decode(url.substringAfter(","), android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Exception) { null }
+        if (bmp == null) { avatarsFailed += url; return null }
+        avatars.put(url, bmp)
+        return bmp
+    }
+
     /** Chat pictures come from Gem Space's https links; a picture that fails to load leaves the initials. */
     private fun loadAvatar(url: String, into: ImageView) {
         into.tag = url
@@ -2038,6 +2051,14 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (sleeping) asleep(a.color) else a.color) }
             }, iconParams())
+            // the account's own Gem Space picture over its initials; one that does not load leaves the initials
+            if (a.avatar.isNotEmpty()) tile.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+                if (sleeping) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0.35f) })
+                if (a.avatar.startsWith("data:")) dataAvatar(a.avatar)?.let { setImageBitmap(it) } else loadAvatar(a.avatar, this)
+            }, iconParams())
             if (sleeping) tile.addView(ImageView(this).apply {
                 setImageResource(R.drawable.ic_moon)
                 setColorFilter(ContextCompat.getColor(context, R.color.muted))
@@ -2784,6 +2805,15 @@ class MainActivity : AppCompatActivity() {
             chats[id] = rows
             refreshList()
             if (unreadChats() != before) renderFeedTile()
+            return
+        }
+        if (o.optString("t") == "avatar") {
+            val account = store.find(id) ?: return
+            val v = cleanAvatar(o.optString("avatar"))
+            if (v == account.avatar) return
+            account.avatar = v
+            store.save()
+            render()
             return
         }
         if (o.optString("t") == "meta") {

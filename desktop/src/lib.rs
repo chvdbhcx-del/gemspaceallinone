@@ -1730,6 +1730,25 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
     }
 }
 
+/// The account's own Gem Space picture for its rail tile (shared/chats.js); '' when it has none.
+#[tauri::command]
+async fn acc_avatar(app: AppHandle, webview: Webview, avatar: String) {
+    let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
+    let avatar = Account::clean_avatar(&avatar);
+    let changed = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        match store.accounts.iter_mut().find(|a| a.id == id) {
+            Some(a) if a.avatar != avatar => { a.avatar = avatar; true }
+            _ => false,
+        }
+    };
+    if changed {
+        save(&app);
+        publish(&app);
+    }
+}
+
 /// The page an account shows a while after it loaded (inject.js), to see whether a sign-in moved to the shared
 /// browser is still there. On Gem Space's sign-in page it is not: the account goes back to its own browser,
 /// where its sign-in still is, and stays there.
@@ -1843,6 +1862,7 @@ pub fn run() {
             set_panel,
             acc_notify,
             acc_chats,
+            acc_avatar,
             acc_hotkey,
             set_labels,
             backup_export,

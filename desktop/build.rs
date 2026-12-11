@@ -32,6 +32,7 @@ fn main() {
         "acc_log",
         "acc_meta",
         "acc_page",
+        "acc_avatar",
         "login_report",
         "set_chat_meta",
         "set_templates",

@@ -38,6 +38,27 @@ const PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3l5 5-
 const MOON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z"/></svg>';
 const shown = new Map(); // id -> unread shown last time, so only a changed count pops
 
+// The account's own Gem Space picture on its tile, over its colour; no picture, or one that fails to load,
+// leaves the initials. The <img> is kept while its address stays the same, so a state push does not reload it.
+function tileAvatar(ava, a) {
+  const src = a.avatar || '';
+  const ini = initials(a.name);
+  if (src && ava.dataset.failed === src) { ava.classList.remove('img'); ava.textContent = ini; return; }
+  if (!src) { delete ava.dataset.src; ava.classList.remove('img'); ava.textContent = ini; return; }
+  ava.dataset.ini = ini;
+  if (ava.dataset.src === src && ava.querySelector('img')) return;
+  ava.dataset.src = src;
+  ava.classList.add('img');
+  ava.textContent = '';
+  const im = document.createElement('img');
+  im.alt = '';
+  im.referrerPolicy = 'no-referrer';
+  im.draggable = false;
+  im.onerror = () => { ava.dataset.failed = src; delete ava.dataset.src; ava.classList.remove('img'); ava.textContent = ava.dataset.ini || ini; };
+  im.src = src;
+  ava.appendChild(im);
+}
+
 // Updates the tiles in place (keyed by account id): a state push every few seconds must not replay animations.
 function renderRail() {
   const tiles = $('#tiles');
@@ -69,7 +90,7 @@ function renderRail() {
     const ava = b.querySelector('.ava');
     ava.style.background = a.color || COLORS[0];
     ava.style.color = inkOn(a.color || COLORS[0]); // the same letter colour as the account dot
-    ava.textContent = initials(a.name);
+    tileAvatar(ava, a);
     b.querySelector('.lbl').textContent = a.name;
     b.querySelectorAll('.badge, .dot, .moon, .pin').forEach((x) => x.remove());
     const before = shown.get(a.id);
