@@ -18,7 +18,8 @@ const JSON_OUT = arg('json', '');
 const EXP = arg('exp', '').split(',').filter(Boolean);
 const N_ACC = Number(arg('accounts', '60'));
 const N_CHAT = Number(arg('chats', '40'));
-// chat avatars: https URLs (what shared/chats.js:58 and lib.rs:175 allow), served by a route; --chat-ava=data makes them data: URLs
+// chat avatars: https URLs (from before C1; the rail now shows initials for them), served by a route; --chat-ava=data
+// makes them data: URLs, which go as Rust sends them: rows carry a key, the pictures come once with get_state
 const CHAT_DATA = arg('chat-ava', 'https') === 'data';
 const RAIL = 'file://' + path.join(REPO, 'desktop/ui/index.html');
 
@@ -52,6 +53,9 @@ const MOCK = `(${function (N_ACC, N_CHAT, CHAT_DATA) {
         preview: pick(PREV), unread: rnd() < 0.15 ? Math.floor(rnd() * 5) + 1 : 0, avatar: rnd() < 0.8 ? (CHAT_DATA ? avatar(1000 + i * N_CHAT + c) : `https://ava.bench.invalid/u/${i}/${c}.jpg?size=96&token=${'x'.repeat(120)}`) : '' });
     }
   }
+  // as lib.rs does (avatar_key): the pictures leave the pushed state, get_state carries them all
+  const avatars = {};
+  if (CHAT_DATA) Object.values(chats).flat().forEach((c, k) => { if (c.avatar) { const key = 'h:' + k.toString(16).padStart(16, '0'); avatars[key] = c.avatar; c.avatar = key; } });
   const labels = Array.from({ length: 8 }, (_, k) => ({ id: 'l' + k, name: ['Клиенты', 'Ждут оплату', 'VIP', 'Опт', 'Новые', 'Брак', 'Возврат', 'Партнёры'][k], color: COL[k] }));
   const chat_labels = {}, chat_status = {}, notes = {}, reminders = {};
   accounts.forEach((a) => chats[a.id].forEach((c) => {
@@ -95,7 +99,7 @@ const MOCK = `(${function (N_ACC, N_CHAT, CHAT_DATA) {
   window.__TAURI__ = {
     core: { invoke(cmd, args) {
       B.invokes.push([cmd, args]);
-      if (cmd === 'get_state') return Promise.resolve(JSON.parse(JSON.stringify(base)));
+      if (cmd === 'get_state') return Promise.resolve(JSON.parse(JSON.stringify({ ...base, avatars })));
       if (cmd === 'move_account') { // as store.rs does: the next push has the new order
         const i = base.accounts.findIndex((a) => a.id === args.id); const a = base.accounts.splice(i, 1)[0];
         base.accounts.splice(i + args.delta, 0, a);

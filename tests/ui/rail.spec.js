@@ -21,6 +21,7 @@ const RECORDER = `(() => {
     Object.assign(s, patch || {});
     (listeners.state || []).forEach((cb) => cb({ payload: s }));
   };
+  window.__emit = (n, payload) => (listeners[n] || []).forEach((cb) => cb({ payload }));
   t.core.invoke = (cmd, args) => {
     window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
     if (cmd === 'set_settings') return orig('get_state').then((s) => { s.settings = args.settings; setTimeout(() => window.__push(), 0); return null; });
@@ -79,6 +80,25 @@ async function main() {
     await p.waitForSelector('#panel:not([hidden])');
     await p.waitForFunction(() => document.querySelectorAll('#feed-list .gs-row').length > 0);
     assert.ok((await calls('set_panel')).some((a) => a.open === true), 'set_panel {open:true} not sent');
+    await p.click('#p-close');
+    await p.waitForSelector('#panel', { state: 'hidden' });
+  });
+
+  await step('a chat picture that comes after its row replaces the initials', async () => {
+    await p.click('#feed');
+    await p.waitForSelector('#panel:not([hidden])');
+    const key = 'h:00000000000000a1';
+    await p.evaluate(async (key) => {
+      const s = JSON.parse(JSON.stringify(await window.__TAURI__.core.invoke('get_state')));
+      s.chats.a1[0].avatar = key;
+      await window.__push({ chats: s.chats });
+    }, key);
+    const row = '#feed-list .gs-row[data-a="a1"][data-n="Ирина Морозова"]';
+    await p.waitForTimeout(300);
+    assert.strictEqual(await p.$$eval(row + ' img', (x) => x.length), 0, 'a row whose picture has not come shows its initials');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=';
+    await p.evaluate(([key, png]) => window.__emit('avatars', { add: { [key]: png }, drop: [] }), [key, png]);
+    await p.waitForFunction((row) => { const im = document.querySelector(row + ' img'); return im && im.src.startsWith('data:image/png'); }, row, { timeout: 2000 });
     await p.click('#p-close');
     await p.waitForSelector('#panel', { state: 'hidden' });
   });

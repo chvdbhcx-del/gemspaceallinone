@@ -65,8 +65,8 @@
   // The signed-in account's own picture (the "my profile" button over the chat list) for its tile in Hovi Space's
   // rail. It is shrunk here to a small JPEG, loaded through this page's own connection (its proxy), so Hovi Space
   // keeps it while the account sleeps and never loads it itself; if the picture's server does not allow that,
-  // its https address is handed over instead. No picture (Gem Space's letter avatar): '' and the tile keeps its
-  // initials. Nothing is reported while the button is not on the page.
+  // nothing is sent (the rail shows no address). No picture (Gem Space's letter avatar): '' and the tile keeps
+  // its initials. Nothing is reported while the button is not on the page.
   var lastAva = null;
   var avaBusy = false;
   // a picture as a small square JPEG (n px, at most `max` characters), or '' when it cannot be loaded or drawn
@@ -141,10 +141,11 @@
     if (!src && !btn.querySelector('[data-test="default-avatar"]')) return;
     if (!window.__gemspaceSendAvatar) return;
     avaBusy = true;
-    // a server that does not allow the shrinking here: its https address is handed over instead
-    (src ? shrink(src, 96, 60000).then(function (v) { return v || src; }) : Promise.resolve('')).then(function (v) {
+    // a server that does not allow the shrinking here: nothing is sent, and it is not tried again for this address
+    (src ? shrink(src, 96, 60000) : Promise.resolve('')).then(function (v) {
       avaBusy = false;
       lastAva = src;
+      if (src && !v) return;
       try { window.__gemspaceSendAvatar(String(v).slice(0, 60000)); } catch (e) {}
     });
   }

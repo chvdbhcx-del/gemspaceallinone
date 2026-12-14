@@ -1,8 +1,9 @@
 // Smoke test of the scripts injected into the Gem Space page (desktop/src/inject.js + shared/*.js, in the
 // order of INJECT_JS in desktop/src/lib.rs, each in its own try/catch as there) on a minimal fixture page at
 // https://web.gemspace.com, with a fake __TAURI_INTERNALS__ recording the commands.
-// Checks: acc_chats carries the fixture's chat names, chat avatars are data: URLs or '' (never https),
-// 50 quick mutations cause at most 2 more acc_chats, no page error, every command allowed by accounts.json.
+// Checks: acc_chats carries the fixture's chat names, chat avatars are data: URLs or '' (never https), the
+// account's own picture is never sent as https, 50 quick mutations cause at most 2 more acc_chats, no page
+// error, every command allowed by accounts.json.
 //   node tests/ui/shared.spec.js
 'use strict';
 const path = require('path');
@@ -13,7 +14,7 @@ const { chromium } = require('./pw');
 const ROOT = path.resolve(__dirname, '../..');
 const SRC = path.join(ROOT, 'desktop/src');
 const LIB = fs.readFileSync(path.join(SRC, 'lib.rs'), 'utf8');
-const block = /const INJECT_JS: &str = concat!\(([\s\S]*?)\);/.exec(LIB);
+const block = /const INJECT_JS: &str = concat!\(([\s\S]*?)\n\);/.exec(LIB);
 assert.ok(block, 'INJECT_JS not found in desktop/src/lib.rs');
 const FILES = [...block[1].matchAll(/include_str!\("([^"]+)"\)/g)].map((m) => path.resolve(SRC, m[1]));
 assert.ok(FILES.length >= 5, 'INJECT_JS lists too few files: ' + FILES.join(', '));
@@ -29,6 +30,7 @@ const row = (n, i) => `<div style="position:absolute;top:${i * 72}px;left:0;righ
   <div><div class="l1"><div><h6>${n}</h6></div><span>12:4${i}</span></div><div class="l2"><span class="pv">Сообщение ${i}</span>${i < 2 ? `<span>${i + 1}</span>` : ''}</div></div></a></div>`;
 const PAGE = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Gem Space</title></head><body>
 <div id="list" style="position:relative;height:400px;width:320px">${NAMES.map(row).join('')}</div>
+<button data-test="my-profile"><img src="https://cdn.gemspace.invalid/me.jpg" alt=""></button>
 <div data-test="chat-header"><h6>Ирина Морозова</h6></div><div contenteditable="true" role="textbox"></div></body></html>`;
 // 2x2 grey PNG, the avatar of the first row
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=', 'base64');
@@ -50,7 +52,8 @@ async function main() {
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  p.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
+  // the account picture of the fixture comes from a server that refuses it (on purpose): its load errors are expected
+  p.on('console', (m) => { if (m.type() === 'error' && !/cdn\.gemspace\.invalid/.test(m.location().url || '')) errors.push('console.error: ' + m.text()); });
   const chats = () => p.evaluate(() => window.__calls.filter((x) => x[0] === 'acc_chats').map((x) => x[1].chats));
 
   await p.goto('https://web.gemspace.com/');
@@ -67,6 +70,10 @@ async function main() {
   const bad = avas.filter((a) => a && !(/^data:image\//.test(a) && a.length <= 16000));
   assert.deepStrictEqual(bad.map((a) => a.slice(0, 60)), [], 'chat avatars must be data:image/ URLs ≤ 16000 chars or ""');
   console.log('ok  chat avatars are data: URLs or empty');
+  // the account's own picture that cannot be shrunk here (its server refuses) is not sent at all, never as https
+  const mine = await p.evaluate(() => window.__calls.filter((x) => x[0] === 'acc_avatar').map((x) => String(x[1].avatar)));
+  assert.deepStrictEqual(mine.filter((a) => !/^data:image\//.test(a)).map((a) => a.slice(0, 60)), [], 'acc_avatar must carry a data:image/ URL only');
+  console.log('ok  an account picture that cannot be shrunk is not sent');
 
   const before = (await chats()).length;
   await p.evaluate(async () => {

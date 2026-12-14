@@ -9,8 +9,8 @@ data class Account(
     var name: String,
     var color: Int,
     var pinned: Boolean = false,
-    /** the account's own Gem Space picture for its tile (shared/chats.js): a small JPEG data URL or an https
-     *  address; empty shows the initials. Kept so a sleeping account still shows it. */
+    /** the account's own Gem Space picture for its tile (shared/chats.js): a small JPEG data URL (never an https
+     *  address, it would bypass the proxy); empty shows the initials. Kept so a sleeping account still shows it. */
     var avatar: String = "",
 )
 

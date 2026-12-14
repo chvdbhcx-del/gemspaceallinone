@@ -30,8 +30,8 @@ pub struct Account {
     /// its sign-in did not survive the move to the shared browser: it keeps a browser of its own
     #[serde(default)]
     pub own_browser: bool,
-    /// the account's own Gem Space picture for its rail tile (shared/chats.js): a small JPEG as a data URL or an
-    /// https address; none shows the initials. Kept so a sleeping account still shows it.
+    /// the account's own Gem Space picture for its rail tile (shared/chats.js): a small JPEG as a data URL;
+    /// none shows the initials. Kept so a sleeping account still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
 }
@@ -47,17 +47,11 @@ pub fn is_data_image(v: &str, max: usize) -> bool {
 }
 
 impl Account {
-    /// What a page may set as its picture: a JPEG/PNG/WebP data URL up to 60 KB or an https address up to
-    /// 1000 characters; anything else (and '') means no picture.
+    /// What a page may set as its picture: a JPEG/PNG/WebP data URL up to 60 KB; anything else (an address the
+    /// rail may not load, '') means no picture.
     pub fn clean_avatar(v: &str) -> Option<String> {
         let v = v.trim();
-        if v.starts_with("data:") {
-            return is_data_image(v, 60_000).then(|| v.to_string());
-        }
-        if v.len() <= 1000 && Url::parse(v).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()) && !v.contains(['"', '\'', '<', '>', ' ']) {
-            return Some(v.to_string());
-        }
-        None
+        is_data_image(v, 60_000).then(|| v.to_string())
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
@@ -415,6 +409,10 @@ impl Store {
             st.meta.statuses = default_statuses();
         }
         st.settings.clamp();
+        // pictures saved as https addresses before only data URLs were taken: the initials instead
+        for a in &mut st.accounts {
+            a.avatar = a.avatar.as_deref().and_then(Account::clean_avatar);
+        }
         Ok(st)
     }
 
@@ -861,13 +859,18 @@ mod tests {
     #[test]
     fn only_pictures_pass_as_an_avatar() {
         assert_eq!(Account::clean_avatar("data:image/jpeg;base64,/9j/4AAQ+=="), Some("data:image/jpeg;base64,/9j/4AAQ+==".into()));
-        assert_eq!(Account::clean_avatar("https://cdn.gemspace.com/a/b.webp?x=1"), Some("https://cdn.gemspace.com/a/b.webp?x=1".into()));
+        assert_eq!(Account::clean_avatar("https://cdn.gemspace.com/a/b.webp?x=1"), None);
         assert_eq!(Account::clean_avatar(""), None);
         assert_eq!(Account::clean_avatar("http://cdn.gemspace.com/a.png"), None);
         assert_eq!(Account::clean_avatar("javascript:alert(1)"), None);
         assert_eq!(Account::clean_avatar("data:text/html;base64,PGI+"), None);
         assert_eq!(Account::clean_avatar("data:image/jpeg;base64,abc\"><script>"), None);
         assert_eq!(Account::clean_avatar(&format!("data:image/jpeg;base64,{}", "A".repeat(70_000))), None);
+        // an https picture saved by an older version is dropped when the file is read
+        let st = Store::parse(r##"{"accounts":[{"id":"k1-0","name":"А","color":"#26a69a","avatar":"https://cdn.gemspace.com/a.jpg"},
+            {"id":"k1-1","name":"Б","color":"#26a69a","avatar":"data:image/png;base64,iVBO"}]}"##).unwrap();
+        assert_eq!(st.accounts[0].avatar, None);
+        assert_eq!(st.accounts[1].avatar.as_deref(), Some("data:image/png;base64,iVBO"));
     }
 
     #[test]

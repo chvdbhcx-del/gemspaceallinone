@@ -463,6 +463,22 @@ let rclickTipShown = (() => { try { return localStorage.getItem('gs-tip-rclick')
 // The rows of «Все чаты» stay between pushes, keyed by 'account|name': a push patches the rows that changed
 // and moves the ones whose place changed, instead of drawing some thousands of rows again.
 const rowEls = new Map();
+// Chat pictures by key: a row carries only the key, each picture comes once (the "avatars" event, get_state).
+// A row whose picture has not come yet shows its initials until it does.
+const avaCache = new Map();
+const avaSrc = (v) => (!v ? '' : v.startsWith('data:') ? v : avaCache.get(v) || '');
+let avaRaf = 0;
+function gotAvatars(p) {
+  (p && p.drop || []).forEach((k) => avaCache.delete(k));
+  const add = (p && p.add) || {};
+  for (const k in add) avaCache.set(k, add[k]);
+  // rows already drawn with initials whose picture just came: drawn again once, in the next frame
+  let waiting = false;
+  for (const w of rowEls.values()) if (w.ak && avaCache.has(w.ak)) { waiting = true; break; }
+  if (!waiting) return;
+  feedSig = null;
+  if (!avaRaf && panelOpen) avaRaf = requestAnimationFrame(() => { avaRaf = 0; renderFeed(true); });
+}
 const chatsGen = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'чата' : 'чатов'}`;
 // account names that open the account: five at most, then «и ещё N»
 function nameLinks(as) {
@@ -580,7 +596,7 @@ function renderChats() {
     for (let n = 2; used.has(k); n++) k = c.key + '\u0000' + n; // two chats with one name: two rows
     used.add(k);
     const key = c.key;
-    let w = rowEls.get(k); // { el, ep, src, dk, main, cls }: what the row shows now, kept off the element (faster)
+    let w = rowEls.get(k); // { el, ep, src, ak, dk, main, cls }: what the row shows now, kept off the element (faster)
     if (!w) {
       const el = document.createElement('button');
       el.type = 'button'; el.dataset.a = c.account; el.dataset.n = c.name;
@@ -589,13 +605,15 @@ function renderChats() {
       rowEls.set(k, w);
     }
     const el = w.el;
-    if (w.ep !== ep || w.src !== c.avatar) {
+    const src = avaSrc(c.avatar);
+    w.ak = src ? '' : c.avatar; // the key of a picture still to come
+    if (w.ep !== ep || w.src !== src) {
       const a = accounts.get(c.account);
       if (!dots.has(a.id)) dots.set(a.id, accDot(a));
       const ci = chatIni(c.name);
-      el.firstElementChild.outerHTML = `<span class="cav-wrap">${c.avatar ? `<span class="cav img"><img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
+      el.firstElementChild.outerHTML = `<span class="cav-wrap">${src ? `<span class="cav img"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
         : `<span class="cav" style="background:${chatColor(c.name)}">${esc(ci)}</span>`}${dots.get(a.id)}</span>`;
-      w.src = c.avatar;
+      w.src = src;
     }
     const at = rems[key] || 0;
     const dk = `${c.time}\u0001${c.preview}\u0001${c.unread}\u0001${cl[key] || ''}\u0001${cs[key] || ''}\u0001${notes[key] || ''}\u0001${at}\u0001${at && at <= now}`;
@@ -681,8 +699,7 @@ function feedHeld() {
   return !!(s && !s.isCollapsed && s.rangeCount && $('#feed-list').contains(s.getRangeAt(0).commonAncestorContainer));
 }
 function releaseFeed() { if (feedDirty && panelOpen && !feedHeld()) renderFeed(true); }
-// everything the column shows but the chat lists, which are compared field by field (sameChats): their
-// pictures are data: URLs of some kilobytes each, too many to copy into one string on every push
+// everything the column shows but the chat lists, which are compared field by field (sameChats)
 function feedSignature() {
   const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), state.accounts.map((a) => [a.id, a.name, a.color, a.awake])];
   if (feedTab !== 'all') return JSON.stringify(base.concat([state.feed]));
@@ -1620,6 +1637,12 @@ window.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) 
 let lastView = null;
 let lastActive = null;
 function apply(s) {
+  // get_state's answer: every chat picture, for a rail that just loaded (or a backup that came in)
+  if (s.avatars) {
+    for (const k in s.avatars) avaCache.set(k, s.avatars[k]);
+    delete s.avatars;
+    feedSig = null;
+  }
   state = s;
   const view = railView();
   if (lastView && view !== lastView && motionOk()) {
@@ -1925,7 +1948,7 @@ $('#grip').addEventListener('pointerdown', (e) => {
 // double click on the edge: back to the narrowest
 $('#grip').addEventListener('dblclick', () => { gridSize(GRID_MIN); state.settings = { ...state.settings, grid_width: GRID_MIN }; invoke('rail_resize', { width: GRID_MIN, done: true }).catch(() => {}); });
 
-listen('state', (e) => queuePush(e.payload));
+const listening = [listen('state', (e) => queuePush(e.payload)), listen('avatars', (e) => gotAvatars(e.payload))];
 listen('update-progress', (e) => {
   const bar = $('.progress span');
   if (!bar) return;
@@ -1933,4 +1956,5 @@ listen('update-progress', (e) => {
   bar.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : '50%';
   if (total && done >= total) $('#f-ok').textContent = 'Устанавливается…';
 });
-invoke('get_state').then(apply).catch((e) => console.error(e));
+// asked once both listen: a chat picture sent before that is in the answer, every one after it comes as an event
+Promise.all(listening).then(() => invoke('get_state')).then(apply).catch((e) => console.error(e));

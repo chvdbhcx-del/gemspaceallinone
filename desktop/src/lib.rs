@@ -108,8 +108,12 @@ pub(crate) struct Live {
     feed: Feed,
     /// a newer version found by the updater (update.rs)
     pub(crate) update: Option<update::UpdateView>,
-    /// the chat list each awake account's page shows, for "Все чаты"
+    /// the chat list each awake account's page shows, for "Все чаты"; a row's avatar is a key of `avatars`
     chats: HashMap<String, Vec<ChatRow>>,
+    /// the chat pictures of those lists by avatar_key: each goes to the rail once, not in every state push
+    avatars: HashMap<String, String>,
+    /// the keys whose picture the rail has got since its last get_state
+    avatars_sent: HashSet<String>,
     /// accounts whose Gem Space page has finished loading (a broadcast waits for it after waking one)
     loaded: HashSet<String>,
     /// reminders already announced: chat -> the time they were set for (a moved reminder is announced again)
@@ -256,6 +260,53 @@ impl ChatRow {
     }
 }
 
+/// The short name a chat picture goes by in the state ("h:" and 16 hex digits of its hash).
+fn avatar_key(data: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut h);
+    format!("h:{:016x}", h.finish())
+}
+
+/// Puts the key of each row's picture in its place; returns the pictures by key.
+fn take_avatars(rows: &mut [ChatRow]) -> Vec<(String, String)> {
+    rows.iter_mut()
+        .filter(|c| !c.avatar.is_empty())
+        .map(|c| {
+            let data = std::mem::take(&mut c.avatar);
+            c.avatar = avatar_key(&data);
+            (c.avatar.clone(), data)
+        })
+        .collect()
+}
+
+/// Forgets the pictures no chat list shows any more.
+fn prune_avatars(live: &mut Live) {
+    let Live { chats, avatars, .. } = live;
+    let used: HashSet<&str> = chats.values().flatten().map(|c| c.avatar.as_str()).collect();
+    avatars.retain(|k, _| used.contains(k.as_str()));
+}
+
+/// The pictures the rail has not got yet, and the keys it can forget; from now on it counts as having them.
+fn avatars_news(live: &mut Live) -> (HashMap<String, String>, Vec<String>) {
+    let Live { avatars, avatars_sent, .. } = live;
+    let drop: Vec<String> = avatars_sent.iter().filter(|k| !avatars.contains_key(*k)).cloned().collect();
+    for k in &drop {
+        avatars_sent.remove(k);
+    }
+    let add: HashMap<String, String> =
+        avatars.iter().filter(|(k, _)| !avatars_sent.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    avatars_sent.extend(add.keys().cloned());
+    (add, drop)
+}
+
+/// The "avatars" event of the rail: chat pictures by key, and the keys no row shows any more.
+#[derive(Serialize, Clone)]
+struct AvatarsView {
+    add: HashMap<String, String>,
+    drop: Vec<String>,
+}
+
 pub(crate) struct AppState {
     store: Mutex<Store>,
     pub(crate) live: Mutex<Live>,
@@ -294,6 +345,9 @@ struct StateView {
     sent_today: BTreeMap<String, u32>,
     update: Option<update::UpdateView>,
     version: String,
+    /// every chat picture by key: only in get_state's answer (a rail that just loaded has none)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatars: Option<HashMap<String, String>>,
 }
 
 fn label_of(id: &str) -> String {
@@ -343,6 +397,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
         update: live.update.clone(),
         version: app.package_info().version.to_string(),
+        avatars: None,
     }
 }
 
@@ -366,6 +421,11 @@ pub(crate) fn publish(app: &AppHandle) {
 
 /// Pushes the state to the rail and refreshes the window title and the tray tooltip.
 fn publish_now(app: &AppHandle) {
+    // new chat pictures first, so the state that names them finds them at the rail
+    let (add, drop) = avatars_news(&mut app.state::<AppState>().live.lock().unwrap());
+    if !add.is_empty() || !drop.is_empty() {
+        let _ = app.emit_to(RAIL, "avatars", AvatarsView { add, drop });
+    }
     let view = snapshot(app);
     let _ = app.emit_to(RAIL, "state", &view);
     push_meta(app);
@@ -1150,7 +1210,13 @@ fn show_main(app: &AppHandle) {
 
 #[tauri::command]
 async fn get_state(app: AppHandle) -> StateView {
-    snapshot(&app)
+    let mut view = snapshot(&app);
+    // the rail asks when it (re)loads: it gets every chat picture here, and later only new ones
+    let st = app.state::<AppState>();
+    let mut live = st.live.lock().unwrap();
+    live.avatars_sent = live.avatars.keys().cloned().collect();
+    view.avatars = Some(live.avatars.clone());
+    view
 }
 
 #[tauri::command]
@@ -1283,6 +1349,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         live.attention.remove(&id);
         live.feed.clear(Some(&id));
         live.chats.remove(&id);
+        prune_avatars(&mut live);
         live.patrol_seen.remove(&id);
         live.patrol_empty.remove(&id);
         live.restart_needed.remove(&id);
@@ -2105,7 +2172,8 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
 #[tauri::command]
 async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
-    let rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
+    let mut rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
+    let pictures = take_avatars(&mut rows);
     let mut moved_ok = false;
     let changed = {
         let st = app.state::<AppState>();
@@ -2118,7 +2186,12 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
         if let Some(visit) = live.patrol.get_mut(&id) {
             visit.1 |= !rows.is_empty();
         }
-        known && live.chats.get(&id) != Some(&rows) && { live.chats.insert(id.clone(), rows); true }
+        known && live.chats.get(&id) != Some(&rows) && {
+            live.avatars.extend(pictures);
+            live.chats.insert(id.clone(), rows);
+            prune_avatars(&mut live);
+            true
+        }
     };
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
@@ -2494,6 +2567,30 @@ mod tests {
         assert_eq!(row("data:image/jpeg;base64,abc\"><script>").clean().avatar, "");
         let big = format!("data:image/jpeg;base64,{}", "A".repeat(16_000));
         assert_eq!(row(&big).clean().avatar, "");
+    }
+
+    #[test]
+    fn chat_pictures_go_to_the_rail_once_by_key() {
+        let row = |name: &str, avatar: &str| ChatRow { name: name.into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into() };
+        let pic = "data:image/jpeg;base64,/9j/4AAQ+==";
+        let key = avatar_key(pic);
+        assert!(key.starts_with("h:") && key.len() == 18, "{key}");
+        assert_ne!(key, avatar_key("data:image/jpeg;base64,/9j/4AAR+=="));
+        let mut rows = vec![row("Ирина", pic), row("Лиза", pic), row("Павел", "")];
+        let pics = take_avatars(&mut rows);
+        assert_eq!(rows.iter().map(|c| c.avatar.as_str()).collect::<Vec<_>>(), [key.as_str(), key.as_str(), ""]);
+        let mut live = Live::default();
+        live.avatars.extend(pics);
+        live.chats.insert("a1".into(), rows);
+        // the picture goes once, however many rows show it
+        assert_eq!(avatars_news(&mut live), (HashMap::from([(key.clone(), pic.to_string())]), vec![]));
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![]));
+        // no row shows it any more: forgotten, and the rail is told to forget it
+        live.chats.insert("a1".into(), vec![row("Ирина", "")]);
+        prune_avatars(&mut live);
+        assert!(live.avatars.is_empty());
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![key.clone()]));
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![]));
     }
 
     #[test]
