@@ -748,3 +748,8 @@ body[data-view="grid"] #grip::after { content: ""; position: absolute; top: 0; b
 body[data-view="grid"] #grip:hover::after, body.resizing #grip::after { opacity: .7; }
 body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
 body.resizing #tiles .tile .ava { transition: none; }
+
+/* a picture fills its circle edge to edge: no account colour under it and one clipping edge, not two,
+   so no light ring shows around photos (the colour stays for the initials) */
+.ava.img { background: none !important; overflow: hidden; }
+.ava.img img { border-radius: 0 !important; transform: scale(1.06); }
