@@ -12,13 +12,31 @@ object Notifier {
     const val EXTRA_ACCOUNT = "account"
     const val EXTRA_CHAT = "chat"
     private const val CH_MESSAGES = "messages"
+    private const val CH_REMINDERS = "reminders"
+    const val CH_UPDATES = "updates"
     const val CH_SERVICE = "service"
     const val SERVICE_ID = 1
+    const val UPDATE_ID = 2
+
+    // notification ids and request codes, in ranges that never meet: messages, reminders
+    private const val MESSAGE_BASE = 1_000_000
+    private const val REMINDER_BASE = 3_000_000
+
+    /** what the keep-alive notification says ([updateKeepAlive]); the service shows it when it starts */
+    @Volatile private var awake = 0
+    @Volatile private var total = 0
+    @Volatile private var unread = 0
 
     fun ensureChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CH_MESSAGES, "Сообщения", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_REMINDERS, "Напоминания", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_UPDATES, "Обновления", NotificationManager.IMPORTANCE_DEFAULT)
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_SERVICE, "Работа в фоне", NotificationManager.IMPORTANCE_MIN).apply {
@@ -27,7 +45,7 @@ object Notifier {
         )
     }
 
-    private fun idFor(accountId: String) = 1000 + (accountId.hashCode() and 0xFFFFF)
+    private fun idFor(accountId: String) = MESSAGE_BASE + (accountId.hashCode() and 0xFFFFF)
 
     fun openIntent(ctx: Context, accountId: String?): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java)
@@ -50,6 +68,9 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openIntent(ctx, account.id))
+            // the lock screen shows neither the account nor the text
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(hidden(ctx, CH_MESSAGES, "Новое сообщение"))
             .build()
         try {
             NotificationManagerCompat.from(ctx).notify(idFor(account.id), n)
@@ -58,14 +79,15 @@ object Notifier {
         }
     }
 
-    /** A reminder the user set on a chat: always shown (they asked for it); a tap opens that chat. */
+    /** A reminder the user set on a chat: always shown (they asked for it); a tap opens that chat.
+     *  [note] is empty when the settings hide message text. */
     fun reminder(ctx: Context, account: Account, chat: String, note: String) {
         val key = "${account.id}|$chat"
-        val code = 500_000 + (key.hashCode() and 0xFFFFF)
+        val code = REMINDER_BASE + (key.hashCode() and 0xFFFFF)
         val i = Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ACCOUNT, account.id).putExtra(EXTRA_CHAT, chat)
-        val n = NotificationCompat.Builder(ctx, CH_MESSAGES)
+        val n = NotificationCompat.Builder(ctx, CH_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat)
             .setColor(account.color)
             .setContentTitle("Напоминание · ${account.name}")
@@ -75,6 +97,8 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(hidden(ctx, CH_REMINDERS, "Напоминание"))
             .build()
         try {
             NotificationManagerCompat.from(ctx).notify(code, n)
@@ -86,21 +110,36 @@ object Notifier {
         NotificationManagerCompat.from(ctx).cancel(idFor(accountId))
     }
 
-    fun serviceNotification(ctx: Context, unread: Int) =
+    /** The lock-screen stand-in of a private notification: the app's name and [text] only. */
+    private fun hidden(ctx: Context, channel: String, text: String) =
+        NotificationCompat.Builder(ctx, channel)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("Hovi Space")
+            .setContentText(text)
+            .build()
+
+    fun serviceNotification(ctx: Context) =
         NotificationCompat.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Hovi Space на связи")
-            .setContentText(if (unread > 0) "Непрочитанных: $unread" else "Аккаунты получают сообщения")
+            .setContentTitle("Hovi Space")
+            .setContentText(keepAliveText(awake, total, unread))
             .setOngoing(true)
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(openIntent(ctx, null))
             .build()
 
-    fun updateKeepAlive(ctx: Context, unread: Int) {
+    /** "На связи: 3 из 8 · непрочитанных: 5" */
+    fun keepAliveText(awake: Int, total: Int, unread: Int): String =
+        (if (total > 0) "На связи: $awake из $total" else "Аккаунты получают сообщения") + (if (unread > 0) " · непрочитанных: $unread" else "")
+
+    /** New numbers for the keep-alive notification; it is posted again only when they changed. */
+    fun updateKeepAlive(ctx: Context, awake: Int, total: Int, unread: Int) {
+        if (awake == this.awake && total == this.total && unread == this.unread) return
+        this.awake = awake; this.total = total; this.unread = unread
         if (!KeepAliveService.running) return
         try {
-            NotificationManagerCompat.from(ctx).notify(SERVICE_ID, serviceNotification(ctx, unread))
+            NotificationManagerCompat.from(ctx).notify(SERVICE_ID, serviceNotification(ctx))
         } catch (e: SecurityException) {
         }
     }

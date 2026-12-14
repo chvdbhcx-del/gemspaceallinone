@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,27 +30,28 @@ pub struct Account {
     /// its sign-in did not survive the move to the shared browser: it keeps a browser of its own
     #[serde(default)]
     pub own_browser: bool,
-    /// the account's own Gem Space picture for its rail tile (shared/chats.js): a small JPEG as a data URL or an
-    /// https address; none shows the initials. Kept so a sleeping account still shows it.
+    /// the account's own Gem Space picture for its rail tile (shared/chats.js): a small JPEG as a data URL;
+    /// none shows the initials. Kept so a sleeping account still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
 }
 
+/// A JPEG/PNG/WebP picture as a base64 data URL of at most `max` characters (nothing that could leave the
+/// attribute it is put in).
+pub fn is_data_image(v: &str, max: usize) -> bool {
+    let data = ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"];
+    data.iter().find(|p| v.starts_with(**p)).is_some_and(|p| {
+        let body = &v[p.len()..];
+        v.len() <= max && !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+    })
+}
+
 impl Account {
-    /// What a page may set as its picture: a JPEG/PNG/WebP data URL up to 60 KB or an https address up to
-    /// 1000 characters; anything else (and '') means no picture.
+    /// What a page may set as its picture: a JPEG/PNG/WebP data URL up to 60 KB; anything else (an address the
+    /// rail may not load, '') means no picture.
     pub fn clean_avatar(v: &str) -> Option<String> {
         let v = v.trim();
-        let data = ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"];
-        if let Some(p) = data.iter().find(|p| v.starts_with(**p)) {
-            let body = &v[p.len()..];
-            let ok = v.len() <= 60_000 && !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=');
-            return ok.then(|| v.to_string());
-        }
-        if v.len() <= 1000 && Url::parse(v).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()) && !v.contains(['"', '\'', '<', '>', ' ']) {
-            return Some(v.to_string());
-        }
-        None
+        is_data_image(v, 60_000).then(|| v.to_string())
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
@@ -171,14 +173,20 @@ pub struct Store {
     pub legacy_cleanup: Vec<String>,
     /// accounts that left the shared browser whose profile there still has to be deleted
     pub profile_cleanup: Vec<String>,
-    /// broadcast messages sent today per account, for the daily limit; `sent_day` is "YYYY-MM-DD" (UTC)
+    /// broadcast messages sent today per account, for the daily limit; `sent_day` is "YYYY-MM-DD" (local time)
     pub sent_day: String,
     pub sent: BTreeMap<String, u32>,
+    /// when each account sent its broadcast and forwarded messages (ms), for the hourly limit; kept across a
+    /// restart, only the last hour's are saved
+    pub sent_at: BTreeMap<String, Vec<i64>>,
     /// notes, statuses and reminders of chats (crm.rs); a state file from before them gets the default statuses
     #[serde(flatten)]
     pub meta: ChatMeta,
     /// quick-reply templates
     pub templates: Vec<Template>,
+    /// the state file was there but could not be read at start: nothing is saved over it in this run
+    #[serde(skip)]
+    pub load_failed: bool,
 }
 
 impl Default for Store {
@@ -194,8 +202,10 @@ impl Default for Store {
             profile_cleanup: Vec::new(),
             sent_day: String::new(),
             sent: BTreeMap::new(),
+            sent_at: BTreeMap::new(),
             meta: ChatMeta { statuses: default_statuses(), ..Default::default() },
             templates: Vec::new(),
+            load_failed: false,
         }
     }
 }
@@ -355,17 +365,39 @@ pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>)
 }
 
 impl Store {
+    /// The saved state. No file yet: a fresh start. A broken file: the copy of the save before it
+    /// (state.json.bak). A file that cannot be read (held by another program, a disk error) after a few tries:
+    /// a fresh start that saves nothing, so the accounts in the file are not lost.
     pub fn load(app: &AppHandle) -> Store {
         let Ok(path) = state_file(app) else { return Store::default() };
-        match fs::read_to_string(&path) {
-            Ok(s) => Store::parse(&s)
-                .unwrap_or_else(|e| {
+        let mut tries = 0;
+        let text = loop {
+            match fs::read_to_string(&path) {
+                Ok(s) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Store::default(),
+                Err(e) if tries >= 3 => {
+                    eprintln!("gemspace: cannot read {} ({e}): starting without saving", path.display());
+                    return Store { load_failed: true, ..Store::default() };
+                }
+                Err(_) => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        };
+        Store::parse(&text).unwrap_or_else(|e| {
+            let _ = fs::copy(&path, path.with_extension("json.broken"));
+            match fs::read_to_string(path.with_extension("json.bak")).ok().and_then(|t| Store::parse(&t).ok()) {
+                Some(st) => {
+                    eprintln!("gemspace: {} is broken ({e}), the previous save is used", path.display());
+                    st
+                }
+                None => {
                     eprintln!("gemspace: {} is broken ({e}), starting empty", path.display());
-                    let _ = fs::copy(&path, path.with_extension("json.broken"));
                     Store::default()
-                }),
-            Err(_) => Store::default(),
-        }
+                }
+            }
+        })
     }
 
     /// The state file's text; one written before statuses existed gets the default ones.
@@ -377,18 +409,56 @@ impl Store {
             st.meta.statuses = default_statuses();
         }
         st.settings.clamp();
+        // pictures saved as https addresses before only data URLs were taken: the initials instead
+        for a in &mut st.accounts {
+            a.avatar = a.avatar.as_deref().and_then(Account::clean_avatar);
+        }
         Ok(st)
     }
 
-    pub fn save(&self, app: &AppHandle) -> Result<(), String> {
+    /// Writes the state: to a new file first, on the disk before it replaces the old one, which stays as
+    /// state.json.bak. Refused when the file could not be read at start, and for an empty account list over
+    /// one with accounts that were not removed (pending_delete).
+    pub fn save(&mut self, app: &AppHandle) -> Result<(), String> {
+        if self.load_failed {
+            return Err("the state file could not be read at start, it is not overwritten".into());
+        }
         let path = state_file(app).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
+        self.trim_sent_at(now_ms());
+        if self.accounts.is_empty() {
+            let old = fs::read_to_string(&path).ok().and_then(|t| Store::parse(&t).ok());
+            if old.is_some_and(|o| o.accounts.iter().any(|a| !self.pending_delete.contains(&a.id))) {
+                return Err("refusing to save no accounts over the saved ones".into());
+            }
+        }
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let data = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let write = || -> std::io::Result<()> {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&data)?;
+            f.sync_all()
+        };
+        write().map_err(|e| e.to_string())?;
+        if path.exists() {
+            let _ = fs::copy(&path, path.with_extension("json.bak"));
+        }
         fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
+
+    /// Keeps only the send times of the last hour (all the hourly limit looks at).
+    pub fn trim_sent_at(&mut self, now: i64) {
+        self.sent_at.retain(|_, times| {
+            times.retain(|t| now - t < 3_600_000);
+            !times.is_empty()
+        });
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// The file "Резервная копия" writes: accounts (without logins), settings and labels. The same format on
@@ -432,12 +502,14 @@ impl Store {
     }
 
     /// Adds the file's accounts (an account already here by the same id gets its name, colour, proxy and
-    /// "не усыплять" from the file), its labels and, from a Windows file, its settings. Returns (added, updated).
-    pub fn restore(&mut self, b: Backup) -> Result<(usize, usize), String> {
+    /// "не усыплять" from the file; a file without a proxy keeps the one set here), its labels and, from a
+    /// Windows file, its settings. Returns (added, updated, accounts here whose proxy changed).
+    pub fn restore(&mut self, b: Backup) -> Result<(usize, usize, Vec<String>), String> {
         if b.app != BACKUP_APP || b.format != 1 {
             return Err("Это не резервная копия Hovi Space".into());
         }
         let (mut added, mut updated) = (0, 0);
+        let mut proxy_changed = Vec::new();
         let mut renamed: BTreeMap<String, String> = BTreeMap::new();
         for a in b.accounts.into_iter().take(200) {
             let name = clean_name(&a.name, 40);
@@ -447,7 +519,10 @@ impl Store {
             if let Some(mine) = self.accounts.iter_mut().find(|m| m.id == a.id) {
                 mine.name = name;
                 mine.color = color;
-                mine.proxy = proxy;
+                if proxy.is_some() && mine.proxy != proxy {
+                    mine.proxy = proxy;
+                    proxy_changed.push(mine.id.clone());
+                }
                 mine.pinned = a.pinned;
                 updated += 1;
             } else {
@@ -499,7 +574,7 @@ impl Store {
         self.chat_labels = chat_labels;
         self.meta.merge(b.meta, rekey);
         self.templates = merge_templates(&self.templates, b.templates);
-        Ok((added, updated))
+        Ok((added, updated, proxy_changed))
     }
 }
 
@@ -614,8 +689,8 @@ mod tests {
         let file = serde_json::to_string(&a.backup()).unwrap();
 
         let mut b = Store { accounts: vec![acc("k2-1", "Старое имя")], ..Default::default() };
-        let (added, updated) = b.restore(serde_json::from_str(&file).unwrap()).unwrap();
-        assert_eq!((added, updated), (1, 1));
+        let (added, updated, proxies) = b.restore(serde_json::from_str(&file).unwrap()).unwrap();
+        assert_eq!((added, updated, proxies.len()), (1, 1, 0));
         assert_eq!(b.accounts.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Поддержка", "Продажи"]);
         assert_eq!(b.settings.max_awake, 5);
         assert_eq!(b.labels.len(), 1);
@@ -669,7 +744,7 @@ mod tests {
             "accounts":[{"id":"../x","name":"  ","color":"red","proxy":"ftp://h:1","pinned":true}],
             "labels":[{"id":"l1","name":"Оплата","color":"#00ff00"},{"id":"bad id","name":"x","color":"#000000"}],
             "chat_labels":{"../x|Чат":["l1","nope"],"nobar":["l1"]}}"##).unwrap();
-        assert_eq!(s.restore(odd).unwrap(), (1, 0));
+        assert_eq!(s.restore(odd).unwrap(), (1, 0, vec![]));
         let a = &s.accounts[0];
         assert!(safe_id(&a.id) && a.id != "../x");
         assert_eq!((a.color.as_str(), a.proxy.is_none(), a.pinned), ("#3aa0ff", true, true));
@@ -677,6 +752,39 @@ mod tests {
         assert_eq!(s.labels.len(), 1);
         assert_eq!(s.chat_labels.get(&format!("{}|Чат", a.id)), Some(&vec!["l1".to_string()]));
         assert_eq!(s.chat_labels.len(), 1);
+    }
+
+    #[test]
+    fn a_restore_never_takes_a_proxy_away() {
+        let mut here = Store { accounts: vec![acc("k1-0", "Продажи"), acc("k2-1", "Поддержка")], ..Default::default() };
+        here.accounts[0].proxy = Some("socks5://1.2.3.4:1080".into());
+        here.accounts[1].proxy = Some("socks5://1.2.3.4:1080".into());
+        let file: Backup = serde_json::from_str(
+            r##"{"app":"hovi-space","format":1,"platform":"windows","accounts":[
+                {"id":"k1-0","name":"Продажи","color":"#26a69a"},
+                {"id":"k2-1","name":"Поддержка","color":"#26a69a","proxy":"socks5://5.6.7.8:1080"}]}"##,
+        )
+        .unwrap();
+        let (_, updated, changed) = here.restore(file).unwrap();
+        assert_eq!((updated, changed), (2, vec!["k2-1".to_string()]));
+        assert_eq!(here.accounts[0].proxy.as_deref(), Some("socks5://1.2.3.4:1080"));
+        assert_eq!(here.accounts[1].proxy.as_deref(), Some("socks5://5.6.7.8:1080"));
+    }
+
+    #[test]
+    fn only_the_last_hour_of_sends_is_kept() {
+        let h = 3_600_000;
+        let mut s = Store::default();
+        s.sent_at.insert("a".into(), vec![10 * h, 11 * h - 5, 11 * h]);
+        s.sent_at.insert("b".into(), vec![9 * h]);
+        s.trim_sent_at(11 * h + 1);
+        assert_eq!(s.sent_at.get("a"), Some(&vec![11 * h - 5, 11 * h]));
+        assert!(!s.sent_at.contains_key("b"));
+        // they come back after a restart, a state file from before them still loads
+        let back = Store::parse(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.sent_at, s.sent_at);
+        assert!(Store::parse(r#"{"accounts":[]}"#).unwrap().sent_at.is_empty());
+        assert!(!back.load_failed);
     }
 
     #[test]
@@ -751,13 +859,18 @@ mod tests {
     #[test]
     fn only_pictures_pass_as_an_avatar() {
         assert_eq!(Account::clean_avatar("data:image/jpeg;base64,/9j/4AAQ+=="), Some("data:image/jpeg;base64,/9j/4AAQ+==".into()));
-        assert_eq!(Account::clean_avatar("https://cdn.gemspace.com/a/b.webp?x=1"), Some("https://cdn.gemspace.com/a/b.webp?x=1".into()));
+        assert_eq!(Account::clean_avatar("https://cdn.gemspace.com/a/b.webp?x=1"), None);
         assert_eq!(Account::clean_avatar(""), None);
         assert_eq!(Account::clean_avatar("http://cdn.gemspace.com/a.png"), None);
         assert_eq!(Account::clean_avatar("javascript:alert(1)"), None);
         assert_eq!(Account::clean_avatar("data:text/html;base64,PGI+"), None);
         assert_eq!(Account::clean_avatar("data:image/jpeg;base64,abc\"><script>"), None);
         assert_eq!(Account::clean_avatar(&format!("data:image/jpeg;base64,{}", "A".repeat(70_000))), None);
+        // an https picture saved by an older version is dropped when the file is read
+        let st = Store::parse(r##"{"accounts":[{"id":"k1-0","name":"А","color":"#26a69a","avatar":"https://cdn.gemspace.com/a.jpg"},
+            {"id":"k1-1","name":"Б","color":"#26a69a","avatar":"data:image/png;base64,iVBO"}]}"##).unwrap();
+        assert_eq!(st.accounts[0].avatar, None);
+        assert_eq!(st.accounts[1].avatar.as_deref(), Some("data:image/png;base64,iVBO"));
     }
 
     #[test]

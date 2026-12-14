@@ -35,7 +35,7 @@
   </div>
   <div id="bc-bar" class="bc-bar" hidden></div>
   <label class="p-search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="p-q" type="search" placeholder="Поиск по чатам" aria-label="Поиск по чатам" autocomplete="off" spellcheck="false"><button type="button" id="p-q-x" class="q-x" title="Очистить поиск" aria-label="Очистить поиск" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></label>
-  <div class="feed-bar"><div id="feed-chips" class="chips"></div><button class="link-btn" id="feed-clear">Очистить</button></div>
+  <div class="feed-bar"><div id="feed-chips" class="chips"></div><button class="link-btn" id="feed-clear">Очистить ленту</button></div>
   <div id="feed-list"></div>
   <p class="hint" id="feed-note"></p>
 </aside>
@@ -44,10 +44,10 @@
 <!-- Ctrl+K: find an account by name (the classic and grid views; the list view has its own field) -->
 <div id="qs-wrap" hidden>
   <div id="qs-back"></div>
-  <div id="qs" role="dialog" aria-label="Найти аккаунт">
+  <div id="qs" role="dialog" aria-modal="true" aria-label="Найти аккаунт">
     <label class="qs-in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="qs-q" type="search" placeholder="Найти аккаунт" aria-label="Найти аккаунт" autocomplete="off" spellcheck="false" role="combobox" aria-controls="qs-list" aria-expanded="true"><span id="qs-n"></span><kbd>Esc</kbd></label>
     <div id="qs-recent"><h6>Недавние</h6><div id="qs-rec"></div></div>
-    <h6>Аккаунты</h6>
+    <h6 id="qs-h">Аккаунты</h6>
     <ul id="qs-list" role="listbox"></ul>
     <div class="qs-ft"><span><kbd>↑</kbd><kbd>↓</kbd> выбрать</span><span><kbd>Enter</kbd> открыть</span><span><kbd>Esc</kbd> закрыть</span></div>
   </div>
@@ -59,6 +59,9 @@
     <div id="ov-body"></div>
   </div>
 </section>
+
+<!-- errors with no sheet to show them in (app.js alertErr) -->
+<div id="toast" role="alert" hidden></div>
 
 <script src="app.js"></script>
 <script src="broadcast.js"></script>

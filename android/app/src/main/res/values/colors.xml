@@ -14,4 +14,6 @@
     <color name="switchOff">#8A8990</color>
     <!-- fill of a destructive button under white text: 5.6:1 -->
     <color name="dangerFill">#C62828</color>
+    <!-- fill under white text (primary buttons, the chosen segment, badges): 5:1 and more -->
+    <color name="accentFill">#D32F2F</color>
 </resources>

@@ -8,7 +8,8 @@ const { Menu } = window.__TAURI__.menu;
 const COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
 const COLOR_NAMES = ['Голубой', 'Бирюзовый', 'Фиолетовый', 'Красный', 'Оранжевый', 'Зелёный', 'Розовый', 'Коричневый'];
 let state = { accounts: [], active: null, settings: {}, total_unread: 0 };
-let overlayKind = null; // null | 'welcome' | 'add' | 'edit' | 'remove' | 'settings' | 'update' | 'label' | 'broadcast' | one of CRM_KINDS
+let overlayKind = null; // null | 'welcome' | 'add' | 'edit' | 'remove' | 'settings' | 'update' | 'label' | 'confirm' | 'broadcast' | one of CRM_KINDS
+let overlayOpening = null; // the sheet whose set_overlay is still on its way
 let saveOnDismiss = null; // set by the settings sheet: × and Esc keep its unsaved changes instead of dropping them
 const CRM_KINDS = new Set(['note', 'remind', 'status', 'templates', 'template', 'notice']); // crm.js
 let panelOpen = false; // the chat list column next to the rail
@@ -36,6 +37,9 @@ function initials(name) {
 
 const PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3l5 5-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></svg>';
 const MOON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z"/></svg>';
+// C3: an account waits for a restart (its proxy changed), or was put to sleep after its page kept crashing
+const RESTART_TEXT = 'Прокси включится после перезапуска';
+const CRASHED_TEXT = 'Страница несколько раз падала. Нажмите, чтобы открыть снова';
 const shown = new Map(); // id -> unread shown last time, so only a changed count pops
 
 // The account's own Gem Space picture on its tile, over its colour; no picture, or one that fails to load,
@@ -94,9 +98,11 @@ function leave(el, then) {
 // slide aside, the list scrolls near its edges, and the drop saves the order (move_account by the distance).
 // Pointer events, not HTML drag and drop: the window takes file drops, and a drag image can't be styled.
 let dragging = null;
+let dragOff = null; // takes away the window listeners of the last press on a tile
 function dragTile(b) {
   b.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || dragging) return;
+    if (dragOff) dragOff(); // a press that ended where no pointerup reached us
     const tiles = $('#tiles');
     const d = { b, x: e.clientX, y: e.clientY, on: false, id: e.pointerId };
     const startDrag = () => {
@@ -104,10 +110,12 @@ function dragTile(b) {
       d.list = [...tiles.querySelectorAll('.tile:not([data-leaving]):not(.filtered)')];
       d.from = d.list.indexOf(b);
       d.to = d.from;
+      // the saved order as it was when the drag began: the drop is worked out against what the user saw
+      d.ids = state.accounts.map((x) => x.id);
       // where each place is, in the list's own coordinates: a tile moving to place k goes to rects[k]
       d.rects = d.list.map((t) => ({ x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
       d.scroll0 = tiles.scrollTop;
-      b.setPointerCapture(e.pointerId);
+      try { b.setPointerCapture(d.id); } catch (err) {}
       // released outside the window or the focus went elsewhere: the drop still happens, nothing stays shifted
       b.addEventListener('lostpointercapture', () => { if (dragging === d) end({ pointerId: d.id, type: 'pointercancel' }); }, { once: true });
       b.classList.add('dragging');
@@ -150,12 +158,16 @@ function dragTile(b) {
       place();
       moveIndicator();
     };
+    const off = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      if (dragOff === off) dragOff = null;
+    };
     const end = (ev) => {
       if (ev.pointerId !== d.id) return;
-      b.removeEventListener('pointermove', move);
-      b.removeEventListener('pointerup', end);
-      b.removeEventListener('pointercancel', end);
-      if (!d.on) return;
+      off();
+      if (!d.on || dragging !== d) return;
       cancelAnimationFrame(d.raf);
       dragging = null;
       b.dataset.dragged = '1';
@@ -170,11 +182,13 @@ function dragTile(b) {
         const rest = d.list.filter((t) => t !== b);
         const after = d.to >= rest.length;
         const n = rest[after ? rest.length - 1 : d.to];
-        const ids = state.accounts.map((x) => x.id);
+        const ids = d.ids;
         const from = ids.indexOf(b.dataset.id), ni = ids.indexOf(n.dataset.id);
         const target = after ? (from < ni ? ni : ni + 1) : (from < ni ? ni - 1 : ni);
         if (from >= 0 && ni >= 0 && target !== from) {
-          state.accounts.splice(target, 0, state.accounts.splice(from, 1)[0]);
+          // the same move on the list as it is now (a push during the drag may have changed it)
+          const at = state.accounts.findIndex((x) => x.id === b.dataset.id);
+          if (at >= 0) state.accounts.splice(Math.max(0, Math.min(state.accounts.length - 1, at + target - from)), 0, state.accounts.splice(at, 1)[0]);
           invoke('move_account', { id: b.dataset.id, delta: target - from }).catch(alertErr);
         }
         renderRail(was);
@@ -183,10 +197,12 @@ function dragTile(b) {
         if (d.dirty) renderRail();
       }
       moveIndicator();
+      releaseFeed();
     };
-    b.addEventListener('pointermove', move);
-    b.addEventListener('pointerup', end);
-    b.addEventListener('pointercancel', end);
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+    dragOff = off;
   });
 }
 // where every tile is on screen now, for glide() after the next change
@@ -203,18 +219,22 @@ function renderRail(prev) {
   // no tile keeps a shift from a drag that ended some other way
   tiles.querySelectorAll('.tile[style*="transform"], .tile.dragging').forEach((t) => { t.style.transform = ''; t.classList.remove('dragging'); });
   tiles.classList.remove('sorting');
-  document.body.dataset.view = railView();
+  // written only when changed: a write to <body> restyles the whole page, «Все чаты» with it
+  if (document.body.dataset.view !== railView()) document.body.dataset.view = railView();
   if (!gripping) gridSize(state.settings && state.settings.grid_width);
+  const smallGrid = railView() === 'grid' && gridG < 40;
   const keep = new Set(state.accounts.map((a) => a.id));
   // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
   const was = prev || tileTops();
   tiles.querySelectorAll('.tile').forEach((t) => { if (!keep.has(t.dataset.id)) { shown.delete(t.dataset.id); was.delete(t); leave(t, moveIndicator); } });
+  const byId = new Map([...tiles.querySelectorAll('.tile:not([data-leaving])')].map((t) => [t.dataset.id, t]));
   state.accounts.forEach((a, i) => {
-    let b = tiles.querySelector(`.tile[data-id="${CSS.escape(a.id)}"]`);
+    let b = byId.get(a.id);
     if (!b) {
       b = document.createElement('button');
       b.dataset.id = a.id;
       b.innerHTML = '<span class="ava"></span><span class="lbl"></span>';
+      byId.set(a.id, b);
       dragTile(b);
       b.onclick = () => {
         if (b.dataset.dragged) { delete b.dataset.dragged; return; } // the click that ends a drag opens nothing
@@ -228,35 +248,36 @@ function renderRail(prev) {
       };
     }
     if (!b.isConnected) tiles.appendChild(b);
-    // while "Все чаты" is open the feed tile is the selected one, not the account behind it
-    b.className = 'tile' + (a.id === state.active && !panelOpen ? ' active' : '') + (a.awake ? '' : ' sleeping');
+    // while "Все чаты" or Ctrl+K is open, that is the selected one, not the account behind it
+    const cur = a.id === state.active && !panelOpen && !qsOpen;
+    // each part is written only when it changed: a push comes every few seconds, mostly for other accounts
+    const set = (k, v, put) => { if (b[k] !== v) { b[k] = v; put(v); } };
+    set('_cls', 'tile' + (cur ? ' active' : '') + (a.awake ? '' : ' sleeping'), (v) => { b.className = v; });
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
-    b.title = a.name + hk + (a.awake ? '' : '\nспит, откроется по клику') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '');
-    b.setAttribute('aria-label', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : ''));
-    if (a.id === state.active && !panelOpen) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    set('_title', a.name + hk + (a.crashed ? `\n${CRASHED_TEXT}` : a.awake ? '' : '\nспит, откроется по клику')
+      + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
+      + '\nПравый клик: меню. Перетащите, чтобы поменять порядок', (v) => { b.title = v; });
+    const says = [a.crashed && 'страница несколько раз падала', a.restart_needed && 'прокси включится после перезапуска',
+      !a.awake && 'спит', a.pinned && 'не усыпляется', a.attention && !a.unread && 'есть новое'].filter(Boolean);
+    set('_aria', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : '') + says.map((x) => ', ' + x).join(''), (v) => b.setAttribute('aria-label', v));
+    set('_cur', cur, (v) => { if (v) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
     const ava = b.querySelector('.ava');
-    ava.style.background = a.color || COLORS[0];
-    ava.style.color = inkOn(a.color || COLORS[0]); // the same letter colour as the account dot
+    set('_color', a.color || COLORS[0], (v) => { ava.style.background = v; ava.style.color = inkOn(v); }); // the same letter colour as the account dot
     tileAvatar(ava, a);
-    b.querySelector('.lbl').textContent = a.name;
-    b.querySelectorAll('.badge, .dot, .moon, .pin').forEach((x) => x.remove());
     const before = shown.get(a.id);
-    if (a.unread > 0) {
-      const badge = document.createElement('span');
-      badge.className = 'badge' + (before !== undefined && a.unread > before ? ' pop' : '');
-      badge.textContent = a.unread > 99 ? '99+' : a.unread;
-      b.appendChild(badge);
-    } else if (a.attention) {
-      b.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
-    }
     shown.set(a.id, a.unread);
-    if (!a.awake) b.insertAdjacentHTML('beforeend', `<span class="moon" title="спит">${MOON_SVG}</span>`);
-    if (a.pinned) b.insertAdjacentHTML('beforeend', `<span class="pin" title="не усыпляется">${PIN_SVG}</span>`);
+    // small grid avatars: «99+» would cover the picture
+    const marks = (a.unread > 0 ? `<span class="badge${before !== undefined && a.unread > before ? ' pop' : ''}">${smallGrid ? (a.unread > 9 ? '9+' : a.unread) : (a.unread > 99 ? '99+' : a.unread)}</span>`
+      : a.attention ? '<span class="dot"></span>' : '')
+      + (!a.awake && !a.crashed ? `<span class="moon" title="спит">${MOON_SVG}</span>` : '')
+      + (a.pinned ? `<span class="pin" title="не усыпляется">${PIN_SVG}</span>` : '')
+      + (a.crashed ? `<span class="warn-mark crash" title="${CRASHED_TEXT}">!</span>` : a.restart_needed ? `<span class="warn-mark" title="${RESTART_TEXT}">${icon(REFRESH_PATH)}</span>` : '');
+    set('_marks', marks, (v) => { b.querySelectorAll('.badge, .dot, .moon, .pin, .warn-mark').forEach((x) => x.remove()); b.insertAdjacentHTML('beforeend', v); });
   });
   // the order on screen: the saved order, or in the list view three groups (pinned, with new messages, the rest)
-  const tileOf = (a) => tiles.querySelector(`.tile[data-id="${CSS.escape(a.id)}"]`);
+  const tileOf = (a) => byId.get(a.id);
   let seq = state.accounts.map(tileOf);
-  tiles.querySelectorAll('.sec').forEach((h) => { h.hidden = true; });
+  const secs = new Set();
   if (railView() === 'list') {
     const groups = [['pin', 'Закреплённые', (a) => a.pinned], ['new', 'С новыми сообщениями', (a) => !a.pinned && (a.unread > 0 || a.attention)],
       ['rest', 'Остальные', (a) => !a.pinned && !(a.unread > 0 || a.attention)]];
@@ -266,19 +287,32 @@ function renderRail(prev) {
       if (!list.length) return;
       let h = tiles.querySelector(`.sec[data-sec="${key}"]`);
       if (!h) { h = document.createElement('div'); h.className = 'sec'; h.dataset.sec = key; h.textContent = title; tiles.appendChild(h); }
-      h.hidden = false;
+      secs.add(h);
       seq.push(h, ...list.map(tileOf));
     });
   }
-  seq.forEach((node, k) => {
-    const live = [...tiles.children].filter((x) => !x.dataset.leaving && !(x.classList.contains('sec') && x.hidden));
-    if (live[k] !== node) tiles.insertBefore(node, live[k] || null);
-  });
+  tiles.querySelectorAll('.sec').forEach((h) => { if (h.hidden === secs.has(h)) h.hidden = !secs.has(h); });
+  const liveNow = () => [...tiles.children].filter((x) => !x.dataset.leaving && !(x.classList.contains('sec') && x.hidden));
+  const live0 = liveNow();
+  if (live0.length !== seq.length || seq.some((node, k) => live0[k] !== node)) {
+    seq.forEach((node, k) => {
+      const live = liveNow();
+      if (live[k] !== node) tiles.insertBefore(node, live[k] || null);
+    });
+  }
   filterTiles();
+  // the tile at the top of a scrolled list stays put when tiles above it move (a glide stops the browser's own anchoring)
+  if (!prev && tiles.scrollTop > 0) {
+    const top = tiles.getBoundingClientRect().top;
+    let anchor = null;
+    was.forEach((r, t) => { if (t.isConnected && !t.hidden && !t.classList.contains('filtered') && r.bottom > top + 1 && (!anchor || r.top < was.get(anchor).top)) anchor = t; });
+    const d = anchor ? anchor.getBoundingClientRect().top - was.get(anchor).top : 0;
+    if (Math.abs(d) > 1) tiles.scrollTop += d;
+  }
   tiles.classList.toggle('scrolls', tiles.scrollHeight > tiles.clientHeight + 1);
   tiles.classList.toggle('at-end', tiles.scrollTop + tiles.clientHeight >= tiles.scrollHeight - 2);
   // only a real move glides: a tile that stayed in its place has the same top
-  if ([...was.keys()].some((t) => Math.abs(was.get(t) - t.getBoundingClientRect().top) > 1)) glide(was);
+  if ([...was.keys()].some((t) => Math.abs(was.get(t).top - t.getBoundingClientRect().top) > 1)) glide(was);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
   // «Все чаты» can be turned off in the settings; an open column closes with it
@@ -318,12 +352,16 @@ function renderFeedButton() {
   feedShown = n;
 }
 
+// one formatter each: making them is the slow part of toLocale*String
+const RU_HM2 = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const RU_HM = new Intl.DateTimeFormat('ru-RU', { hour: 'numeric', minute: '2-digit' });
+const RU_DAY = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
 function when(ms) {
   const d = new Date(ms);
   const now = new Date();
-  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const hm = RU_HM2.format(d);
   if (d.toDateString() === now.toDateString()) return hm;
-  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + hm;
+  return RU_DAY.format(d) + ', ' + hm;
 }
 
 // The shared feed: new messages of every account, newest first. Read only: a row opens the chat in its account.
@@ -386,10 +424,23 @@ function inkOn(hex) {
   const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
   return L > 0.2 ? '#18181b' : '#fff'; // above 0.2 the dark letter has the higher contrast
 }
+// worked out once per state push (a row per chat asks for it thousands of times)
+let markMemo = { accs: null, map: new Map() };
 function accMark(a) {
+  if (markMemo.accs !== state.accounts) {
+    const keys = state.accounts.map((o) => [o.id, String(o.name).replace(/[^\p{L}\p{N}]/gu, '')]);
+    const firsts = new Map();
+    keys.forEach(([, k]) => { if (k) firsts.set(k[0].toLowerCase(), (firsts.get(k[0].toLowerCase()) || 0) + 1); });
+    markMemo = { accs: state.accounts, map: new Map(keys.map(([id, k]) => {
+      const n = k || '?';
+      const twin = !!k && firsts.get(k[0].toLowerCase()) > 1;
+      return [id, twin && n.length > 1 ? n[0].toUpperCase() + n[1].toLowerCase() : n[0].toUpperCase()];
+    })) };
+  }
+  const m = markMemo.map.get(a.id);
+  if (m) return m;
   const n = String(a.name).replace(/[^\p{L}\p{N}]/gu, '') || '?';
-  const twin = state.accounts.some((o) => o.id !== a.id && String(o.name).replace(/[^\p{L}\p{N}]/gu, '')[0]?.toLowerCase() === n[0].toLowerCase());
-  return twin && n.length > 1 ? n[0].toUpperCase() + n[1].toLowerCase() : n[0].toUpperCase();
+  return n[0].toUpperCase();
 }
 const accDot = (a) => { const t = accMark(a); return `<i class="acc-dot${t.length > 1 ? ' two' : ''}" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(t)}</i>`; };
 // search matches in a row, so it is clear why the row is there
@@ -409,105 +460,195 @@ function chipsEdge(redrawn) {
 }
 let rclickTipShown = (() => { try { return localStorage.getItem('gs-tip-rclick') === '1'; } catch (e) { return false; } })();
 
+// The rows of «Все чаты» stay between pushes, keyed by 'account|name': a push patches the rows that changed
+// and moves the ones whose place changed, instead of drawing some thousands of rows again.
+const rowEls = new Map();
+// Chat pictures by key: a row carries only the key, each picture comes once (the "avatars" event, get_state).
+// A row whose picture has not come yet shows its initials until it does.
+const avaCache = new Map();
+const avaSrc = (v) => (!v ? '' : v.startsWith('data:') ? v : avaCache.get(v) || '');
+let avaRaf = 0;
+function gotAvatars(p) {
+  (p && p.drop || []).forEach((k) => avaCache.delete(k));
+  const add = (p && p.add) || {};
+  for (const k in add) avaCache.set(k, add[k]);
+  // rows already drawn with initials whose picture just came: drawn again once, in the next frame
+  let waiting = false;
+  for (const w of rowEls.values()) if (w.ak && avaCache.has(w.ak)) { waiting = true; break; }
+  if (!waiting) return;
+  feedSig = null;
+  if (!avaRaf && panelOpen) avaRaf = requestAnimationFrame(() => { avaRaf = 0; renderFeed(true); });
+}
+const chatsGen = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'чата' : 'чатов'}`;
+// account names that open the account: five at most, then «и ещё N»
+function nameLinks(as) {
+  const html = as.slice(0, 5).map((a) => `<button type="button" class="fn-link" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join(', ');
+  return as.length > 5 ? `${html} и&nbsp;ещё&nbsp;${as.length - 5}` : html;
+}
+// the chips are drawn again only when they changed, and keep where the user scrolled them
+function setChips(html) {
+  const c = $('#feed-chips');
+  if (c._html === html) return;
+  const sl = c.scrollLeft;
+  c.innerHTML = html; c._html = html;
+  c.scrollLeft = sl;
+  requestAnimationFrame(() => chipsEdge()); // measured with the frame, not in the middle of the redraw
+}
+function showAllChats() {
+  feedFilter = null; chatUnreadOnly = false; labelFilter = null; statusFilter = null; remindOnly = false;
+  chatSeen.clear(); renderFeed(); chipsEdge(true);
+}
+
+// positions (in seq) of a longest increasing run of seq's values, the -1s left out
+function lis(seq) {
+  const tails = [], prev = new Array(seq.length);
+  seq.forEach((v, k) => {
+    if (v < 0) return;
+    let lo = 0, hi = tails.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (seq[tails[m]] < v) lo = m + 1; else hi = m; }
+    prev[k] = lo ? tails[lo - 1] : -1;
+    tails[lo] = k;
+  });
+  const out = [];
+  for (let k = tails.length ? tails[tails.length - 1] : -1; k >= 0; k = prev[k]) out.push(k);
+  return out.reverse();
+}
+
 function renderChats() {
   const box = $('#feed-list');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const lists = state.chats || {};
-  let rows = [];
-  state.accounts.forEach((a) => (lists[a.id] || []).forEach((c, i) => rows.push({ ...c, account: a.id, i, at: chatTime(c.time) })));
+  const q = chatQuery.trim().toLowerCase();
+  const cl = state.chat_labels || {};
+  const all = [];
+  const times = new Map(); // the same few labels ("12:41", "Вчера") over and over
+  const timeOf = (t) => { let v = times.get(t); if (v === undefined) { v = chatTime(t); times.set(t, v); } return v; };
+  state.accounts.forEach((a) => (lists[a.id] || []).forEach((c, i) => all.push({ ...c, account: a.id, key: a.id + '|' + c.name, i, at: timeOf(c.time) })));
   const present = state.accounts.filter((a) => (lists[a.id] || []).length);
   if (feedFilter && !present.some((a) => a.id === feedFilter)) feedFilter = null;
-  const unread = rows.filter((r) => r.unread).length;
-  $('#feed-chips').innerHTML = [
-    `<button class="chip${!feedFilter && !chatUnreadOnly ? ' on' : ''}" data-k="all">Все</button>`,
-    `<button class="chip${chatUnreadOnly ? ' on' : ''}" data-k="unread">Непрочитанные${unread ? ` <b class="u">${unread}</b>` : ''}</button>`,
-  ].concat((() => {
-    const rem = rows.filter((r) => remindOf(r.account + '|' + r.name));
-    if (!rem.length && !remindOnly) return [];
-    const due = rem.filter((r) => isDue(r.account + '|' + r.name)).length;
-    return [`<button class="chip${remindOnly ? ' on' : ''}" data-k="remind" title="Чаты с напоминанием, ближайшие сверху">Напоминания <b${due ? ' class="u"' : ''}>${due || rem.length}</b></button>`];
-  })()).concat((state.statuses || []).map((s) => {
-    const n = rows.filter((r) => (statusOf(r.account + '|' + r.name) || {}).id === s.id).length;
-    if (!n && statusFilter !== s.id) return '';
-    return `<button class="chip${statusFilter === s.id ? ' on' : ''}" data-s="${esc(s.id)}" title="Правый клик: изменить или удалить"><i style="background:${esc(s.color)}"></i>${esc(s.name)} <b>${n}</b></button>`;
-  })).concat((state.labels || []).map((l) => {
-    const n = rows.filter((r) => labelIds(r.account, r.name).includes(l.id)).length;
-    return `<button class="chip tag-chip${labelFilter === l.id ? ' on' : ''}" data-l="${esc(l.id)}" title="Правый клик: изменить или удалить"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)}${n ? ` <b>${n}</b>` : ''}</button>`;
-  })).concat(present.map((a) => `<button class="chip${feedFilter === a.id ? ' on' : ''}" data-a="${esc(a.id)}"><i style="background:${esc(a.color)}"></i>${esc(a.name)}</button>`)).join('');
   if (labelFilter && !(state.labels || []).some((l) => l.id === labelFilter)) labelFilter = null;
   if (statusFilter && !(state.statuses || []).some((x) => x.id === statusFilter)) statusFilter = null;
-  $('#feed-chips').querySelectorAll('.chip').forEach((c) => {
-    c.setAttribute('aria-pressed', String(c.classList.contains('on')));
-    c.onclick = () => {
-      if (c.dataset.k === 'all') { feedFilter = null; chatUnreadOnly = false; labelFilter = null; statusFilter = null; remindOnly = false; }
-      else if (c.dataset.k === 'unread') chatUnreadOnly = !chatUnreadOnly;
-      else if (c.dataset.k === 'remind') remindOnly = !remindOnly;
-      else if (c.dataset.s) statusFilter = statusFilter === c.dataset.s ? null : c.dataset.s;
-      else if (c.dataset.l) labelFilter = labelFilter === c.dataset.l ? null : c.dataset.l;
-      else feedFilter = feedFilter === c.dataset.a ? null : c.dataset.a;
-      chatSeen.clear(); renderFeed();
-    };
-    if (c.dataset.l) c.oncontextmenu = (e) => { e.preventDefault(); labelMenu(c.dataset.l); };
-    if (c.dataset.s) c.oncontextmenu = (e) => { e.preventDefault(); statusMenu(c.dataset.s); };
+  // one pass: what the search leaves, and the chip counts of it
+  let unread = 0, rem = 0, due = 0;
+  const byStatus = new Map(), byLabel = new Map();
+  const cs = state.chat_status || {}, notes = state.notes || {}, rems = state.reminders || {};
+  const now = Date.now();
+  all.forEach((r) => {
+    r.hit = !q || r.name.toLowerCase().includes(q) || String(r.preview || '').toLowerCase().includes(q) || String(notes[r.key] || '').toLowerCase().includes(q);
+    if (!r.hit) return;
+    if (r.unread) unread++;
+    const at = rems[r.key];
+    if (at) { rem++; if (at <= now) due++; }
+    const st = cs[r.key];
+    if (st) byStatus.set(st, (byStatus.get(st) || 0) + 1);
+    const ls = cl[r.key];
+    if (ls) ls.forEach((id) => byLabel.set(id, (byLabel.get(id) || 0) + 1));
   });
+  const chip = (cls, data, on, inner, title) => `<button type="button" class="chip${cls}${on ? ' on' : ''}" ${data} aria-pressed="${on}"${title ? ` title="${title}"` : ''}>${inner}</button>`;
+  setChips([
+    chip('', 'data-k="all"', !feedFilter && !chatUnreadOnly && !labelFilter && !statusFilter && !remindOnly, 'Все'),
+    chip('', 'data-k="unread"', chatUnreadOnly, `Непрочитанные${unread ? ` <b class="u">${unread}</b>` : ''}`),
+    rem || remindOnly ? chip('', 'data-k="remind"', remindOnly, `Напоминания <b${due ? ' class="u"' : ''}>${due || rem}</b>`, 'Чаты с напоминанием, ближайшие сверху') : '',
+  ].concat((state.statuses || []).map((s) => {
+    const n = byStatus.get(s.id) || 0;
+    if (!n && statusFilter !== s.id) return '';
+    return chip('', `data-s="${esc(s.id)}"`, statusFilter === s.id, `<i style="background:${esc(s.color)}"></i>${esc(s.name)} <b>${n}</b>`, 'Правый клик: изменить или удалить');
+  })).concat((state.labels || []).map((l) => {
+    const n = byLabel.get(l.id) || 0;
+    return chip(' tag-chip', `data-l="${esc(l.id)}"`, labelFilter === l.id, `<i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)}${n ? ` <b>${n}</b>` : ''}`, 'Правый клик: изменить или удалить');
+  })).concat(present.map((a) => chip('', `data-a="${esc(a.id)}"`, feedFilter === a.id, `<i style="background:${esc(a.color)}"></i>${esc(a.name)}`))).join(''));
   $('#feed-clear').hidden = true;
-  chipsEdge(true);
   // one line that asks for an action: sleeping accounts have no list until opened (their names open them);
   // the right-click tip shows once, with a ×
   const missing = state.accounts.filter((a) => !(lists[a.id] || []).length);
   const asleep = missing.filter((a) => a.awake === false);
   const loading = missing.filter((a) => a.awake !== false);
-  const names = (as) => as.map((a) => `<button type="button" class="fn-link" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join(', ');
   const note = $('#feed-note');
-  note.innerHTML = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${names(asleep)}&nbsp;— откройте, чтобы загрузить чаты</span>` : '')
-    + (loading.length ? `<span class="fn-miss">Загружаются: ${names(loading)}</span>` : '')
+  const noteHtml = (asleep.length ? `<span class="fn-miss">${asleep.length > 1 ? 'Спят' : 'Спит'}: ${nameLinks(asleep)}&nbsp;— откройте, чтобы загрузить чаты</span>` : '')
+    + (loading.length ? `<span class="fn-miss">Загружаются: ${nameLinks(loading)}</span>` : '')
     + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></span>');
-  note.hidden = !note.childElementCount;
-  note.querySelectorAll('.fn-link').forEach((b) => { b.onclick = () => invoke('switch_account', { id: b.dataset.id }).catch(alertErr); });
-  const x = note.querySelector('.fn-x');
-  if (x) x.onclick = () => { rclickTipShown = true; try { localStorage.setItem('gs-tip-rclick', '1'); } catch (e) {} renderFeed(); };
-  const q = chatQuery.trim().toLowerCase();
-  const keyOf = (r) => r.account + '|' + r.name;
-  rows = rows.filter((r) => (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
-    && (!q || r.name.toLowerCase().includes(q) || String(r.preview || '').toLowerCase().includes(q) || noteOf(keyOf(r)).toLowerCase().includes(q))
-    && (!labelFilter || labelIds(r.account, r.name).includes(labelFilter))
-    && (!statusFilter || (statusOf(keyOf(r)) || {}).id === statusFilter)
-    && (!remindOnly || remindOf(keyOf(r))));
-  rows.sort((a, b) => (remindOnly ? remindOf(keyOf(a)) - remindOf(keyOf(b)) : 0) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
+  if (note._html !== noteHtml) { note.innerHTML = noteHtml; note._html = noteHtml; }
+  note.hidden = !noteHtml;
+  const rows = all.filter((r) => r.hit && (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
+    && (!labelFilter || (cl[r.key] || []).includes(labelFilter))
+    && (!statusFilter || cs[r.key] === statusFilter)
+    && (!remindOnly || rems[r.key]));
+  rows.sort((a, b) => (remindOnly ? (rems[a.key] || 0) - (rems[b.key] || 0) : 0) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
   if (!rows.length) {
-    const narrowed = labelFilter || statusFilter || remindOnly;
-    box.innerHTML = q || chatUnreadOnly || narrowed
-      ? (q ? `<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" id="q-reset">Сбросить поиск</button></div>`
-        : `<div class="feed-empty"><b>${chatUnreadOnly ? (narrowed ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : 'С этой меткой чатов нет'}</b>${narrowed && !chatUnreadOnly ? '<span>Ставится правым кликом по чату.</span>' : ''}</div>`)
-      : `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
+    const others = labelFilter || statusFilter || remindOnly || feedFilter;
+    const html = q ? '<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" data-act="q-reset">Сбросить поиск</button></div>'
+      : chatUnreadOnly || others
+        ? `<div class="feed-empty"><b>${chatUnreadOnly ? (others ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : labelFilter ? 'С этой меткой чатов нет' : 'В этом аккаунте чатов нет'}</b>`
+          + `${chatUnreadOnly ? '<span>Все сообщения прочитаны.</span>' : remindOnly ? '<span>Напоминание ставится правым кликом по чату.</span>' : statusFilter ? '<span>Статус ставится правым кликом по чату.</span>' : labelFilter ? '<span>Метка ставится правым кликом по чату.</span>' : ''}`
+          + '<button type="button" class="btn small" data-act="show-all">Показать все</button></div>'
+        : `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <b>Список чатов ещё не загрузился</b><span>Он появится, когда откроются страницы аккаунтов. Если его нет и после входа, значит Gem Space поменял страницу: сохраните «Отчёт о входе» в настройках и пришлите его.</span></div>`;
-    const qr = $('#q-reset'); if (qr) qr.onclick = clearQuery;
+    if (box._mode !== html) { box.innerHTML = html; box._mode = html; }
     return;
   }
-  box.innerHTML = rows.map((c) => {
-    const a = accounts.get(c.account);
-    const key = c.account + '|' + c.name;
-    const fresh = !chatSeen.has(key);
-    const ci = chatIni(c.name);
-    const ava = c.avatar ? `<span class="cav img"><img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
-      : `<span class="cav" style="background:${chatColor(c.name)}">${esc(ci)}</span>`;
-    return `<button class="gs-row${fresh ? ' new' : ''}${c.unread ? ' unread' : ''}${selectedChat === key ? ' selected' : ''}" data-a="${esc(c.account)}" data-n="${esc(c.name)}" title="${esc(c.name)} · ${esc(a.name)}${esc(metaTitle(key))}">
-      <span class="cav-wrap">${ava}${accDot(a)}</span>
-      <span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span>${tagsHtml(c.account, c.name)}<span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
-      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span></button>`;
-  }).join('');
-  rows.forEach((c) => chatSeen.add(c.account + '|' + c.name));
-  box.querySelectorAll('.cav.img img').forEach((im) => { im.onerror = () => { const sp = im.parentNode; sp.classList.remove('img'); sp.style.background = chatColor(sp.closest('.gs-row').dataset.n); sp.textContent = im.dataset.i; }; });
-  box.querySelectorAll('.gs-row').forEach((r) => {
-    r.onclick = async () => {
-      selectedChat = r.dataset.a + '|' + r.dataset.n;
-      if (isDue(selectedChat)) setReminder(selectedChat, null); // the reminder did its job: the chat is open
-      box.querySelectorAll('.gs-row.selected').forEach((x) => x.classList.remove('selected'));
-      r.classList.add('selected');
-      try { await invoke('chat_open', { account: r.dataset.a, name: r.dataset.n }); } catch (e) { alertErr(e); }
-    };
-    r.oncontextmenu = (e) => { e.preventDefault(); chatMenu(r.dataset.a, r.dataset.n); };
+  if (box._mode !== 'rows') { box.textContent = ''; box._mode = 'rows'; }
+  const dots = new Map();
+  const used = new Set();
+  // what every row depends on; a row whose own data and this are as before is not built again
+  const ep = JSON.stringify([q, state.labels, state.statuses, state.accounts.map((a) => [a.id, a.name, a.color]), new Date().toDateString()]);
+  const want = rows.map((c, idx) => {
+    let k = c.key;
+    for (let n = 2; used.has(k); n++) k = c.key + '\u0000' + n; // two chats with one name: two rows
+    used.add(k);
+    const key = c.key;
+    let w = rowEls.get(k); // { el, ep, src, ak, dk, main, cls }: what the row shows now, kept off the element (faster)
+    if (!w) {
+      const el = document.createElement('button');
+      el.type = 'button'; el.dataset.a = c.account; el.dataset.n = c.name;
+      el.innerHTML = '<span class="cav-wrap"></span><span class="gs-main"></span>';
+      w = { el };
+      rowEls.set(k, w);
+    }
+    const el = w.el;
+    const src = avaSrc(c.avatar);
+    w.ak = src ? '' : c.avatar; // the key of a picture still to come
+    if (w.ep !== ep || w.src !== src) {
+      const a = accounts.get(c.account);
+      if (!dots.has(a.id)) dots.set(a.id, accDot(a));
+      const ci = chatIni(c.name);
+      el.firstElementChild.outerHTML = `<span class="cav-wrap">${src ? `<span class="cav img"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer" data-i="${esc(ci)}"></span>`
+        : `<span class="cav" style="background:${chatColor(c.name)}">${esc(ci)}</span>`}${dots.get(a.id)}</span>`;
+      w.src = src;
+    }
+    const at = rems[key] || 0;
+    const dk = `${c.time}\u0001${c.preview}\u0001${c.unread}\u0001${cl[key] || ''}\u0001${cs[key] || ''}\u0001${notes[key] || ''}\u0001${at}\u0001${at && at <= now}`;
+    if (w.ep !== ep || w.dk !== dk) {
+      const a = accounts.get(c.account);
+      const main = `<span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span>${tagsHtml(c.account, c.name)}<span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
+      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span>`;
+      if (w.main !== main) { el.lastElementChild.outerHTML = main; w.main = main; }
+      el.title = `${c.name} · ${a.name}${metaTitle(key)}`;
+      w.dk = dk;
+    }
+    w.ep = ep;
+    // only the first screens of rows slide in: thousands of animations at once would stall the column
+    const cls = `gs-row${chatSeen.has(key) || idx > 30 ? '' : ' new'}${c.unread ? ' unread' : ''}${selectedChat === key ? ' selected' : ''}`;
+    if (w.cls !== cls) { el.className = cls; w.cls = cls; }
+    return el;
   });
+  rows.forEach((c) => chatSeen.add(c.key));
+  const keep = new Set(want);
+  const was = new Map();
+  [...box.children].forEach((x) => { if (!keep.has(x)) x.remove(); else was.set(x, was.size); });
+  // the rows that keep their order (the longest run in the old order) stay put, only the others move: a chat
+  // that moved from the top to the middle moves alone, not the hundreds of rows it passed
+  const stay = new Set(lis(want.map((el) => (was.has(el) ? was.get(el) : -1))).map((k) => want[k]));
+  let next = null;
+  for (let k = want.length - 1; k >= 0; k--) {
+    const el = want[k];
+    if (!stay.has(el)) box.insertBefore(el, next);
+    next = el;
+  }
+  // the rows of chats no page lists any more are forgotten
+  if (rowEls.size > want.length) {
+    const known = new Set(all.map((r) => r.key));
+    rowEls.forEach((w, k) => { if (!known.has(k.split('\u0000')[0])) { w.el.remove(); rowEls.delete(k); } });
+  }
 }
 
 // ---------- labels on chats: kept by Rust in state.json, edited here ----------
@@ -535,14 +676,59 @@ async function labelMenu(id) {
   if (!l) return;
   const menu = await Menu.new({ items: [
     { id: 'edit', text: 'Изменить…', action: () => openOverlay('label', { label: l }) },
-    { id: 'delete', text: 'Удалить метку', action: () => saveLabels((state.labels || []).filter((x) => x.id !== id), state.chat_labels || {}) },
+    { id: 'delete', text: 'Удалить метку…', action: () => {
+      const n = Object.values(state.chat_labels || {}).filter((ids) => ids.includes(id)).length;
+      openOverlay('confirm', { icon: TAG_PATH, title: `Удалить метку «${l.name}»?`, text: n ? `Она снимется с ${chatsGen(n)}.` : '',
+        act: () => saveLabels((state.labels || []).filter((x) => x.id !== id), state.chat_labels || {}) });
+    } },
   ] });
   await menu.popup();
 }
 
 // The column is redrawn on every state push (every few seconds): the row, chip or link that had the keyboard
 // focus gets it back, instead of the focus falling to the page start under the user's hands.
-function renderFeed() {
+// A push waits while the user presses in the column, has text selected in the list or drags a tile (a row
+// drawn again under the pointer loses the click, the selection or the frame rate); the user's own actions
+// (a chip, the search, a label) redraw at once. Nothing is drawn when nothing the column shows has changed.
+let feedDirty = false;
+let feedSig = null;
+let panelPress = false;
+function feedHeld() {
+  if (dragging || panelPress) return true;
+  const s = getSelection();
+  return !!(s && !s.isCollapsed && s.rangeCount && $('#feed-list').contains(s.getRangeAt(0).commonAncestorContainer));
+}
+function releaseFeed() { if (feedDirty && panelOpen && !feedHeld()) renderFeed(true); }
+// everything the column shows but the chat lists, which are compared field by field (sameChats)
+function feedSignature() {
+  const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), state.accounts.map((a) => [a.id, a.name, a.color, a.awake])];
+  if (feedTab !== 'all') return JSON.stringify(base.concat([state.feed]));
+  return JSON.stringify(base.concat([chatUnreadOnly, labelFilter, statusFilter, remindOnly, selectedChat, rclickTipShown, dueCount(),
+    state.labels, state.chat_labels, state.statuses, state.chat_status, state.notes, state.reminders]));
+}
+let feedChats = null;
+function sameChats(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => {
+    const x = a[k], y = b[k];
+    if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) {
+      const p = x[i], q = y[i];
+      if (p.name !== q.name || p.time !== q.time || p.preview !== q.preview || p.unread !== q.unread || p.avatar !== q.avatar) return false;
+    }
+    return true;
+  });
+}
+function renderFeed(fromPush) {
+  if (fromPush === true && feedHeld()) { feedDirty = true; return; }
+  feedDirty = false;
+  const sig = feedSignature();
+  const chats = state.chats || {};
+  if (sig === feedSig && (feedTab !== 'all' || sameChats(feedChats, chats))) return;
+  feedSig = sig; feedChats = chats;
   const f = document.activeElement;
   let sel = null;
   if (f && f !== document.body && $('#panel').contains(f)) {
@@ -562,47 +748,49 @@ function renderFeedNow() {
   if (!box) return;
   $('#p-q').parentNode.hidden = feedTab !== 'all';
   if (feedTab === 'all') { renderChats(); return; }
-  $('#feed-note').hidden = false;
-  $('#feed-note').textContent = nb('Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
+  const note = $('#feed-note');
+  note.hidden = false;
+  note._html = null;
+  note.textContent = nb('Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
-  const present = state.accounts.filter((a) => items.some((i) => i.account === a.id));
-  $('#feed-chips').innerHTML = items.length ? [`<button class="chip${feedFilter ? '' : ' on'}" data-a="">Все <b>${items.length}</b></button>`]
-    .concat(present.map((a) => `<button class="chip${feedFilter === a.id ? ' on' : ''}" data-a="${esc(a.id)}"><i style="background:${esc(a.color)}"></i>${esc(a.name)} <b>${items.filter((i) => i.account === a.id).length}</b></button>`)).join('') : '';
-  $('#feed-chips').querySelectorAll('.chip').forEach((c) => { c.setAttribute('aria-pressed', String(c.classList.contains('on'))); c.onclick = () => { feedFilter = c.dataset.a || null; renderFeed(); }; });
+  const per = new Map();
+  items.forEach((i) => per.set(i.account, (per.get(i.account) || 0) + 1));
+  const present = state.accounts.filter((a) => per.has(a.id));
+  setChips(items.length ? [`<button type="button" class="chip${feedFilter ? '' : ' on'}" data-a="" aria-pressed="${!feedFilter}">Все <b>${items.length}</b></button>`]
+    .concat(present.map((a) => `<button type="button" class="chip${feedFilter === a.id ? ' on' : ''}" data-a="${esc(a.id)}" aria-pressed="${feedFilter === a.id}"><i style="background:${esc(a.color)}"></i>${esc(a.name)} <b>${per.get(a.id)}</b></button>`)).join('') : '');
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
   $('#feed-clear').hidden = !items.length;
   const fa = feedFilter && accounts.get(feedFilter);
-  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить';
+  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить ленту';
   $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» из ленты. В чатах они останутся` : 'Убрать все сообщения из ленты. В чатах они останутся';
-  chipsEdge(true);
   if (!rows.length) {
     box.innerHTML = `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 12h-4a3 3 0 0 1-6 0H5V5h14z"/></svg>
       <b>Новых сообщений нет</b><span>Здесь появятся сообщения всех аккаунтов, как только придут.</span></div>`;
+    box._mode = 'feed';
     return;
   }
+  const dots = new Map();
   box.innerHTML = rows.map((i) => {
     const a = accounts.get(i.account);
     const fresh = !feedSeen.has(i.key);
     const who = i.title || a.name;
-    return `<button class="feed-row${fresh ? ' new' : ''}" data-key="${esc(i.key)}">
-      <span class="cav-wrap"><span class="cav" style="background:${chatColor(who)}">${esc(chatIni(who))}</span>${accDot(a)}</span>
+    if (!dots.has(a.id)) dots.set(a.id, accDot(a));
+    return `<button type="button" class="feed-row${fresh ? ' new' : ''}" data-key="${esc(i.key)}">
+      <span class="cav-wrap"><span class="cav" style="background:${chatColor(who)}">${esc(chatIni(who))}</span>${dots.get(a.id)}</span>
       <span class="fr-main"><span class="fr-top"><span class="fr-title">${esc(who)}</span><span class="fr-meta"><span class="fr-acc">${esc(a.name)}</span> · <span class="fr-time">${esc(when(i.time))}</span></span></span>
       ${i.body ? `<span class="fr-body">${esc(i.body)}</span>` : ''}</span></button>`;
   }).join('');
+  box._mode = 'feed';
   rows.forEach((i) => feedSeen.add(i.key));
-  box.querySelectorAll('.feed-row').forEach((r) => {
-    r.onclick = async () => {
-      try { await invoke('feed_open', { key: Number(r.dataset.key) }); } catch (e) { alertErr(e); }
-    };
-  });
 }
 
 function moveIndicator() {
   const ind = $('#indicator');
   const active = $('#feed.active, #find.active, #tiles .tile.active');
-  if (!active || active.hidden) { ind.style.opacity = '0'; return; }
+  // hidden also by a style (the search button in a short window)
+  if (!active || active.hidden || !active.getClientRects().length) { ind.style.opacity = '0'; return; }
   const rail = $('#rail').getBoundingClientRect();
   const r = active.getBoundingClientRect();
   // a tile scrolled out of the account list gets no bar
@@ -622,12 +810,13 @@ async function accountMenu(a, i) {
     items.push({ id: 'sleep', text: 'Усыпить сейчас', action: () => invoke('sleep_account', { id: a.id }).catch(alertErr) });
   }
   items.push({
-    id: 'pin', text: a.pinned ? 'Можно усыплять' : 'Не усыплять',
+    id: 'pin', text: 'Не усыплять', checked: !!a.pinned,
     action: () => invoke('update_account', { id: a.id, name: a.name, color: a.color, proxy: a.proxy, pinned: !a.pinned }).catch(alertErr),
   });
   if (i > 0) items.push({ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) });
   if (i < state.accounts.length - 1) items.push({ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) });
   items.push({ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) });
+  if (a.restart_needed) items.push({ item: 'Separator' }, { id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) });
   const menu = await Menu.new({ items });
   await menu.popup();
 }
@@ -646,11 +835,31 @@ function alertErr(e) {
     return;
   }
   if (overlayKind) {
-    const el = $('.err');
+    const el = $('#ov-body .err');
     if (el) { el.textContent = msg; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); return; }
   }
+  toast(msg);
   console.error(msg);
 }
+// an error with no sheet to show it in: a note at the bottom of what the rail shows now. A narrow rail has room
+// only for «Ошибка»: a click there opens the whole text
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('#toast');
+  t.innerHTML = `<span class="t-ic" aria-hidden="true">!</span><span class="t-msg">${esc(msg)}</span><span class="t-more" aria-hidden="true">Ошибка</span>`;
+  t.title = msg;
+  t.dataset.msg = msg;
+  t.hidden = false;
+  t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 8000);
+}
+$('#toast').onclick = () => {
+  const t = $('#toast');
+  clearTimeout(toastTimer);
+  t.hidden = true;
+  if (getComputedStyle(t.querySelector('.t-msg')).display === 'none' && !overlayKind) openOverlay('notice', { title: 'Не получилось', text: t.dataset.msg || '' });
+};
 
 function colorPicker(current) {
   return `<div class="colors">${COLORS.map((c, i) =>
@@ -671,7 +880,7 @@ const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2
 const SIZE_PATH = 'M9 4v3h5v12h3V7h5V4zm-6 8h3v7h3v-7h3V9H3z';
 const SCALES = [80, 90, 100, 110, 125, 150];
 // the rail views: value, button text, what it is
-const VIEWS = [['classic', 'Обычный', 'Плитки с именами, поиск по Ctrl+K'], ['list', 'Список', 'Широкий список с поиском и группами'], ['grid', 'Сетка', 'Аватары в два ряда, без прокрутки до ~34 аккаунтов']];
+const VIEWS = [['classic', 'Обычный', 'Плитки с именами, поиск по Ctrl+K'], ['list', 'Список', 'Широкий список с поиском и группами'], ['grid', 'Сетка', 'Аватары в два ряда, помещается вдвое больше аккаунтов']];
 const VIEW_PATH = 'M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h8v8h-8zm2 2v4h4v-4z';
 const GEAR_PATH = 'M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z';
 const REPORT_PATH = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM8 13h8v2H8zm0 4h8v2H8zm0-8h3v2H8z';
@@ -695,7 +904,7 @@ function wireColors(root) {
     };
   });
   const name = root.querySelector('#f-name');
-  if (name && ava) name.addEventListener('input', () => { if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
+  if (name && ava) name.addEventListener('input', () => { if (ava.classList.contains('img')) return; if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
 const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт';
@@ -721,11 +930,17 @@ function maskProxy(p) {
   const parts = rest.split(':');
   return parts.length === 4 ? `${scheme}${parts[0]}:${parts[1]} (с логином)` : String(p);
 }
+// the big avatar of an account sheet: its Gem Space picture when it has one, else its initials on its colour
+function heroAva(a, id) {
+  const st = `background:${esc(a.color)};color:${inkOn(a.color)}`;
+  return a.avatar ? `<span class="af-ava img"${id ? ` id="${id}"` : ''} style="${st}"><img src="${esc(a.avatar)}" alt="" draggable="false" data-ini="${esc(initials(a.name))}"></span>`
+    : `<span class="af-ava"${id ? ` id="${id}"` : ''} style="${st}">${esc(initials(a.name))}</span>`;
+}
 function accountForm(a) {
   const color = a ? a.color : COLORS[state.accounts.length % COLORS.length];
   return `<div class="acc-form">
     <div class="af-hero">
-      <span class="af-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${a ? esc(initials(a.name)) : PLUS_SVG}</span>
+      ${a ? heroAva({ ...a, color }, 'af-ava') : `<span class="af-ava" id="af-ava" style="background:${esc(color)};color:${inkOn(color)}">${PLUS_SVG}</span>`}
       <h1>${a ? esc(a.name) : 'Новый аккаунт'}</h1>
       <p>${a ? 'Название, цвет и прокси этого аккаунта' : 'Откроется веб-версия Gem Space&nbsp;— войдите так же, как в браузере.'}</p>
     </div>
@@ -823,9 +1038,18 @@ async function openOverlay(kind, a) {
     const f = document.activeElement;
     overlayOpener = f && f !== document.body && !$('#overlay').contains(f) ? f : null;
   }
+  // the sheet counts as open only once Rust has made room for it: a failed call leaves nothing half open
+  overlayOpening = kind;
+  try { await invoke('set_overlay', { open: true }); } catch (e) {
+    if (overlayOpening === kind) overlayOpening = null;
+    if (!overlayKind && !$('#overlay').hidden) { $('#overlay').hidden = true; $('#rail').inert = qsOpen; $('#panel').inert = qsOpen; }
+    console.error(e);
+    return;
+  }
+  if (overlayOpening !== kind) return; // another sheet was asked for meanwhile
+  overlayOpening = null;
   overlayKind = kind;
   saveOnDismiss = null;
-  await invoke('set_overlay', { open: true });
   $('#overlay').hidden = false;
   // the rail and the panel stay visible under the sheet but leave the Tab order
   $('#rail').inert = true; $('#panel').inert = true;
@@ -848,6 +1072,7 @@ async function openOverlay(kind, a) {
       </div>
       <button class="btn primary big" id="w-add">Добавить первый аккаунт</button>
       <button class="btn ghost" id="w-restore">Восстановить из резервной копии</button>
+      <div class="err" role="alert"></div>
       <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой&nbsp;же, как в&nbsp;браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
     </div>`;
     $('#w-add').onclick = () => openOverlay('add');
@@ -907,6 +1132,19 @@ async function openOverlay(kind, a) {
     };
     $('#f-ok').onclick = ok;
     $('#f-name').onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  } else if (kind === 'confirm') {
+    // a deletion asked once more: { icon, title, text, act }
+    $('#ov-title').textContent = '';
+    body.innerHTML = `<div class="acc-form">
+      <div class="af-hero"><span class="af-ava set-ava">${icon(a.icon || INFO_PATH)}</span><h1>${esc(a.title)}</h1>${a.text ? `<p>${esc(a.text)}</p>` : ''}</div>
+      <div class="err"></div>
+      <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
+      <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
+    $('#f-ok').onclick = async () => {
+      $('#f-ok').disabled = true;
+      await a.act();
+      closeOverlay();
+    };
   } else if (kind === 'add') {
     $('#ov-title').textContent = '';
     body.innerHTML = accountForm(null);
@@ -940,9 +1178,11 @@ async function openOverlay(kind, a) {
           const form = body.querySelector('.acc-form');
           form.querySelectorAll('input, .swatch').forEach((x) => { x.disabled = true; });
           form.querySelectorAll('.af-more summary').forEach((x) => { x.inert = true; });
-          $('.err').textContent = '';
-          $('.err').insertAdjacentHTML('beforebegin', `<div class="af-card af-note" role="status"><span class="af-ic">${icon(INFO_PATH)}</span>
-            <span>Сохранено. Новый прокси заработает после перезапуска: «Выйти» в меню значка в трее, затем откройте Hovi Space снова.</span></div>`);
+          const err = body.querySelector('.err');
+          err.textContent = '';
+          err.insertAdjacentHTML('beforebegin', `<div class="af-card af-note" role="status"><span class="af-ic">${icon(INFO_PATH)}</span>
+            <span>Сохранено. ${RESTART_TEXT}.</span><button type="button" class="btn small" id="f-restart">Перезапустить сейчас</button></div>`);
+          $('#f-restart').onclick = () => { $('#f-restart').disabled = true; invoke('restart_app').catch((e) => { $('#f-restart').disabled = false; alertErr(e); }); };
           $('#f-cancel').hidden = true;
           $('#f-ok').textContent = 'Готово';
           $('#f-ok').onclick = () => closeOverlay();
@@ -957,7 +1197,7 @@ async function openOverlay(kind, a) {
   } else if (kind === 'remove') {
     $('#ov-title').textContent = '';
     body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava" style="background:${esc(a.color)};color:${inkOn(a.color)}">${esc(initials(a.name))}</span>
+      <div class="af-hero">${heroAva(a)}
         <h1>Удалить аккаунт «${esc(String(a.name).replace(/«/g, '„').replace(/»/g, '“'))}»?</h1>
         <p>Аккаунт исчезнет из Hovi Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
       <div class="err"></div>
@@ -1014,7 +1254,7 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Память</div>
       <div class="af-card set-card">
-        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно неоткрытые аккаунты выгружаются из памяти')}
+        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
         <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
           <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
         ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
@@ -1066,12 +1306,21 @@ async function openOverlay(kind, a) {
       seg.querySelectorAll('button').forEach((btn) => {
         btn.onclick = () => {
           seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill();
-          if (seg.id === 's-view') $('#s-view-hint').textContent = VIEWS.find(([v]) => v === btn.dataset.v)[2];
+          if (seg.id === 's-view') { $('#s-view-hint').textContent = VIEWS.find(([v]) => v === btn.dataset.v)[2]; syncFind(); }
         };
       });
       segSync(); segArrows(seg);
       requestAnimationFrame(movePill);
     });
+    // the list view has its own search field over the accounts: the search button is not shown there
+    const syncFind = () => {
+      const list = ($('#s-view .on') || {}).dataset?.v === 'list';
+      const r = $('#s-find').closest('.set-row'); const sm = r.querySelector('small');
+      if (!sm.dataset.on) sm.dataset.on = sm.textContent;
+      r.classList.toggle('off', list); $('#s-find').disabled = list;
+      sm.textContent = list ? 'В виде «Список» поиск всегда над аккаунтами' : sm.dataset.on;
+    };
+    syncFind();
     const max = $('#s-max');
     const OFF_HINT = 'Работает при включённом спящем режиме';
     const syncMax = () => {
@@ -1138,6 +1387,10 @@ async function openOverlay(kind, a) {
         apply(await invoke('get_state'));
         await openOverlay('settings');
         $('#s-backup-res').textContent = res;
+        if (state.accounts.some((x) => x.restart_needed)) {
+          $('#s-backup-res').insertAdjacentHTML('afterend', '<button type="button" class="btn small s-restart" id="s-restart">Перезапустить сейчас</button>');
+          $('#s-restart').onclick = () => invoke('restart_app').catch(alertErr);
+        }
       } catch (e) { $('#s-backup-res').textContent = 'Не удалось восстановить: ' + (typeof e === 'string' ? e : (e && e.message) || e); }
     };
     $('#s-report').onclick = async () => {
@@ -1158,6 +1411,8 @@ async function openOverlay(kind, a) {
   }
   const cancel = $('#f-cancel');
   if (cancel) cancel.onclick = () => closeOverlay();
+  // a picture that fails to load leaves the initials
+  body.querySelectorAll('.af-ava.img img').forEach((im) => { im.onerror = () => { const p = im.parentNode; p.classList.remove('img'); p.textContent = im.dataset.ini; }; });
   focusSheet();
 }
 // the focus moves into the sheet: its first text field, else × (or the first button of the welcome page)
@@ -1177,9 +1432,9 @@ async function closeOverlay(restore = true) {
   ov.classList.add('closing');
   await wait(150);
   ov.classList.remove('closing');
-  if (overlayKind) return; // another sheet opened while this one faded out
+  if (overlayKind || overlayOpening) return; // another sheet opened while this one faded out
   ov.hidden = true;
-  $('#rail').inert = false; $('#panel').inert = false;
+  $('#rail').inert = qsOpen; $('#panel').inert = qsOpen;
   const back = overlayOpener; overlayOpener = null;
   if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
   else if (panelOpen) $('#p-q').focus({ preventScroll: true });
@@ -1188,7 +1443,7 @@ async function closeOverlay(restore = true) {
 
 // × and Esc: the settings sheet keeps what was changed (Отмена is the way to drop it)
 async function dismissOverlay() {
-  if (saveOnDismiss && !(await saveOnDismiss())) return;
+  if (saveOnDismiss && (await saveOnDismiss()) !== true) return; // false: kept open, or it went elsewhere itself
   closeOverlay();
 }
 $('#ov-close').onclick = () => dismissOverlay();
@@ -1212,11 +1467,18 @@ const toolMenu = (key, el, text) => async (e) => {
   ] });
   await toolMenuRef.popup();
 };
-$('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты»');
-$('#find').oncontextmenu = toolMenu('show_find', $('#find'), 'Скрыть кнопку поиска');
+$('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты» (вернуть: Настройки → Окно)');
+$('#find').oncontextmenu = toolMenu('show_find', $('#find'), 'Скрыть кнопку поиска (вернуть: Настройки → Окно)');
 $('#p-close').onclick = () => setPanel(false);
-$('#p-q').oninput = (e) => { chatQuery = e.target.value; $('#p-q-x').hidden = !chatQuery; chatSeen.clear(); renderFeed(); };
-function clearQuery() { $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
+// the search waits for a pause in typing: every letter would go through some thousands of chats
+let pqTimer = 0;
+$('#p-q').oninput = (e) => {
+  $('#p-q-x').hidden = !e.target.value;
+  clearTimeout(pqTimer);
+  const go = () => { chatQuery = $('#p-q').value; chatSeen.clear(); renderFeed(); };
+  if (e.target.value) pqTimer = setTimeout(go, 120); else go(); // an emptied field shows every chat at once
+};
+function clearQuery() { clearTimeout(pqTimer); $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
 $('#p-q-x').onclick = (e) => { e.preventDefault(); clearQuery(); };
 $('#feed-chips').addEventListener('wheel', (e) => {
   const c = e.currentTarget;
@@ -1224,6 +1486,65 @@ $('#feed-chips').addEventListener('wheel', (e) => {
   c.scrollLeft += e.deltaY; e.preventDefault();
 }, { passive: false });
 $('#feed-chips').addEventListener('scroll', () => chipsEdge(), { passive: true });
+// one listener each for the chips, the rows and the note under them, whatever was drawn since
+$('#feed-chips').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c) return;
+  if (feedTab !== 'all') feedFilter = c.dataset.a || null;
+  else {
+    if (c.dataset.k === 'all') { feedFilter = null; chatUnreadOnly = false; labelFilter = null; statusFilter = null; remindOnly = false; }
+    else if (c.dataset.k === 'unread') chatUnreadOnly = !chatUnreadOnly;
+    else if (c.dataset.k === 'remind') remindOnly = !remindOnly;
+    else if (c.dataset.s) statusFilter = statusFilter === c.dataset.s ? null : c.dataset.s;
+    else if (c.dataset.l) labelFilter = labelFilter === c.dataset.l ? null : c.dataset.l;
+    else feedFilter = feedFilter === c.dataset.a ? null : c.dataset.a;
+    chatSeen.clear();
+  }
+  renderFeed();
+  chipsEdge(true);
+});
+$('#feed-chips').addEventListener('contextmenu', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c || feedTab !== 'all') return;
+  if (c.dataset.l) { e.preventDefault(); labelMenu(c.dataset.l); } else if (c.dataset.s) { e.preventDefault(); statusMenu(c.dataset.s); }
+});
+$('#feed-list').addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-act]');
+  if (act) { if (act.dataset.act === 'q-reset') clearQuery(); else showAllChats(); return; }
+  const f = e.target.closest('.feed-row');
+  if (f) { try { await invoke('feed_open', { key: Number(f.dataset.key) }); } catch (err) { alertErr(err); } return; }
+  const r = e.target.closest('.gs-row');
+  if (!r) return;
+  selectedChat = r.dataset.a + '|' + r.dataset.n;
+  if (isDue(selectedChat)) setReminder(selectedChat, null); // the reminder did its job: the chat is open
+  $('#feed-list').querySelectorAll('.gs-row.selected').forEach((x) => { if (x !== r) x.classList.remove('selected'); });
+  r.classList.add('selected'); // the next redraw finds the row cache stale and writes the class again
+  try { await invoke('chat_open', { account: r.dataset.a, name: r.dataset.n }); } catch (err) { alertErr(err); }
+});
+$('#feed-list').addEventListener('contextmenu', (e) => {
+  const r = e.target.closest('.gs-row');
+  if (r) { e.preventDefault(); chatMenu(r.dataset.a, r.dataset.n); }
+});
+// a chat picture that does not load leaves the initials on the chat's colour (error does not bubble: captured)
+$('#feed-list').addEventListener('error', (e) => {
+  const im = e.target;
+  if (im.tagName !== 'IMG' || !im.parentNode || !im.parentNode.classList.contains('cav')) return;
+  const sp = im.parentNode; const row = sp.closest('.gs-row');
+  sp.classList.remove('img'); sp.style.background = chatColor(row ? row.dataset.n : ''); sp.textContent = im.dataset.i;
+}, true);
+$('#feed-note').addEventListener('click', (e) => {
+  const l = e.target.closest('.fn-link');
+  if (l) { invoke('switch_account', { id: l.dataset.id }).catch(alertErr); return; }
+  if (e.target.closest('.fn-x')) { rclickTipShown = true; try { localStorage.setItem('gs-tip-rclick', '1'); } catch (err) {} renderFeed(); }
+});
+// a press in the column holds pushes back until it is released (after its click), a text selection in the list
+// until it is gone
+$('#panel').addEventListener('pointerdown', () => { panelPress = true; }, true);
+const panelUp = () => { if (!panelPress) return; panelPress = false; setTimeout(releaseFeed, 0); };
+addEventListener('pointerup', panelUp, true);
+addEventListener('pointercancel', panelUp, true);
+addEventListener('blur', panelUp);
+document.addEventListener('selectionchange', () => { if (feedDirty) releaseFeed(); });
 // a chip reached with Tab comes out from under the right-edge fade
 $('#feed-chips').addEventListener('focusin', (e) => {
   const c = e.currentTarget; const t = e.target;
@@ -1249,11 +1570,12 @@ $('#p-tabs').querySelectorAll('button').forEach((b) => {
     segPill($('#p-tabs'));
     feedFilter = null; chatSeen.clear(); feedSeen.clear();
     $('#feed-chips').scrollLeft = 0;
+    feedSig = null;
     renderFeed();
+    chipsEdge(true);
   };
 });
 segArrows($('#p-tabs'));
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panelOpen && !overlayKind) setPanel(false); });
 
 // "Все чаты" opens as a column next to the rail; the account pages move right and stay visible.
 async function setPanel(open) {
@@ -1275,7 +1597,9 @@ async function setPanel(open) {
     $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x.dataset.t === feedTab); x.setAttribute('aria-selected', String(x.dataset.t === feedTab)); x.tabIndex = x.dataset.t === feedTab ? 0 : -1; });
     requestAnimationFrame(() => segPill($('#p-tabs')));
     chatSeen.clear(); feedSeen.clear();
+    feedSig = null;
     renderFeed();
+    chipsEdge(true);
   }
   renderRail();
   if (refocus) $('#feed').focus({ preventScroll: true });
@@ -1283,9 +1607,14 @@ async function setPanel(open) {
   if (open && feedTab === 'all') $('#p-q').focus();
 }
 
+// one Esc for everything, the topmost first: Ctrl+K, then a sheet, then «Все чаты»
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && qsOpen) { closeSearch(); return; }
-  if (e.key === 'Escape' && overlayKind && overlayKind !== 'welcome') { dismissOverlay(); return; }
+  if (e.key === 'Escape') {
+    if (qsOpen) closeSearch();
+    else if (overlayKind || overlayOpening) { if (overlayKind && overlayKind !== 'welcome') dismissOverlay(); }
+    else if (panelOpen) setPanel(false);
+    return;
+  }
   // F12 / Ctrl+Shift+I here too open the developer tools of the open account's page, not of this rail
   if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyI')) { e.preventDefault(); invoke('hotkey', { key: 'devtools' }); return; }
   if (!e.ctrlKey || e.altKey) return;
@@ -1295,7 +1624,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Tab') key = e.shiftKey ? 'prev' : 'next';
   if (key && !overlayKind) { e.preventDefault(); invoke('hotkey', { key }); }
 });
-window.addEventListener('resize', () => { if (panelOpen) chipsEdge(true); const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
+window.addEventListener('resize', () => { if (panelOpen) chipsEdge(); const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
 // the bar follows its tile while the account list scrolls, without the slide animation
 $('#tiles').addEventListener('scroll', () => {
   const t = $('#tiles'); t.classList.toggle('at-end', t.scrollTop + t.clientHeight >= t.scrollHeight - 2);
@@ -1308,6 +1637,12 @@ window.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) 
 let lastView = null;
 let lastActive = null;
 function apply(s) {
+  // get_state's answer: every chat picture, for a rail that just loaded (or a backup that came in)
+  if (s.avatars) {
+    for (const k in s.avatars) avaCache.set(k, s.avatars[k]);
+    delete s.avatars;
+    feedSig = null;
+  }
   state = s;
   const view = railView();
   if (lastView && view !== lastView && motionOk()) {
@@ -1323,8 +1658,24 @@ function apply(s) {
   renderRail();
   // the search window is not redrawn on every state push (they come every few seconds): only its counter
   if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
-  if (panelOpen) renderFeed();
-  if (!state.accounts.length && overlayKind !== 'add' && overlayKind !== 'welcome') openOverlay('welcome');
+  if (panelOpen) renderFeed(true);
+  if (typeof remindSchedule === 'function') remindSchedule();
+  const sheet = overlayKind || overlayOpening;
+  if (!state.accounts.length && sheet !== 'add' && sheet !== 'welcome') openOverlay('welcome');
+}
+// state pushes come in bursts (every account's chat list, counters, the feed): only the newest is drawn, once
+// per frame; the timer covers a hidden window, which has no frames
+let pushed = null, pushRaf = 0, pushTimer = 0;
+function flushPush() {
+  cancelAnimationFrame(pushRaf); clearTimeout(pushTimer); pushRaf = pushTimer = 0;
+  const s = pushed; pushed = null;
+  if (s) apply(s);
+}
+function queuePush(s) {
+  pushed = s;
+  if (pushTimer) return;
+  pushRaf = requestAnimationFrame(flushPush);
+  pushTimer = setTimeout(flushPush, 250);
 }
 
 
@@ -1361,12 +1712,14 @@ function filterTiles() {
   const list = railView() === 'list';
   const q = list ? $('#acc-q').value : '';
   let shownN = 0;
+  const byId = new Map([...tiles.querySelectorAll('.tile:not([data-leaving])')].map((t) => [t.dataset.id, t]));
   state.accounts.forEach((a) => {
-    const t = tiles.querySelector(`.tile[data-id="${CSS.escape(a.id)}"]`);
+    const t = byId.get(a.id);
     if (!t) return;
     const ok = !list || (!!(!q.trim() || findIn(a.name, q)) && accTest[accFilter](a));
     const lbl = t.querySelector('.lbl');
-    lbl.innerHTML = list && q.trim() ? accHl(a.name, findIn(a.name, q)) : esc(a.name);
+    const h = list && q.trim() ? accHl(a.name, findIn(a.name, q)) : esc(a.name);
+    if (lbl._h !== h) { lbl.innerHTML = h; lbl._h = h; }
     if (t.classList.contains('filtered') === ok) {
       t.classList.toggle('filtered', !ok);
       if (ok && motionOk()) t.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
@@ -1380,7 +1733,10 @@ function filterTiles() {
     h.classList.toggle('filtered', !any);
   });
   const none = $('#acc-none');
-  if (none) none.hidden = !list || shownN > 0 || !state.accounts.length;
+  if (none) {
+    none.hidden = !list || shownN > 0 || !state.accounts.length;
+    if (!none.hidden) none.textContent = q.trim() ? 'Такого аккаунта нет' : accFilter === 'new' ? 'Новых сообщений нет ни в одном аккаунте' : accFilter === 'sleep' ? 'Спящих аккаунтов нет' : 'Такого аккаунта нет';
+  }
   if (list) syncAccChips();
 }
 function refilter() {
@@ -1438,15 +1794,17 @@ function renderSearch() {
   $('#qs-recent').hidden = !!q.trim() || !rec.length;
   $('#qs-rec').innerHTML = rec.map((a) => `<button type="button" data-id="${esc(a.id)}" title="${esc(a.name)}">${avaHtml(a, 40)}<span>${esc(a.name)}</span></button>`).join('');
   const sub = (a) => a.id === state.active ? '<span class="cur">открыт сейчас</span>'
-    : a.unread ? `<span class="u">Непрочитанных: ${a.unread}</span>` : a.awake ? 'загружен' : `<span class="sl">${MOON_SVG} спит, откроется по клику</span>`;
-  $('#qs-list').innerHTML = res.length ? res.map((r, k) => `<li role="option" data-id="${esc(r.a.id)}" aria-selected="${k === qsSel}" class="${k === qsSel ? 'sel' : ''} ${r.a.awake ? '' : 'sleep'}">${avaHtml(r.a, 38)}
+    : a.unread ? `<span class="u">Непрочитанных: ${a.unread}</span>` : a.crashed ? '<span class="u">страница падала, откроется по клику</span>'
+    : a.awake ? 'загружен' : `<span class="sl">${MOON_SVG} спит, откроется по клику</span>`;
+  $('#qs-h').hidden = !res.length;
+  $('#qs-list').innerHTML = res.length ? res.map((r, k) => `<li role="option" id="qs-o${k}" data-id="${esc(r.a.id)}" aria-selected="${k === qsSel}" class="${k === qsSel ? 'sel' : ''} ${r.a.awake ? '' : 'sleep'}">${avaHtml(r.a, 38)}
       <span class="t"><span class="n">${accHl(r.a.name, r.m)}</span><span class="s">${sub(r.a)}</span></span>
       ${r.a.unread ? `<span class="b">${r.a.unread > 99 ? '99+' : r.a.unread}</span>` : ''}${k === qsSel ? '<kbd>Enter</kbd>' : ''}</li>`).join('')
     : '<li class="none">Такого аккаунта нет</li>';
   // a picture that fails to load leaves the initials, as on the tiles
   $('#qs').querySelectorAll('.ava.img img').forEach((im) => { im.onerror = () => { const p = im.parentNode; p.classList.remove('img'); p.textContent = im.dataset.ini; }; });
   const sel = $('#qs-list li.sel');
-  if (sel) sel.scrollIntoView({ block: 'nearest' });
+  if (sel) { sel.scrollIntoView({ block: 'nearest' }); $('#qs-q').setAttribute('aria-activedescendant', sel.id); } else $('#qs-q').removeAttribute('aria-activedescendant');
 }
 // moves the highlight without redrawing the list (no avatar reloads while the mouse moves over it)
 function qsSelect(k) {
@@ -1462,6 +1820,12 @@ function qsSelect(k) {
     if (!on && kbd) kbd.remove();
   });
   rows[qsSel].scrollIntoView({ block: 'nearest' });
+  $('#qs-q').setAttribute('aria-activedescendant', rows[qsSel].id);
+}
+// where the window grows from: the search button, or near the corner when the button is not shown
+function findRect() {
+  const w = $('#qs').getBoundingClientRect(); const f = $('#find');
+  return f.hidden || !f.getClientRects().length ? { left: w.left - 12, top: w.top - 8 } : f.getBoundingClientRect();
 }
 async function openSearch() {
   if (railView() === 'list') { $('#acc-q').focus(); $('#acc-q').select(); return; }
@@ -1473,10 +1837,12 @@ async function openSearch() {
   try { await invoke('set_search', { open: true }); } catch (e) { console.error(e); }
   $('#qs-wrap').hidden = false;
   $('#find').classList.add('active');
-  moveIndicator();
+  // the rail and «Все чаты» stay visible behind the window but are out of reach until it closes
+  $('#rail').inert = true; $('#panel').inert = true;
+  renderRail();
   if (motionOk()) {
     // the window grows out of the search button, the page behind fades
-    const w = $('#qs').getBoundingClientRect(), f = $('#find').hidden ? { left: w.left - 12, top: w.top - 8 } : $('#find').getBoundingClientRect();
+    const w = $('#qs').getBoundingClientRect(), f = findRect();
     $('#qs').animate([{ opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
     $('#qs-back').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
   }
@@ -1487,7 +1853,7 @@ async function closeSearch(then) {
   if (!qsOpen || qsBusy) return;
   qsBusy = true;
   if (motionOk()) {
-    const w = $('#qs').getBoundingClientRect(), f = $('#find').hidden ? { left: w.left - 12, top: w.top - 8 } : $('#find').getBoundingClientRect();
+    const w = $('#qs').getBoundingClientRect(), f = findRect();
     $('#qs-back').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in', fill: 'forwards' });
     await $('#qs').animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }], { duration: 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.catch(() => {});
   }
@@ -1496,6 +1862,8 @@ async function closeSearch(then) {
   $('#qs-back').getAnimations().forEach((x) => x.cancel());
   $('#find').classList.remove('active');
   qsOpen = false;
+  $('#rail').inert = !!overlayKind; $('#panel').inert = !!overlayKind;
+  renderRail();
   if (then) then();
   else { try { await invoke('set_search', { open: false }); } catch (e) { console.error(e); } }
   qsBusy = false;
@@ -1511,6 +1879,7 @@ function pickSearch(id) {
 }
 $('#find').onclick = () => (qsOpen ? closeSearch() : openSearch());
 $('#qs-back').onclick = () => closeSearch();
+$('#qs-wrap').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSearch(); }); // over the rail
 $('#qs-q').addEventListener('input', () => { qsSel = 0; renderSearch(); });
 $('#qs-q').addEventListener('keydown', (e) => {
   const n = $('#qs-list').querySelectorAll('li[data-id]').length;
@@ -1531,12 +1900,14 @@ listen('search', () => openSearch());
 // grid view: the rail's width (dragged by its right edge) sets the avatar size, two columns always
 const GRID_MIN = 76, GRID_MAX = 240;
 let gripping = false;
+let gridG = 30; // the avatar size of the grid view now
 function gridSize(w) {
   w = Math.max(GRID_MIN, Math.min(GRID_MAX, Math.round(Number(w) || GRID_MIN)));
   const gap = Math.max(8, Math.round(w / 10));
-  const g = Math.floor((w - gap - 2 * Math.max(4, gap * .6)) / 2); // room for the badges at the sides
+  const g = Math.floor((w - gap - 2 * Math.max(6, gap * .6)) / 2); // room for the badges at the sides
+  gridG = g;
   const b = document.body.style;
-  b.setProperty('--rw', w + 'px'); b.setProperty('--g', g + 'px'); b.setProperty('--gap', gap + 'px');
+  if (b.getPropertyValue('--rw') !== w + 'px') { b.setProperty('--rw', w + 'px'); b.setProperty('--g', g + 'px'); b.setProperty('--gap', gap + 'px'); }
   return w;
 }
 $('#grip').addEventListener('pointerdown', (e) => {
@@ -1547,32 +1918,37 @@ $('#grip').addEventListener('pointerdown', (e) => {
   gripping = true;
   document.body.classList.add('resizing');
   const x0 = e.clientX, w0 = $('#rail').getBoundingClientRect().width;
-  let w = w0, raf = 0;
+  let w = w0, raf = 0, done = false;
   const send = (done) => invoke('rail_resize', { width: w, done }).catch((err) => console.error(err));
   const move = (ev) => {
     w = gridSize(w0 + ev.clientX - x0);
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; send(false); });
     moveIndicator();
   };
+  // pointerup, pointercancel or a capture lost some other way: whichever comes first ends it
   const up = () => {
+    if (done) return;
+    done = true;
     grip.removeEventListener('pointermove', move);
     grip.removeEventListener('pointerup', up);
     grip.removeEventListener('pointercancel', up);
+    grip.removeEventListener('lostpointercapture', up);
     cancelAnimationFrame(raf);
     gripping = false;
     document.body.classList.remove('resizing');
     state.settings = { ...state.settings, grid_width: w };
     send(true);
-    const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1);
+    renderRail(); // the badges follow the new avatar size
   };
   grip.addEventListener('pointermove', move);
   grip.addEventListener('pointerup', up);
   grip.addEventListener('pointercancel', up);
+  grip.addEventListener('lostpointercapture', up);
 });
 // double click on the edge: back to the narrowest
 $('#grip').addEventListener('dblclick', () => { gridSize(GRID_MIN); state.settings = { ...state.settings, grid_width: GRID_MIN }; invoke('rail_resize', { width: GRID_MIN, done: true }).catch(() => {}); });
 
-listen('state', (e) => apply(e.payload));
+const listening = [listen('state', (e) => queuePush(e.payload)), listen('avatars', (e) => gotAvatars(e.payload))];
 listen('update-progress', (e) => {
   const bar = $('.progress span');
   if (!bar) return;
@@ -1580,4 +1956,5 @@ listen('update-progress', (e) => {
   bar.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : '50%';
   if (total && done >= total) $('#f-ok').textContent = 'Устанавливается…';
 });
-invoke('get_state').then(apply).catch((e) => console.error(e));
+// asked once both listen: a chat picture sent before that is in the answer, every one after it comes as an event
+Promise.all(listening).then(() => invoke('get_state')).then(apply).catch((e) => console.error(e));

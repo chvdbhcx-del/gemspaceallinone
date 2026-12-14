@@ -74,18 +74,22 @@ const ACC_PREFIX: &str = "acc-";
 
 /// Injected into every account webview before the page's own scripts. It reroutes the page's web
 /// notifications to Hovi Space (so they carry the account name), forwards account hotkeys and reads the
-/// chat list the page shows for "Все чаты" (shared/chats.js). It types only when the user asks: a broadcast
-/// (`__gemspaceSend`) or a template put into the message field without sending (`__gemspaceInsert`).
+/// chat list the page shows for "Все чаты" (shared/chats.js). It sends or types only when the user asks: a
+/// broadcast (`__hoviSendBg`, `__gemspaceSend`) or a template put into the message field without sending
+/// (`__gemspaceInsert`).
+/// Each file runs in its own try, so one that fails does not take the others with it.
 const INJECT_JS: &str = concat!(
+    "try {\n",
     include_str!("inject.js"),
-    "\n",
+    "\n} catch (e) { console.error('Hovi Space: inject.js', e); }\ntry {\n",
     include_str!("../../shared/chats.js"),
-    "\n",
+    "\n} catch (e) { console.error('Hovi Space: chats.js', e); }\ntry {\n",
     include_str!("../../shared/crm.js"),
-    "\n",
+    "\n} catch (e) { console.error('Hovi Space: crm.js', e); }\ntry {\n",
     include_str!("../../shared/forward.js"),
-    "\n",
-    include_str!("../../shared/motion.js")
+    "\n} catch (e) { console.error('Hovi Space: forward.js', e); }\ntry {\n",
+    include_str!("../../shared/motion.js"),
+    "\n} catch (e) { console.error('Hovi Space: motion.js', e); }\n"
 );
 
 #[derive(Default)]
@@ -105,14 +109,21 @@ pub(crate) struct Live {
     feed: Feed,
     /// a newer version found by the updater (update.rs)
     pub(crate) update: Option<update::UpdateView>,
-    /// the chat list each awake account's page shows, for "Все чаты"
+    /// the chat list each awake account's page shows, for "Все чаты"; a row's avatar is a key of `avatars`
     chats: HashMap<String, Vec<ChatRow>>,
+    /// the chat pictures of those lists by avatar_key: each goes to the rail once, not in every state push
+    avatars: HashMap<String, String>,
+    /// the keys whose picture the rail has got since its last get_state
+    avatars_sent: HashSet<String>,
     /// accounts whose Gem Space page has finished loading (a broadcast waits for it after waking one)
     loaded: HashSet<String>,
     /// reminders already announced: chat -> the time they were set for (a moved reminder is announced again)
     told: BTreeMap<String, i64>,
-    /// broadcast messages and templates waiting for their page's answer: token -> (account, reply)
+    /// broadcast messages and templates waiting for their page's answer: token -> (account, reply); reserved
+    /// before the account is opened (see Reserved)
     waiters: HashMap<String, (String, tokio::sync::oneshot::Sender<(bool, String)>)>,
+    /// broadcast messages whose page answered too late: token -> account. A late "sent" still counts.
+    late: HashMap<String, String>,
     /// sign-in report: what the pages of not yet signed-in accounts load and how it ends (see diag())
     diag: std::collections::VecDeque<String>,
     /// what each account's page was last given for Gem Space's own menus (shared/crm.js), to send only changes
@@ -126,12 +137,25 @@ pub(crate) struct Live {
     migrating: HashSet<String>,
     /// sleeping accounts woken for a short visit by the patrol: account -> when, and whether its chat list came
     patrol: HashMap<String, (std::time::Instant, bool)>,
-    /// when the patrol last visited each account, and the unread count it found then
+    /// when the patrol last visited each account (or it fell asleep), and the unread count it had then
     patrol_seen: HashMap<String, (std::time::Instant, u32)>,
-    /// when each account sent its broadcast and forwarded messages of the last hour (ms), for the hourly limit
-    sent_at: HashMap<String, Vec<i64>>,
-    /// accounts whose page is forwarding a message right now (shared/forward.js): they are never put to sleep
-    busy: HashSet<String>,
+    /// patrol visits in a row without a chat list (signed out): from 2 on, the account is visited less often
+    patrol_empty: HashMap<String, u32>,
+    /// the patrol stopped for memory (from PATROL_MEMORY) and starts again only below PATROL_RESUME
+    patrol_paused: bool,
+    /// accounts whose page is forwarding a message (shared/forward.js), since when: never put to sleep, see
+    /// keeps_awake
+    busy: HashMap<String, std::time::Instant>,
+    /// the account the user asked to open last (switch_to): an earlier request still loading does not win
+    opening: Option<String>,
+    /// accounts whose page has sent its chat list since it started loading (see the title handler)
+    chats_seen: HashSet<String>,
+    /// accounts whose page is not on Gem Space (see is_gem): they get no permissions, data or scripts
+    off_gem: HashSet<String>,
+    /// accounts whose new proxy applies only after a restart of Hovi Space (the rail offers it)
+    restart_needed: HashSet<String>,
+    /// accounts put to sleep because their page failed again and again; until they are opened again
+    crashed: HashSet<String>,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -147,9 +171,66 @@ fn diag(app: &AppHandle, id: &str, line: &str) {
     }
 }
 
-/// An address without its query and fragment (they may carry sign-in tokens).
+/// An address for the sign-in report: without its query and fragment (they may carry sign-in tokens), and
+/// with ids in its path masked (long tokens, runs of 6 or more digits).
 fn bare_url(url: &tauri::Url) -> String {
-    format!("{}{}", url.origin().ascii_serialization(), url.path())
+    let path: Vec<String> = url.path().split('/').map(mask_id).collect();
+    format!("{}{}", url.origin().ascii_serialization(), path.join("/"))
+}
+
+fn mask_id(part: &str) -> String {
+    if part.chars().count() >= 16 && part.chars().any(|c| c.is_ascii_digit()) {
+        return "…".into();
+    }
+    let (mut out, mut digits) = (String::new(), String::new());
+    for c in part.chars().chain(std::iter::once('/')) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        out.push_str(if digits.len() >= 6 { "…" } else { &digits });
+        digits.clear();
+        if c != '/' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Gem Space's own pages: https on gemspace.com or one of its subdomains.
+fn is_gem(url: &tauri::Url) -> bool {
+    url.scheme() == "https" && url.host_str().is_some_and(|h| h == "gemspace.com" || h.ends_with(".gemspace.com"))
+}
+
+/// Where an account's page may go: Gem Space, or a file Gem Space made in the page (blob:, a download).
+fn gem_navigation(url: &tauri::Url) -> bool {
+    is_gem(url) || (url.scheme() == "blob" && tauri::Url::parse(url.path()).is_ok_and(|u| is_gem(&u)))
+}
+
+/// The account's page is on Gem Space (it may then be given data and scripts, see Live::off_gem).
+fn on_gem(app: &AppHandle, id: &str) -> bool {
+    !app.state::<AppState>().live.lock().unwrap().off_gem.contains(id)
+}
+
+/// A forward the page announced (acc_meta busy) keeps its account awake at most this long without news.
+const BUSY_MAX: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The account's page is doing something for the user: a forward, or a broadcast message or template waiting
+/// for its answer (reserved even before the account is opened).
+fn keeps_awake(live: &Live, id: &str) -> bool {
+    live.busy.get(id).is_some_and(|t| t.elapsed() < BUSY_MAX) || live.waiters.values().any(|(a, _)| a == id)
+}
+
+/// The account may be put to sleep: neither the open one nor pinned nor busy (keeps_awake).
+fn sleepable(store: &Store, live: &Live, id: &str) -> bool {
+    store.active.as_deref() != Some(id) && !store.accounts.iter().any(|a| a.id == id && a.pinned) && !keeps_awake(live, id)
+}
+
+/// Held while deciding to wake an account or put it to sleep and doing it (switching, the patrol, the memory
+/// guard, the sleep limit), so none of them closes an account another one has just opened. Taken before the
+/// store and live locks and never while holding them; never on the main thread (creating a webview waits for it).
+fn lifecycle(app: &AppHandle) -> std::sync::MutexGuard<'_, ()> {
+    app.state::<AppState>().inner().lifecycle.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// One row of an account's chat list, as its page shows it (shared/chats.js).
@@ -167,21 +248,71 @@ struct ChatRow {
 }
 
 impl ChatRow {
-    /// Keeps what the page sends to sane sizes; an avatar must be an https URL.
+    /// Keeps what the page sends to sane sizes; an avatar must be a small picture made in the page (a data URL,
+    /// never an address the rail would load).
     fn clean(mut self) -> ChatRow {
         self.name = self.name.chars().take(80).collect();
         self.time = self.time.chars().take(16).collect();
         self.preview = self.preview.chars().take(160).collect();
-        if !self.avatar.starts_with("https://") || self.avatar.len() > 500 {
+        if !store::is_data_image(&self.avatar, 16_000) {
             self.avatar.clear();
         }
         self
     }
 }
 
+/// The short name a chat picture goes by in the state ("h:" and 16 hex digits of its hash).
+fn avatar_key(data: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut h);
+    format!("h:{:016x}", h.finish())
+}
+
+/// Puts the key of each row's picture in its place; returns the pictures by key.
+fn take_avatars(rows: &mut [ChatRow]) -> Vec<(String, String)> {
+    rows.iter_mut()
+        .filter(|c| !c.avatar.is_empty())
+        .map(|c| {
+            let data = std::mem::take(&mut c.avatar);
+            c.avatar = avatar_key(&data);
+            (c.avatar.clone(), data)
+        })
+        .collect()
+}
+
+/// Forgets the pictures no chat list shows any more.
+fn prune_avatars(live: &mut Live) {
+    let Live { chats, avatars, .. } = live;
+    let used: HashSet<&str> = chats.values().flatten().map(|c| c.avatar.as_str()).collect();
+    avatars.retain(|k, _| used.contains(k.as_str()));
+}
+
+/// The pictures the rail has not got yet, and the keys it can forget; from now on it counts as having them.
+fn avatars_news(live: &mut Live) -> (HashMap<String, String>, Vec<String>) {
+    let Live { avatars, avatars_sent, .. } = live;
+    let drop: Vec<String> = avatars_sent.iter().filter(|k| !avatars.contains_key(*k)).cloned().collect();
+    for k in &drop {
+        avatars_sent.remove(k);
+    }
+    let add: HashMap<String, String> =
+        avatars.iter().filter(|(k, _)| !avatars_sent.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    avatars_sent.extend(add.keys().cloned());
+    (add, drop)
+}
+
+/// The "avatars" event of the rail: chat pictures by key, and the keys no row shows any more.
+#[derive(Serialize, Clone)]
+struct AvatarsView {
+    add: HashMap<String, String>,
+    drop: Vec<String>,
+}
+
 pub(crate) struct AppState {
     store: Mutex<Store>,
     pub(crate) live: Mutex<Live>,
+    /// see lifecycle()
+    lifecycle: Mutex<()>,
 }
 
 #[derive(Serialize, Clone)]
@@ -191,6 +322,10 @@ struct AccountView {
     unread: u32,
     attention: bool,
     awake: bool,
+    /// its new proxy applies after a restart of Hovi Space
+    restart_needed: bool,
+    /// put to sleep because its page failed again and again
+    crashed: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -211,6 +346,9 @@ struct StateView {
     sent_today: BTreeMap<String, u32>,
     update: Option<update::UpdateView>,
     version: String,
+    /// every chat picture by key: only in get_state's answer (a rail that just loaded has none)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatars: Option<HashMap<String, String>>,
 }
 
 fn label_of(id: &str) -> String {
@@ -227,7 +365,7 @@ fn main_window(app: &AppHandle) -> Option<Window> {
 
 fn snapshot(app: &AppHandle) -> StateView {
     let st = app.state::<AppState>();
-    let store = st.store.lock().unwrap().clone();
+    let store = st.store.lock().unwrap();
     let live = st.live.lock().unwrap();
     let mut total = 0;
     let accounts = store
@@ -241,6 +379,8 @@ fn snapshot(app: &AppHandle) -> StateView {
                 unread,
                 attention: live.attention.contains(&a.id),
                 awake: live.lru.contains(&a.id),
+                restart_needed: live.restart_needed.contains(&a.id),
+                crashed: live.crashed.contains(&a.id),
             }
         })
         .collect();
@@ -258,6 +398,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
         update: live.update.clone(),
         version: app.package_info().version.to_string(),
+        avatars: None,
     }
 }
 
@@ -281,6 +422,11 @@ pub(crate) fn publish(app: &AppHandle) {
 
 /// Pushes the state to the rail and refreshes the window title and the tray tooltip.
 fn publish_now(app: &AppHandle) {
+    // new chat pictures first, so the state that names them finds them at the rail
+    let (add, drop) = avatars_news(&mut app.state::<AppState>().live.lock().unwrap());
+    if !add.is_empty() || !drop.is_empty() {
+        let _ = app.emit_to(RAIL, "avatars", AvatarsView { add, drop });
+    }
     let view = snapshot(app);
     let _ = app.emit_to(RAIL, "state", &view);
     push_meta(app);
@@ -300,7 +446,7 @@ fn publish_now(app: &AppHandle) {
 
 fn save(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let store = st.store.lock().unwrap();
+    let mut store = st.store.lock().unwrap();
     if let Err(e) = store.save(app) {
         eprintln!("gemspace: cannot save state: {e}");
     }
@@ -332,16 +478,17 @@ fn layout(app: &AppHandle) {
             } else {
                 let _ = wv.hide();
             }
-            // a hidden account keeps running (messages, notifications) but gives back what memory it can
+            // a hidden account keeps running (messages, notifications) but gives back what memory it can.
+            // Behind the search window or a sheet of the rail the open account keeps its memory: trimming it
+            // and paging it back in when the window closes is what froze the app for a moment.
+            let normal = visible || ((search || overlay) && is_active);
             let changed = {
                 let mut live = st.live.lock().unwrap();
-                // behind the search window the open account keeps its memory: trimming it and paging it
-                // back in when the window closes is what froze the app for a moment
-                if visible || (search && is_active) { live.low_mem.remove(id) } else { live.low_mem.insert(id.to_string()) }
+                if normal { live.low_mem.remove(id) } else { live.low_mem.insert(id.to_string()) }
             };
             if changed {
                 #[cfg(windows)]
-                memory_target(&wv, !(visible || (search && is_active)));
+                memory_target(&wv, !normal);
             }
         }
     }
@@ -423,8 +570,9 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
                     let mut live = st.live.lock().unwrap();
                     let before = live.unread.insert(id.to_string(), n);
                     // everything read in Gem Space: the account's messages leave the feed. Only on a
-                    // drop to zero, so a page whose title shows no count never empties the feed.
-                    if n == 0 && before.unwrap_or(0) > 0 {
+                    // drop to zero, so a page whose title shows no count never empties the feed, and only
+                    // once the page has loaded and shown its chat list: a waking page starts without a count.
+                    if n == 0 && before.unwrap_or(0) > 0 && live.loaded.contains(id) && live.chats_seen.contains(id) {
                         live.feed.clear(Some(id));
                     }
                     before != Some(n)
@@ -435,8 +583,14 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             }
         })
         .on_navigation(move |url| {
-            diag(&app_nav, &id_nav, &format!("navigate {}", bare_url(url)));
-            true
+            // only Gem Space's own pages open inside an account; any other address goes to the system browser
+            if gem_navigation(url) {
+                diag(&app_nav, &id_nav, &format!("navigate {}", bare_url(url)));
+                return true;
+            }
+            diag(&app_nav, &id_nav, &format!("navigation blocked, opened in the browser: {}", bare_url(url)));
+            open_external(&app_nav, url.as_str());
+            false
         })
         .on_new_window(move |url, _features| {
             let keys: Vec<String> = url.query_pairs().map(|(k, _)| k.into_owned()).collect();
@@ -449,12 +603,21 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             let finished = payload.event() == PageLoadEvent::Finished;
             diag(&app_load, &id_load, &format!("page {} {}", if finished { "loaded" } else { "loading" }, bare_url(payload.url())));
             {
+                let gem = is_gem(payload.url());
                 let st = app_load.state::<AppState>();
                 let mut live = st.live.lock().unwrap();
-                if finished && payload.url().host_str().is_some_and(|h| h == "gemspace.com" || h.ends_with(".gemspace.com")) {
+                if gem {
+                    live.off_gem.remove(&id_load);
+                } else {
+                    live.off_gem.insert(id_load.clone());
+                }
+                if finished && gem {
                     live.loaded.insert(id_load.clone());
                 } else if !finished {
+                    // a new page: no forward runs in it yet, and its chat list is still to come
                     live.loaded.remove(&id_load);
+                    live.chats_seen.remove(&id_load);
+                    live.busy.remove(&id_load);
                 }
             }
             if finished {
@@ -462,7 +625,12 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             }
         })
         .on_permission_request(move |_wv, kind| {
-            diag(&app_perm, &id_perm, &format!("permission {kind:?}"));
+            // a page that is not Gem Space's gets nothing (on_navigation keeps them out; this is to be sure)
+            let off = app_perm.state::<AppState>().live.lock().unwrap().off_gem.contains(&id_perm);
+            diag(&app_perm, &id_perm, &format!("permission {kind:?}{}", if off { " denied: not Gem Space" } else { "" }));
+            if off {
+                return PermissionResponse::Deny;
+            }
             match kind {
                 // calls; notifications as in a browser where they were allowed (Gem Space's sign-in may
                 // ask for them). Once signed in, inject.js reroutes the page's notifications to Hovi Space.
@@ -607,7 +775,9 @@ enum Recovery {
 const FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(180);
 const MAX_FAILURES: usize = 3;
 
-fn recovery_for(kind: i32, recent_failures: usize) -> Recovery {
+/// `short_of_memory`: memory use is high and the account is not the open one, so its page sleeps instead of
+/// loading again.
+fn recovery_for(kind: i32, recent_failures: usize, short_of_memory: bool) -> Recovery {
     // COREWEBVIEW2_PROCESS_FAILED_KIND: 0 browser exited, 1 render exited, 2 render unresponsive,
     // 3 frame render exited, 4 utility, 5 sandbox helper, 6 gpu, 7 ppapi plugin, 8 ppapi broker, 9 unknown
     let base = match kind {
@@ -615,7 +785,7 @@ fn recovery_for(kind: i32, recent_failures: usize) -> Recovery {
         1 | 2 => Recovery::Reload,
         _ => return Recovery::Nothing,
     };
-    if recent_failures > MAX_FAILURES { Recovery::Sleep } else { base }
+    if recent_failures > MAX_FAILURES || (short_of_memory && base == Recovery::Reload) { Recovery::Sleep } else { base }
 }
 
 /// Without this a crashed or hung account page stays white or frozen until the user restarts Hovi Space;
@@ -643,7 +813,11 @@ fn watch_process_failures(app: &AppHandle, wv: &Webview, id: &str) {
                 }
                 list.len()
             };
-            let what = recovery_for(kind.0, recent);
+            let short = memory_load().is_some_and(|m| m >= MEMORY_HIGH)
+                && app.state::<AppState>().store.lock().unwrap().active.as_deref() != Some(id.as_str());
+            let what = recovery_for(kind.0, recent, short);
+            // the rail tells why it sleeps (AccountView::crashed) until it is opened again
+            let crashed = what == Recovery::Sleep && recent > MAX_FAILURES;
             diag(&app, &id, &format!("page process failed (kind {}): {what:?}", kind.0));
             match what {
                 Recovery::Nothing => {}
@@ -658,7 +832,13 @@ fn watch_process_failures(app: &AppHandle, wv: &Webview, id: &str) {
                     // a webview is closed and created off the main thread (this handler runs on it)
                     let (app, id) = (app.clone(), id.clone());
                     std::thread::spawn(move || {
-                        sleep(&app, &id);
+                        {
+                            let _life = lifecycle(&app);
+                            sleep(&app, &id);
+                        }
+                        if crashed {
+                            app.state::<AppState>().live.lock().unwrap().crashed.insert(id.clone());
+                        }
                         let active = app.state::<AppState>().store.lock().unwrap().active.clone();
                         if what == Recovery::Restart && active.as_deref() == Some(id.as_str()) {
                             let _ = switch_to(&app, &id);
@@ -695,34 +875,32 @@ fn memory_load() -> Option<u32> {
 const MEMORY_HIGH: u32 = 88;
 
 /// Guards the computer against running out of memory with many awake accounts (even with the sleep mode
-/// off): while memory use is high, the least recently opened account that is neither open nor pinned
-/// sleeps. A sleeping account loads again when it is opened.
+/// off), checked every 5 seconds: while memory use is high, the patrol's visits end first, then at each check
+/// the least recently opened account that may sleep (see sleepable) sleeps. A sleeping account loads again
+/// when it is opened.
 fn memory_guard(app: &AppHandle) {
     let Some(load) = memory_load() else { return };
     if load < MEMORY_HIGH {
         return;
     }
+    let _life = lifecycle(app);
     let st = app.state::<AppState>();
-    let (active, pinned): (Option<String>, HashSet<String>) = {
+    let (victims, visits) = {
         let store = st.store.lock().unwrap();
-        (store.active.clone(), store.accounts.iter().filter(|a| a.pinned).map(|a| a.id.clone()).collect())
-    };
-    let victim = {
         let live = st.live.lock().unwrap();
-        // nor one that is sending a broadcast message or forwarding (Live::busy)
-        live.lru
-            .iter()
-            .find(|id| {
-                Some(id.as_str()) != active.as_deref()
-                    && !pinned.contains(*id)
-                    && !live.busy.contains(*id)
-                    && !live.waiters.values().any(|(a, _)| a == *id)
-            })
-            .cloned()
+        let visits: Vec<String> = live.patrol.keys().filter(|id| sleepable(&store, &live, id.as_str())).cloned().collect();
+        if visits.is_empty() {
+            (live.lru.iter().find(|id| sleepable(&store, &live, id.as_str())).cloned().into_iter().collect(), false)
+        } else {
+            (visits, true)
+        }
     };
-    if let Some(id) = victim {
-        diag(app, &id, &format!("memory {load}% in use: account put to sleep"));
-        sleep(app, &id);
+    for id in &victims {
+        let what = if visits { "patrol visit ended" } else { "account put to sleep" };
+        diag(app, id, &format!("memory {load}% in use: {what}"));
+        sleep(app, id);
+    }
+    if !victims.is_empty() {
         publish(app);
     }
 }
@@ -732,8 +910,14 @@ fn memory_guard(app: &AppHandle) {
 const PATROL_SLOTS: usize = 4;
 const PATROL_MAX: std::time::Duration = std::time::Duration::from_secs(40);
 const PATROL_MIN: std::time::Duration = std::time::Duration::from_secs(12);
-/// The patrol starts no visit while this much of the computer's memory is in use.
+/// The patrol starts no visit from this much of the computer's memory in use, and again only below
+/// PATROL_RESUME.
 const PATROL_MEMORY: u32 = 80;
+const PATROL_RESUME: u32 = 75;
+/// An account is visited again after this pause; one that showed no chat list twice in a row (signed out)
+/// after the longer one.
+const PATROL_AGAIN: std::time::Duration = std::time::Duration::from_secs(180);
+const PATROL_SIGNED_OUT: std::time::Duration = std::time::Duration::from_secs(1800);
 
 /// The patrol (обход спящих): sleeping accounts are woken in turns, a few at a time, for up to 40 seconds,
 /// so their unread counters stay current and new messages are announced even though they sleep. A visited
@@ -741,41 +925,54 @@ const PATROL_MEMORY: u32 = 80;
 /// 60 sleeping accounts take about 10 minutes for a round.
 fn patrol(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let (settings, accounts, active) = {
-        let store = st.store.lock().unwrap();
-        (store.settings.clone(), store.accounts.clone(), store.active.clone())
-    };
+    let settings = st.store.lock().unwrap().settings.clone();
     let now = std::time::Instant::now();
-    // visits that are over
-    let over: Vec<String> = {
+    // visits that are over (not while the page does something for the user)
+    let over: Vec<(String, bool)> = {
         let live = st.live.lock().unwrap();
         live.patrol
             .iter()
             .filter(|(id, (t, chats))| {
-                let busy = live.waiters.values().any(|(a, _)| a == *id) || live.lru.contains(*id) || live.busy.contains(*id);
-                !busy && (now.duration_since(*t) >= PATROL_MAX || (*chats && now.duration_since(*t) >= PATROL_MIN))
+                !keeps_awake(&live, id.as_str())
+                    && (now.duration_since(*t) >= PATROL_MAX || (*chats && now.duration_since(*t) >= PATROL_MIN))
             })
-            .map(|(id, _)| id.clone())
+            .map(|(id, (_, chats))| (id.clone(), *chats))
             .collect()
     };
-    for id in over {
-        let (before, after) = {
+    for (id, chats) in over {
+        let life = lifecycle(app);
+        let visit = {
+            let store = st.store.lock().unwrap();
             let mut live = st.live.lock().unwrap();
-            live.patrol.remove(&id);
-            let after = live.unread.get(&id).copied().unwrap_or(0);
-            let before = live.patrol_seen.insert(id.clone(), (now, after)).map(|(_, n)| n);
-            (before, after)
+            // None: opened or put to sleep meanwhile
+            live.patrol.remove(&id).map(|_| {
+                let after = live.unread.get(&id).copied().unwrap_or(0);
+                let before = live.patrol_seen.insert(id.clone(), (now, after)).map(|(_, n)| n);
+                if chats {
+                    live.patrol_empty.remove(&id);
+                } else {
+                    *live.patrol_empty.entry(id.clone()).or_insert(0) += 1;
+                }
+                // opened, pinned or busy meanwhile: from now on a normal awake account instead of going back to sleep
+                let stay = !sleepable(&store, &live, &id);
+                if stay && !live.lru.contains(&id) {
+                    live.lru.insert(0, id.clone());
+                }
+                (before, after, stay, store.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone()))
+            })
         };
-        if active.as_deref() != Some(id.as_str()) {
+        let Some((before, after, stay, name)) = visit else { continue };
+        if !stay {
             sleep(app, &id);
         }
+        drop(life);
         // more unread chats than at its last visit: announced like a message (not at the first visit, which
         // would announce every old unread chat after a start)
-        if let (Some(before), Some(account)) = (before.filter(|b| after > *b), accounts.iter().find(|a| a.id == id)) {
+        if let (Some(before), Some(name)) = (before.filter(|b| after > *b), name) {
             st.live.lock().unwrap().attention.insert(id.clone());
             if settings.notifications {
                 let n = after - before;
-                let _ = app.notification().builder().title(account.name.clone()).body(format!("Новых чатов с сообщениями: {n}")).show();
+                let _ = app.notification().builder().title(name).body(format!("Новых чатов с сообщениями: {n}")).show();
             }
         }
         publish(app);
@@ -783,44 +980,73 @@ fn patrol(app: &AppHandle) {
     if !settings.sleep_enabled || !settings.patrol {
         return;
     }
-    if memory_load().is_some_and(|m| m >= PATROL_MEMORY) {
-        return;
+    let memory = memory_load();
+    {
+        let mut live = st.live.lock().unwrap();
+        if memory.is_some_and(|m| m >= PATROL_MEMORY) {
+            live.patrol_paused = true;
+        } else if memory.is_none_or(|m| m < PATROL_RESUME) {
+            live.patrol_paused = false;
+        }
+        if live.patrol_paused || live.patrol.len() >= PATROL_SLOTS {
+            return;
+        }
     }
     // the next visits: the sleeping accounts visited longest ago (never visited first)
     let mut next: Vec<(Option<std::time::Instant>, String)> = {
+        let store = st.store.lock().unwrap();
         let live = st.live.lock().unwrap();
-        if live.patrol.len() >= PATROL_SLOTS {
-            return;
-        }
-        accounts
+        store
+            .accounts
             .iter()
-            .filter(|a| !live.lru.contains(&a.id) && !live.patrol.contains_key(&a.id) && Some(a.id.as_str()) != active.as_deref())
-            .filter(|a| !(a.shared && !a.wants_shared()))
+            .filter(|a| !live.lru.contains(&a.id) && !live.patrol.contains_key(&a.id) && Some(a.id.as_str()) != store.active.as_deref())
+            .filter(|a| !(a.shared && !a.wants_shared()) && !live.crashed.contains(&a.id))
+            .filter(|a| {
+                // once around is enough for now: an account is visited again only after a pause
+                let pause = if live.patrol_empty.get(&a.id).is_some_and(|n| *n >= 2) { PATROL_SIGNED_OUT } else { PATROL_AGAIN };
+                live.patrol_seen.get(&a.id).is_none_or(|(t, _)| now.duration_since(*t) >= pause)
+            })
             .map(|a| (live.patrol_seen.get(&a.id).map(|(t, _)| *t), a.id.clone()))
             .collect()
     };
-    // once around is enough for now: an account is visited again after a pause of at least 3 minutes
-    next.retain(|(t, _)| t.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(180)));
     next.sort();
-    let free = PATROL_SLOTS - st.live.lock().unwrap().patrol.len();
+    let free = PATROL_SLOTS.saturating_sub(st.live.lock().unwrap().patrol.len());
+    let mut created = false;
     for (_, id) in next.into_iter().take(free) {
-        let Some(account) = accounts.iter().find(|a| a.id == id) else { continue };
+        let _life = lifecycle(app);
         if app.get_webview(&label_of(&id)).is_some() {
             continue;
         }
-        st.live.lock().unwrap().patrol.insert(id.clone(), (now, false));
-        if let Err(e) = create_account_webview(app, account) {
-            diag(app, &id, &format!("patrol: could not wake ({e})"));
+        let account = {
+            let store = st.store.lock().unwrap();
             let mut live = st.live.lock().unwrap();
-            live.patrol.remove(&id);
-            let n = live.unread.get(&id).copied().unwrap_or(0);
-            live.patrol_seen.insert(id.clone(), (now, n));
+            // checked again: opened or visited meanwhile
+            match store.accounts.iter().find(|a| a.id == id) {
+                Some(a) if !live.lru.contains(&id) && !live.patrol.contains_key(&id) && store.active.as_deref() != Some(id.as_str()) => {
+                    live.patrol.insert(id.clone(), (now, false));
+                    a.clone()
+                }
+                _ => continue,
+            }
+        };
+        match create_account_webview(app, &account) {
+            Ok(_) => created = true,
+            Err(e) => {
+                diag(app, &id, &format!("patrol: could not wake ({e})"));
+                let mut live = st.live.lock().unwrap();
+                live.patrol.remove(&id);
+                let n = live.unread.get(&id).copied().unwrap_or(0);
+                live.patrol_seen.insert(id.clone(), (now, n));
+            }
         }
     }
-    layout(app);
+    // a new hidden page gets its low memory target; nothing to place when no visit started
+    if created {
+        layout(app);
+    }
 }
 
-/// Makes sure the account is loaded and marks it as just used; then puts accounts over the limit to sleep.
+/// Makes sure the account is loaded and marks it as just used. The caller holds lifecycle().
 fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
     let account = {
         let st = app.state::<AppState>();
@@ -843,47 +1069,60 @@ fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
         live.lru.push(id.to_string());
         // opened during a patrol visit: from now on a normal awake account
         live.patrol.remove(id);
+        live.crashed.remove(id);
+    }
+    Ok(())
+}
+
+/// Wakes a pinned account in the background, hidden, unless memory is short (at start and when it is pinned).
+/// Not on the main thread.
+fn wake_pinned(app: &AppHandle, id: &str) {
+    if memory_load().is_some_and(|m| m >= MEMORY_HIGH) {
+        return;
+    }
+    {
+        let _life = lifecycle(app);
+        let st = app.state::<AppState>();
+        let pinned = st.store.lock().unwrap().accounts.iter().any(|a| a.id == id && a.pinned);
+        if !pinned || st.live.lock().unwrap().lru.iter().any(|x| x == id) {
+            return;
+        }
+        if let Err(e) = wake(app, id) {
+            diag(app, id, &format!("pinned: could not wake ({e})"));
+            return;
+        }
     }
     enforce_sleep(app);
-    Ok(())
+    layout(app);
+    publish(app);
 }
 
 /// Closes the least recently used accounts beyond the limit. The active and pinned ones never sleep.
 fn enforce_sleep(app: &AppHandle) {
+    let _life = lifecycle(app);
     let st = app.state::<AppState>();
-    let (settings, active, pinned): (Settings, Option<String>, HashSet<String>) = {
-        let store = st.store.lock().unwrap();
-        (
-            store.settings.clone(),
-            store.active.clone(),
-            store.accounts.iter().filter(|a| a.pinned).map(|a| a.id.clone()).collect(),
-        )
-    };
-    if !settings.sleep_enabled {
-        return;
-    }
-    let limit = settings.max_awake.max(1);
     let victims: Vec<String> = {
+        let store = st.store.lock().unwrap();
+        if !store.settings.sleep_enabled {
+            return;
+        }
+        let limit = store.settings.max_awake.max(1);
         let live = st.live.lock().unwrap();
-        let sleepable: Vec<&String> = live
-            .lru
-            .iter()
-            .filter(|id| Some(id.as_str()) != active.as_deref() && !pinned.contains(*id) && !live.busy.contains(*id))
-            .collect();
-        let awake_unpinned_limit = limit.saturating_sub(live.lru.len() - sleepable.len());
-        let extra = sleepable.len().saturating_sub(awake_unpinned_limit);
-        sleepable.into_iter().take(extra).cloned().collect()
+        let candidates: Vec<&String> = live.lru.iter().filter(|id| sleepable(&store, &live, id.as_str())).collect();
+        let awake_unpinned_limit = limit.saturating_sub(live.lru.len() - candidates.len());
+        let extra = candidates.len().saturating_sub(awake_unpinned_limit);
+        candidates.into_iter().take(extra).cloned().collect()
     };
     for id in victims {
         sleep(app, &id);
     }
 }
 
+/// Closes the account's page. The caller holds lifecycle().
 fn sleep(app: &AppHandle, id: &str) {
     if let Some(wv) = app.get_webview(&label_of(id)) {
         let _ = wv.close();
     }
-    tauri_runtime_wry::set_webview_profile(&label_of(id), None);
     let st = app.state::<AppState>();
     let mut live = st.live.lock().unwrap();
     live.lru.retain(|x| x != id);
@@ -893,21 +1132,38 @@ fn sleep(app: &AppHandle, id: &str) {
     // its next page starts without the menus' data, so it gets it in full again
     live.meta_sent.remove(id);
     live.busy.remove(id);
+    live.chats_seen.remove(id);
+    live.off_gem.remove(id);
+    // what it showed when it fell asleep: the patrol announces only what came after
+    let n = live.unread.get(id).copied().unwrap_or(0);
+    live.patrol_seen.insert(id.to_string(), (std::time::Instant::now(), n));
 }
 
 fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
+    let st = app.state::<AppState>();
     {
-        let st = app.state::<AppState>();
-        let mut store = st.store.lock().unwrap();
+        let store = st.store.lock().unwrap();
         if !store.accounts.iter().any(|a| a.id == id) {
             return Err("нет такого аккаунта".into());
         }
-        store.active = Some(id.to_string());
-        let mut live = st.live.lock().unwrap();
-        live.attention.remove(id);
-        live.overlay = false;
+        st.live.lock().unwrap().opening = Some(id.to_string());
     }
-    wake(app, id).map_err(|e| e.to_string())?;
+    {
+        let _life = lifecycle(app);
+        wake(app, id).map_err(|e| e.to_string())?;
+        let mut store = st.store.lock().unwrap();
+        let mut live = st.live.lock().unwrap();
+        // the user asked for another account while this one loaded: it stays awake behind it
+        if live.opening.as_deref() != Some(id) || !store.accounts.iter().any(|a| a.id == id) {
+            return Ok(());
+        }
+        store.active = Some(id.to_string());
+        live.attention.remove(id);
+    }
+    enforce_sleep(app);
+    if st.store.lock().unwrap().active.as_deref() != Some(id) {
+        return Ok(());
+    }
     layout(app);
     if let Some(wv) = app.get_webview(&label_of(id)) {
         let _ = wv.set_focus();
@@ -955,7 +1211,13 @@ fn show_main(app: &AppHandle) {
 
 #[tauri::command]
 async fn get_state(app: AppHandle) -> StateView {
-    snapshot(&app)
+    let mut view = snapshot(&app);
+    // the rail asks when it (re)loads: it gets every chat picture here, and later only new ones
+    let st = app.state::<AppState>();
+    let mut live = st.live.lock().unwrap();
+    live.avatars_sent = live.avatars.keys().cloned().collect();
+    view.avatars = Some(live.avatars.clone());
+    view
 }
 
 #[tauri::command]
@@ -1005,7 +1267,7 @@ async fn update_account(
         store::parse_proxy(p)?;
     }
     let (name, color) = (store::clean_name(&name, 40), store::clean_color(&color));
-    let proxy_changed = {
+    let (proxy_changed, pin_on) = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
         let a = store.accounts.iter_mut().find(|a| a.id == id).ok_or("нет такого аккаунта")?;
@@ -1013,34 +1275,61 @@ async fn update_account(
             a.name = name;
         }
         a.color = color;
+        let pin_on = pinned && !a.pinned;
         a.pinned = pinned;
         let changed = a.proxy != proxy;
         a.proxy = proxy;
-        // with a proxy now (or none any more) it moves between the shared browser and one of its own at the
-        // next start of Hovi Space (store::prepare_profiles)
-        let moves = a.shared != a.wants_shared();
-        (changed, moves)
+        (changed, pin_on)
     };
-    let (proxy_changed, moves) = proxy_changed;
     save(&app);
-    // an account of the shared browser that now has a proxy would stay online there without it until the
-    // restart: it sleeps instead (it cannot be opened before the restart, see create_account_webview)
-    if proxy_changed && moves && app.get_webview(&label_of(&id)).is_some() {
-        let shared = app.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id && a.shared);
-        if shared {
-            diag(&app, &id, "proxy set: the account sleeps until the restart");
-            sleep(&app, &id);
-            layout(&app);
-        }
-    }
+    let restart = proxy_changed && after_proxy_change(&app, &id);
     publish(&app);
-    // WebView2 takes the proxy when the account's browser starts, so a running account keeps the old one
-    Ok(proxy_changed && (moves || app.get_webview(&label_of(&id)).is_some()))
+    // a pinned account is always awake
+    if pin_on {
+        std::thread::spawn(move || wake_pinned(&app, &id));
+    }
+    Ok(restart)
+}
+
+/// After an account's proxy was set, changed or removed: its local proxy server stops (relay.rs); an account
+/// of the shared browser that now has a proxy sleeps until the restart (it would stay online there without it,
+/// and cannot be opened before the restart, see create_account_webview). Returns whether Hovi Space must
+/// restart for the new proxy: it moves between the shared browser and one of its own at the next start
+/// (store::prepare_profiles), and WebView2 takes a proxy when the account's browser starts, so a running
+/// account keeps the old one. The rail shows it (AccountView::restart_needed).
+fn after_proxy_change(app: &AppHandle, id: &str) -> bool {
+    relay::stop(id);
+    let (shared, moves) = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        match store.accounts.iter().find(|a| a.id == id) {
+            Some(a) => (a.shared, a.shared != a.wants_shared()),
+            None => return false,
+        }
+    };
+    let running = app.get_webview(&label_of(id)).is_some();
+    if moves && running && shared {
+        diag(app, id, "proxy set: the account sleeps until the restart");
+        {
+            let _life = lifecycle(app);
+            sleep(app, id);
+        }
+        layout(app);
+    }
+    let restart = moves || running;
+    if restart {
+        app.state::<AppState>().live.lock().unwrap().restart_needed.insert(id.to_string());
+    }
+    restart
 }
 
 #[tauri::command]
 async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
-    sleep(&app, &id);
+    relay::stop(&id);
+    {
+        let _life = lifecycle(&app);
+        sleep(&app, &id);
+    }
     let next = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
@@ -1055,11 +1344,17 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.chat_labels.retain(|k, _| !k.starts_with(&prefix));
         store.meta.forget_account(&id);
         store.sent.remove(&id);
+        store.sent_at.remove(&id);
         let mut live = st.live.lock().unwrap();
         live.unread.remove(&id);
         live.attention.remove(&id);
         live.feed.clear(Some(&id));
         live.chats.remove(&id);
+        prune_avatars(&mut live);
+        live.patrol_seen.remove(&id);
+        live.patrol_empty.remove(&id);
+        live.restart_needed.remove(&id);
+        live.crashed.remove(&id);
         if store.active.as_deref() == Some(id.as_str()) {
             store.active = None;
             store.accounts.first().map(|a| a.id.clone())
@@ -1118,7 +1413,10 @@ async fn sleep_account(app: AppHandle, id: String) -> Result<(), String> {
     if active.as_deref() == Some(id.as_str()) {
         return Err("Открытый аккаунт не усыпляется".into());
     }
-    sleep(&app, &id);
+    {
+        let _life = lifecycle(&app);
+        sleep(&app, &id);
+    }
     publish(&app);
     Ok(())
 }
@@ -1133,7 +1431,7 @@ async fn feed_open(app: AppHandle, key: u64) -> Result<(), String> {
         return Ok(());
     };
     switch_to(&app, &item.account)?;
-    if !item.nid.is_empty() && item.nid.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if !item.nid.is_empty() && item.nid.chars().all(|c| c.is_ascii_alphanumeric()) && on_gem(&app, &item.account) {
         if let Some(wv) = app.get_webview(&label_of(&item.account)) {
             let _ = wv.eval(format!("window.__gemspaceOpen && window.__gemspaceOpen('{}')", item.nid));
         }
@@ -1146,7 +1444,8 @@ async fn feed_open(app: AppHandle, key: u64) -> Result<(), String> {
 async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), String> {
     switch_to(&app, &account)?;
     let panel = app.state::<AppState>().live.lock().unwrap().panel;
-    if let (Some(wv), Ok(js_name)) = (app.get_webview(&label_of(&account)), serde_json::to_string(&name)) {
+    let wv = app.get_webview(&label_of(&account)).filter(|_| on_gem(&app, &account));
+    if let (Some(wv), Ok(js_name)) = (wv, serde_json::to_string(&name)) {
         let _ = wv.eval(format!("{}window.__gemspaceOpenChat && window.__gemspaceOpenChat({js_name})", focus_js(panel)));
     }
     Ok(())
@@ -1154,8 +1453,11 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 
 /// One message of a broadcast (рассылка) the user started in "Все чаты": the rail calls this for each chat
 /// it picked, with its own random pauses in between. Only a chat the account's page lists (never a new
-/// contact), only within the account's daily limit; the account is shown while its page opens the chat,
-/// types the text and sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
+/// contact), only within the account's daily limit. It goes in the background: the account's page is woken
+/// hidden if it sleeps (never shown, focused or made the open account) and sends the text through Gem Space's
+/// own messaging service without opening the chat (shared/forward.js, `__hoviSendBg`). Only when that is not
+/// available in the page ("E_NOBG") is the account shown while its page opens the chat, types the text and
+/// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
     let text = text.trim().to_string();
@@ -1164,16 +1466,6 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     }
     if text.chars().count() > 4000 {
         return Err("Текст длиннее 4000 знаков".into());
-    }
-    {
-        let st = app.state::<AppState>();
-        let live = st.live.lock().unwrap();
-        if !live.chats.get(&account).is_some_and(|rows| rows.iter().any(|c| c.name == name)) {
-            return Err("Этого чата нет в списке аккаунта".into());
-        }
-        if live.waiters.values().any(|(a, _)| *a == account) {
-            return Err("Аккаунт ещё отправляет предыдущее сообщение".into());
-        }
     }
     {
         let st = app.state::<AppState>();
@@ -1191,46 +1483,174 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     if hour_wait_of(&app, &account) > 0 {
         return Err(format!("Не больше {} сообщений в час с аккаунта", store::BC_HOUR_MAX));
     }
-    switch_to(&app, &account)?;
-    let wv = app.get_webview(&label_of(&account)).ok_or("Аккаунт не загружен")?;
-    // an account woken up for this message has no Gem Space page yet to send it
-    let started = std::time::Instant::now();
-    while !app.state::<AppState>().live.lock().unwrap().loaded.contains(&account) {
-        if started.elapsed() > std::time::Duration::from_secs(30) {
-            return Err("Страница аккаунта не загрузилась".into());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
-    let token = store::new_id();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let panel = {
-        let st = app.state::<AppState>();
-        let mut live = st.live.lock().unwrap();
-        live.waiters.insert(token.clone(), (account.clone(), tx));
-        live.panel
-    };
+    let (mut reserved, rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
+    wake_hidden(&app, &account)?;
+    // Gem Space's stores are filled once the page has shown its chat list
+    wait_loaded(&app, &account, true).await?;
+    let wv = loaded_page(&app, &account)?;
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
-    let (jn, jt, jk) = (q(&name), q(&text), q(&token));
-    let js = format!(
-        "{}if (window.__gemspaceSend) window.__gemspaceSend({jn}, {jt}, {jk}); \
-         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'Страница ещё не загрузилась' }});",
-        focus_js(panel)
-    );
-    let _ = wv.eval(js);
-    // the page waits up to 20 s for its chat list, then opens the chat, types and sends
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
-    app.state::<AppState>().live.lock().unwrap().waiters.remove(&token);
+    let (jn, jt) = (q(&name), q(&text));
+    let jk = q(&reserved.token);
+    let _ = wv.eval(format!(
+        "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}); \
+         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'E_NOBG' }});"
+    ));
+    // the page waits up to 15 s for the chat in its stores, then Gem Space confirms within 45 s
+    let mut answer = tokio::time::timeout(std::time::Duration::from_secs(65), rx).await;
+    if matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_NOBG")) {
+        // the visible way: the account must be on screen, so not behind the rail's own windows
+        let covered = {
+            let st = app.state::<AppState>();
+            let live = st.live.lock().unwrap();
+            live.overlay || live.search
+        };
+        if covered {
+            return Err("E_VIEW: этот аккаунт отправляет только на экране, закройте окно Hovi Space".into());
+        }
+        let rx = reserved.renew();
+        switch_to(&app, &account)?;
+        wait_loaded(&app, &account, false).await?;
+        let wv = loaded_page(&app, &account)?;
+        let panel = app.state::<AppState>().live.lock().unwrap().panel;
+        let jk = q(&reserved.token);
+        let _ = wv.eval(format!(
+            "{}if (window.__gemspaceSend) window.__gemspaceSend({jn}, {jt}, {jk}); \
+             else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'Страница ещё не загрузилась' }});",
+            focus_js(panel)
+        ));
+        // the page waits up to 20 s for its chat list, then opens the chat, types and sends
+        answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    }
     match answer {
         Ok(Ok((true, _))) => {
             let n = count_sent(&app, &account);
             save(&app);
             publish(&app);
-            push_meta(&app);
             Ok(n)
         }
-        Ok(Ok((false, error))) => Err(if error.is_empty() { "Не отправлено".into() } else { error.chars().take(200).collect() }),
-        _ => Err("Страница не ответила".into()),
+        Ok(Ok((false, error))) => {
+            // Gem Space did not confirm it in time: it may still have gone out, so it counts toward the limits
+            if error.starts_with("TIMEOUT") {
+                count_sent(&app, &account);
+                save(&app);
+                publish(&app);
+            }
+            Err(if error.is_empty() { "Не отправлено".into() } else { error.chars().take(200).collect() })
+        }
+        Ok(Err(_)) => Err("Страница не ответила".into()),
+        Err(_) => {
+            // it may still go out: a late answer counts toward the limits all the same (acc_sent)
+            let st = app.state::<AppState>();
+            let mut live = st.live.lock().unwrap();
+            live.waiters.remove(&reserved.token);
+            if live.late.len() >= 100 {
+                live.late.clear();
+            }
+            live.late.insert(reserved.token.clone(), account.clone());
+            Err("Страница не ответила".into())
+        }
     }
+}
+
+/// Wakes an account for work in its page without opening it: hidden, without the keyboard, the open account,
+/// its attention mark or the window changing. It then counts as an awake account like any other and sleeps
+/// again by the usual limit (enforce_sleep) once nothing keeps it awake.
+fn wake_hidden(app: &AppHandle, id: &str) -> Result<(), String> {
+    let created = {
+        let _life = lifecycle(app);
+        let had = app.get_webview(&label_of(id)).is_some();
+        wake(app, id).map_err(|e| e.to_string())?;
+        !had
+    };
+    enforce_sleep(app);
+    // a new hidden page gets its low memory target
+    if created {
+        layout(app);
+        publish(app);
+    }
+    Ok(())
+}
+
+/// A broadcast message or template of one account waiting for its page's answer (Live::waiters). Taken before
+/// the account is opened, so nothing puts it to sleep on the way; given back however the command ends.
+struct Reserved {
+    app: AppHandle,
+    account: String,
+    token: String,
+}
+
+impl Reserved {
+    /// Refused while the account already sends a message, puts in a template or forwards (keeps_awake), and
+    /// when `chat` is not in its chat list.
+    fn take(
+        app: &AppHandle,
+        account: &str,
+        chat: Option<&str>,
+        busy: &str,
+    ) -> Result<(Reserved, tokio::sync::oneshot::Receiver<(bool, String)>), String> {
+        let token = store::new_id();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        if let Some(chat) = chat {
+            if !live.chats.get(account).is_some_and(|rows| rows.iter().any(|c| c.name == chat)) {
+                return Err("Этого чата нет в списке аккаунта".into());
+            }
+        }
+        if keeps_awake(&live, account) {
+            return Err(busy.into());
+        }
+        live.waiters.insert(token.clone(), (account.to_string(), tx));
+        Ok((Reserved { app: app.clone(), account: account.to_string(), token }, rx))
+    }
+
+    /// A new token for a second try of the same message (the page has answered the first one).
+    fn renew(&mut self) -> tokio::sync::oneshot::Receiver<(bool, String)> {
+        let token = store::new_id();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let st = self.app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        live.waiters.remove(&self.token);
+        live.waiters.insert(token.clone(), (self.account.clone(), tx));
+        self.token = token;
+        rx
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.app.state::<AppState>().live.lock() {
+            live.waiters.remove(&self.token);
+        }
+    }
+}
+
+/// Waits until the account's Gem Space page has loaded and, with `chats`, sent its chat list since it
+/// started loading; at most 30 seconds.
+async fn wait_loaded(app: &AppHandle, account: &str, chats: bool) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let ready = || {
+        let st = app.state::<AppState>();
+        let live = st.live.lock().unwrap();
+        live.loaded.contains(account) && (!chats || live.chats_seen.contains(account))
+    };
+    while !ready() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            return Err("Страница аккаунта не загрузилась".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    Ok(())
+}
+
+/// The account's page after wait_loaded (fetched then: the one from before the wait may be gone), only on
+/// Gem Space.
+fn loaded_page(app: &AppHandle, account: &str) -> Result<Webview, String> {
+    let wv = app.get_webview(&label_of(account)).ok_or("Аккаунт не загружен")?;
+    if !on_gem(app, account) {
+        return Err("Страница аккаунта не на Gem Space".into());
+    }
+    Ok(wv)
 }
 
 fn now_ms() -> i64 {
@@ -1241,13 +1661,10 @@ fn now_ms() -> i64 {
 fn count_sent(app: &AppHandle, account: &str) -> u32 {
     let st = app.state::<AppState>();
     let now = now_ms();
-    {
-        let mut live = st.live.lock().unwrap();
-        let times = live.sent_at.entry(account.to_string()).or_default();
-        times.retain(|t| now - t < 3_600_000);
-        times.push(now);
-    }
     let mut store = st.store.lock().unwrap();
+    let times = store.sent_at.entry(account.to_string()).or_default();
+    times.retain(|t| now - t < 3_600_000);
+    times.push(now);
     let today = chrono_day();
     if store.sent_day != today {
         store.sent_day = today;
@@ -1261,8 +1678,8 @@ fn count_sent(app: &AppHandle, account: &str) -> u32 {
 /// How long (ms) `account` must wait before its next broadcast or forwarded message (the hourly limit).
 fn hour_wait_of(app: &AppHandle, account: &str) -> i64 {
     let st = app.state::<AppState>();
-    let live = st.live.lock().unwrap();
-    store::hour_wait(live.sent_at.get(account).map(Vec::as_slice).unwrap_or(&[]), now_ms(), store::BC_HOUR_MAX)
+    let store = st.store.lock().unwrap();
+    store::hour_wait(store.sent_at.get(account).map(Vec::as_slice).unwrap_or(&[]), now_ms(), store::BC_HOUR_MAX)
 }
 
 /// Asked by the rail before each broadcast message: how long to wait for the account's hourly limit (ms).
@@ -1271,17 +1688,28 @@ async fn send_wait(app: AppHandle, account: String) -> i64 {
     hour_wait_of(&app, &account)
 }
 
-/// The page's answer for one broadcast message (shared/chats.js via inject.js).
+/// The page's answer for one broadcast message (shared/forward.js or shared/chats.js, via inject.js).
 #[tauri::command]
 async fn acc_sent(app: AppHandle, webview: Webview, token: String, ok: bool, error: String) {
     let Some(id) = id_of(webview.label()) else { return };
-    let st = app.state::<AppState>();
-    let mut live = st.live.lock().unwrap();
-    // only the page the message went to can answer for it
-    if live.waiters.get(&token).is_some_and(|(a, _)| a == id) {
-        if let Some((_, tx)) = live.waiters.remove(&token) {
-            let _ = tx.send((ok, error));
+    let late = {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        // only the page the message went to can answer for it
+        if live.waiters.get(&token).is_some_and(|(a, _)| a == id) {
+            if let Some((_, tx)) = live.waiters.remove(&token) {
+                let _ = tx.send((ok, error));
+            }
+            false
+        } else {
+            // sent after broadcast_send gave up waiting: it went out, so it counts
+            live.late.get(&token).is_some_and(|a| a == id) && live.late.remove(&token).is_some() && ok
         }
+    };
+    if late {
+        count_sent(&app, id);
+        save(&app);
+        publish(&app);
     }
 }
 
@@ -1299,29 +1727,42 @@ async fn set_labels(app: AppHandle, labels: Vec<Label>, chat_labels: BTreeMap<St
     publish(&app);
 }
 
-/// Gives each loaded account's page what changed for its menus (see page_meta).
+/// Gives each loaded account's page what changed for its menus (see page_meta); only pages on Gem Space.
 fn push_meta(app: &AppHandle) {
     let Some(window) = main_window(app) else { return };
+    let pages: Vec<(Webview, String)> =
+        window.webviews().into_iter().filter_map(|wv| id_of(wv.label()).map(str::to_string).map(|id| (wv, id))).collect();
+    if pages.is_empty() {
+        return;
+    }
     let st = app.state::<AppState>();
-    let store = st.store.lock().unwrap().clone();
-    for wv in window.webviews() {
-        let Some(id) = id_of(wv.label()).map(str::to_string) else { continue };
-        let mut v = crm::page_meta(&store.meta, &store.templates, &id);
+    let (now, day) = (now_ms(), chrono_day());
+    let pages: Vec<(Webview, String, String)> = {
+        let store = st.store.lock().unwrap();
         let s = &store.settings;
-        let recent: Vec<i64> = {
-            let now = now_ms();
+        pages
+            .into_iter()
+            .map(|(wv, id)| {
+                let mut v = crm::page_meta(&store.meta, &store.templates, &id);
+                let recent: Vec<i64> =
+                    store.sent_at.get(&id).map(|t| t.iter().copied().filter(|t| now - t < 3_600_000).collect()).unwrap_or_default();
+                let today = if store.sent_day == day { store.sent.get(&id).copied().unwrap_or(0) } else { 0 };
+                // the limits a forward started in this page keeps to (shared/forward.js)
+                v["send"] = serde_json::json!({
+                    "limit": s.bc_limit, "min": s.bc_pause_min, "max": s.bc_pause_max, "today": today, "recent": recent,
+                    "hour": store::BC_HOUR_MAX, "every": store::BC_BREAK_EVERY, "rest_min": store::BC_BREAK_MIN, "rest_max": store::BC_BREAK_MAX,
+                    "warned": s.bc_warned,
+                });
+                let json = v.to_string();
+                (wv, id, json)
+            })
+            .collect()
+    };
+    for (wv, id, json) in pages {
+        let fresh = {
             let live = st.live.lock().unwrap();
-            live.sent_at.get(&id).map(|t| t.iter().copied().filter(|t| now - t < 3_600_000).collect()).unwrap_or_default()
+            !live.off_gem.contains(&id) && live.meta_sent.get(&id) != Some(&json)
         };
-        let today = if store.sent_day == chrono_day() { store.sent.get(&id).copied().unwrap_or(0) } else { 0 };
-        // the limits a forward started in this page keeps to (shared/forward.js)
-        v["send"] = serde_json::json!({
-            "limit": s.bc_limit, "min": s.bc_pause_min, "max": s.bc_pause_max, "today": today, "recent": recent,
-            "hour": store::BC_HOUR_MAX, "every": store::BC_BREAK_EVERY, "rest_min": store::BC_BREAK_MIN, "rest_max": store::BC_BREAK_MAX,
-            "warned": s.bc_warned,
-        });
-        let json = v.to_string();
-        let fresh = st.live.lock().unwrap().meta_sent.get(&id) != Some(&json);
         if fresh {
             let _ = wv.eval(format!("window.__hoviMeta && window.__hoviMeta({json});"));
             st.live.lock().unwrap().meta_sent.insert(id, json);
@@ -1345,21 +1786,19 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
         let st = app.state::<AppState>();
         let mut live = st.live.lock().unwrap();
         if busy {
-            live.busy.insert(id.clone());
+            live.busy.insert(id.clone(), std::time::Instant::now());
         } else {
             live.busy.remove(&id);
         }
     }
-    if edit.sent || edit.warned {
-        if edit.sent {
+    if edit.sent {
+        // counts only from a page that announced its forward (busy) or has a message waiting for its answer
+        let counts = keeps_awake(&app.state::<AppState>().live.lock().unwrap(), &id);
+        if counts {
             count_sent(&app, &id);
+            save(&app);
+            publish(&app);
         }
-        if edit.warned {
-            app.state::<AppState>().store.lock().unwrap().settings.bc_warned = true;
-        }
-        save(&app);
-        publish(&app);
-        push_meta(&app);
         return;
     }
     if edit.busy.is_some() {
@@ -1371,9 +1810,11 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
         if !store.accounts.iter().any(|a| a.id == id) {
             return;
         }
-        store.meta = store.meta.clone().apply(&id, &edit);
+        let meta = std::mem::take(&mut store.meta);
+        store.meta = meta.apply(&id, &edit);
+        // added or changed by id, never deleted (see crm::MetaEdit)
         if let Some(templates) = edit.templates {
-            store.templates = crm::clean_templates(templates);
+            store.templates = crm::merge_templates(&store.templates, templates);
         }
     }
     save(&app);
@@ -1415,49 +1856,28 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
         return Err("Пустой шаблон".into());
     }
     if text.chars().count() > crm::TEMPLATE_MAX {
-        return Err("Текст длиннее 4000 знаков".into());
+        return Err(format!("Текст длиннее {} знаков", crm::TEMPLATE_MAX));
     }
     let account = match account {
         Some(a) => a,
         None => app.state::<AppState>().store.lock().unwrap().active.clone().ok_or("Сначала откройте аккаунт")?,
     };
+    let (reserved, rx) = Reserved::take(&app, &account, name.as_deref(), "Аккаунт ещё занят предыдущим сообщением")?;
     let names: Vec<String> = {
         let st = app.state::<AppState>();
         let live = st.live.lock().unwrap();
-        let rows = live.chats.get(&account).cloned().unwrap_or_default();
-        if let Some(n) = &name {
-            if !rows.iter().any(|c| &c.name == n) {
-                return Err("Этого чата нет в списке аккаунта".into());
-            }
-        }
-        if live.waiters.values().any(|(a, _)| *a == account) {
-            return Err("Аккаунт ещё занят предыдущим сообщением".into());
-        }
-        rows.into_iter().map(|c| c.name).collect()
+        live.chats.get(&account).map(|rows| rows.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
     };
     switch_to(&app, &account)?;
-    let wv = app.get_webview(&label_of(&account)).ok_or("Аккаунт не загружен")?;
-    let started = std::time::Instant::now();
-    while !app.state::<AppState>().live.lock().unwrap().loaded.contains(&account) {
-        if started.elapsed() > std::time::Duration::from_secs(30) {
-            return Err("Страница аккаунта не загрузилась".into());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
-    let token = store::new_id();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let panel = {
-        let st = app.state::<AppState>();
-        let mut live = st.live.lock().unwrap();
-        live.waiters.insert(token.clone(), (account.clone(), tx));
-        live.panel
-    };
+    wait_loaded(&app, &account, false).await?;
+    let wv = loaded_page(&app, &account)?;
+    let panel = app.state::<AppState>().live.lock().unwrap().panel;
     let j = |v: &serde_json::Value| serde_json::to_string(v).unwrap_or_else(|_| "null".into());
     let (jn, jt, jl, jk) = (
         j(&name.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
         j(&serde_json::Value::String(text)),
         j(&serde_json::Value::from(names)),
-        j(&serde_json::Value::String(token.clone())),
+        j(&serde_json::Value::String(reserved.token.clone())),
     );
     let _ = wv.eval(format!(
         "{}if (window.__gemspaceInsert) window.__gemspaceInsert({jn}, {jt}, {jl}, {jk}); \
@@ -1465,10 +1885,15 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
         focus_js(panel)
     ));
     let answer = tokio::time::timeout(std::time::Duration::from_secs(45), rx).await;
-    app.state::<AppState>().live.lock().unwrap().waiters.remove(&token);
-    let _ = wv.set_focus();
+    drop(reserved);
     match answer {
-        Ok(Ok((true, _))) => Ok(()),
+        Ok(Ok((true, _))) => {
+            // the text is in the field: the keyboard goes there, unless the user has opened another account
+            if app.state::<AppState>().store.lock().unwrap().active.as_deref() == Some(account.as_str()) {
+                let _ = wv.set_focus();
+            }
+            Ok(())
+        }
         Ok(Ok((false, error))) => Err(if error.is_empty() { "Не вставлено".into() } else { error.chars().take(200).collect() }),
         _ => Err("Страница не ответила".into()),
     }
@@ -1480,25 +1905,30 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
 fn remind_due(app: &AppHandle) {
     let now = feed::now_ms() as i64;
     let st = app.state::<AppState>();
-    let (due, store) = {
-        let store = st.store.lock().unwrap().clone();
-        let live = st.live.lock().unwrap();
-        (crm::due(&store.meta.reminders, &live.told, now), store)
+    // (title, text) of each notification, made under the locks, shown after them
+    let shown: Vec<(String, String)> = {
+        let store = st.store.lock().unwrap();
+        let mut live = st.live.lock().unwrap();
+        let mut shown = Vec::new();
+        for key in crm::due(&store.meta.reminders, &live.told, now) {
+            let Some(at) = store.meta.reminders.get(&key).copied() else { continue };
+            live.told.insert(key.clone(), at);
+            let Some((acc, chat)) = key.split_once('|') else { continue };
+            let account = store.accounts.iter().find(|a| a.id == acc).map(|a| a.name.as_str()).unwrap_or_default();
+            let note = store.meta.notes.get(&key).map(|n| n.lines().next().unwrap_or("").chars().take(120).collect::<String>());
+            let body = match note {
+                Some(n) if !n.is_empty() => format!("{chat}\n{n}"),
+                _ => chat.to_string(),
+            };
+            shown.push((format!("Напоминание · {account}"), body));
+        }
+        shown
     };
-    if due.is_empty() {
+    if shown.is_empty() {
         return;
     }
-    for key in &due {
-        let Some(at) = store.meta.reminders.get(key).copied() else { continue };
-        st.live.lock().unwrap().told.insert(key.clone(), at);
-        let Some((acc, chat)) = key.split_once('|') else { continue };
-        let account = store.accounts.iter().find(|a| a.id == acc).map(|a| a.name.clone()).unwrap_or_default();
-        let note = store.meta.notes.get(key).map(|n| n.lines().next().unwrap_or("").chars().take(120).collect::<String>());
-        let body = match note {
-            Some(n) if !n.is_empty() => format!("{chat}\n{n}"),
-            _ => chat.to_string(),
-        };
-        let _ = app.notification().builder().title(format!("Напоминание · {account}")).body(body).show();
+    for (title, body) in shown {
+        let _ = app.notification().builder().title(title).body(body).show();
     }
     if let Some(w) = main_window(app) {
         if !w.is_focused().unwrap_or(false) {
@@ -1547,21 +1977,46 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
     let backup: store::Backup = serde_json::from_str(&text).map_err(|_| "Это не резервная копия Hovi Space".to_string())?;
-    let (added, updated) = app.state::<AppState>().store.lock().unwrap().restore(backup)?;
+    let (added, updated, proxies) = app.state::<AppState>().store.lock().unwrap().restore(backup)?;
     save(&app);
+    // a changed proxy is handled as in the account editor
+    let mut restart = false;
+    for id in &proxies {
+        restart |= after_proxy_change(&app, id);
+    }
     apply_scale(&app);
     enforce_sleep(&app);
     publish(&app);
-    Ok(Some(match (added, updated) {
+    let mut text = match (added, updated) {
         (0, 0) => "В файле нет аккаунтов, восстановлены настройки и метки.".to_string(),
         (0, u) => format!("Обновлено аккаунтов: {u}."),
         (a, 0) => format!("Добавлено аккаунтов: {a}. В них нужно войти заново."),
         (a, u) => format!("Добавлено аккаунтов: {a}, обновлено: {u}. В новые нужно войти заново."),
-    }))
+    };
+    if restart {
+        text.push_str(" Новый прокси включится после перезапуска Hovi Space.");
+    }
+    Ok(Some(text))
 }
 
-/// Today as YYYY-MM-DD in UTC, for the backup's file name.
+/// Today as YYYY-MM-DD on this computer's clock (local time): the daily broadcast limit starts again at local
+/// midnight; also the date in file names.
 fn chrono_day() -> String {
+    let (y, m, d) = local_date();
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(windows)]
+fn local_date() -> (i64, i64, i64) {
+    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+    let mut t = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut t) };
+    (t.wYear.into(), t.wMonth.into(), t.wDay.into())
+}
+
+/// Elsewhere (tests) the date in UTC.
+#[cfg(not(windows))]
+fn local_date() -> (i64, i64, i64) {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
     // civil-from-days (Howard Hinnant)
     let z = days + 719_468;
@@ -1573,7 +2028,7 @@ fn chrono_day() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02}")
+    (y, m, d)
 }
 
 /// Empties the feed, or only one account's rows.
@@ -1678,7 +2133,7 @@ async fn set_panel(app: AppHandle, open: bool) {
     layout(&app);
     if let Some(window) = main_window(&app) {
         for wv in window.webviews() {
-            if id_of(wv.label()).is_some() {
+            if id_of(wv.label()).is_some_and(|id| on_gem(&app, id)) {
                 let _ = wv.eval(focus_js(open));
             }
         }
@@ -1789,19 +2244,26 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
 #[tauri::command]
 async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
-    let rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
+    let mut rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
+    let pictures = take_avatars(&mut rows);
     let mut moved_ok = false;
     let changed = {
         let st = app.state::<AppState>();
         let known = st.store.lock().unwrap().accounts.iter().any(|a| a.id == id);
         let mut live = st.live.lock().unwrap();
+        live.chats_seen.insert(id.clone());
         if !rows.is_empty() && live.migrating.remove(&id) {
             moved_ok = true;
         }
         if let Some(visit) = live.patrol.get_mut(&id) {
             visit.1 |= !rows.is_empty();
         }
-        known && live.chats.get(&id) != Some(&rows) && { live.chats.insert(id.clone(), rows); true }
+        known && live.chats.get(&id) != Some(&rows) && {
+            live.avatars.extend(pictures);
+            live.chats.insert(id.clone(), rows);
+            prune_avatars(&mut live);
+            true
+        }
     };
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
@@ -1869,7 +2331,10 @@ async fn acc_page(app: AppHandle, webview: Webview, path: String) {
         }
     }
     save(&app);
-    sleep(&app, &id);
+    {
+        let _life = lifecycle(&app);
+        sleep(&app, &id);
+    }
     let active = st.store.lock().unwrap().active.clone();
     if active.as_deref() == Some(id.as_str()) {
         let _ = switch_to(&app, &id);
@@ -1921,9 +2386,21 @@ async fn login_report(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(path.display().to_string()))
 }
 
+/// An account hotkey pressed in a page: only the open account's page (a hidden one cannot switch accounts).
 #[tauri::command]
-async fn acc_hotkey(app: AppHandle, key: String) {
+async fn acc_hotkey(app: AppHandle, webview: Webview, key: String) {
+    let Some(id) = id_of(webview.label()) else { return };
+    if app.state::<AppState>().store.lock().unwrap().active.as_deref() != Some(id) {
+        return;
+    }
     handle_hotkey(&app, &key);
+}
+
+/// Restarts Hovi Space (the rail offers it when a new proxy waits for it, AccountView::restart_needed).
+#[tauri::command]
+async fn restart_app(app: AppHandle) {
+    save(&app);
+    app.restart();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1974,12 +2451,17 @@ pub fn run() {
             login_report,
             set_chat_meta,
             set_templates,
-            template_insert
+            template_insert,
+            restart_app
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let store = Store::load(&handle);
-            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()) });
+            let load_failed = store.load_failed;
+            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()) });
+            if load_failed {
+                diag(&handle, "app", "the state file could not be read: nothing is saved until the next start");
+            }
             store::purge_deleted(&handle);
             let (moved, moves) = store::prepare_profiles(&handle);
             for (id, line) in moves {
@@ -1992,12 +2474,13 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
                 remind_due(&app_remind);
-                memory_guard(&app_remind);
             });
-            // the patrol of sleeping accounts, every 5 seconds; it creates webviews, so not on the main thread
+            // the memory guard and the patrol of sleeping accounts, every 5 seconds; the patrol creates
+            // webviews, so not on the main thread
             let app_patrol = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(5));
+                memory_guard(&app_patrol);
                 patrol(&app_patrol);
             });
 
@@ -2088,6 +2571,13 @@ pub fn run() {
                         publish(&app2);
                     }
                 }
+                // pinned accounts never sleep: they wake one by one, hidden, while memory allows
+                let pinned: Vec<String> =
+                    app2.state::<AppState>().store.lock().unwrap().accounts.iter().filter(|a| a.pinned).map(|a| a.id.clone()).collect();
+                for id in pinned {
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                    wake_pinned(&app2, &id);
+                }
             });
             Ok(())
         })
@@ -2097,17 +2587,170 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{recovery_for, unread_from_title, Recovery};
+    use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn page_failures() {
-        assert_eq!(recovery_for(1, 1), Recovery::Reload);
-        assert_eq!(recovery_for(2, 3), Recovery::Reload);
-        assert_eq!(recovery_for(0, 1), Recovery::Restart);
-        assert_eq!(recovery_for(1, 4), Recovery::Sleep);
-        assert_eq!(recovery_for(0, 4), Recovery::Sleep);
-        assert_eq!(recovery_for(6, 9), Recovery::Nothing);
-        assert_eq!(recovery_for(3, 1), Recovery::Nothing);
+        assert_eq!(recovery_for(1, 1, false), Recovery::Reload);
+        assert_eq!(recovery_for(2, 3, false), Recovery::Reload);
+        assert_eq!(recovery_for(0, 1, false), Recovery::Restart);
+        assert_eq!(recovery_for(1, 4, false), Recovery::Sleep);
+        assert_eq!(recovery_for(0, 4, false), Recovery::Sleep);
+        assert_eq!(recovery_for(6, 9, false), Recovery::Nothing);
+        assert_eq!(recovery_for(3, 1, false), Recovery::Nothing);
+        // short of memory, a hidden account's page sleeps instead of loading again
+        assert_eq!(recovery_for(1, 1, true), Recovery::Sleep);
+        assert_eq!(recovery_for(0, 1, true), Recovery::Restart);
+        assert_eq!(recovery_for(6, 1, true), Recovery::Nothing);
+    }
+
+    #[test]
+    fn report_addresses_carry_no_ids() {
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        assert_eq!(bare_url(&u("https://web.gemspace.com/login?token=abc#x")), "https://web.gemspace.com/login");
+        assert_eq!(bare_url(&u("https://web.gemspace.com/chat/123456789/p12345")), "https://web.gemspace.com/chat/…/p12345");
+        assert_eq!(bare_url(&u("https://cdn.gemspace.com/u/a1b2c3d4e5f6a7b8c9/x")), "https://cdn.gemspace.com/u/…/x");
+        assert_eq!(bare_url(&u("https://web.gemspace.com/id7654321x")), "https://web.gemspace.com/id…x");
+        assert_eq!(bare_url(&u("https://web.gemspace.com/")), "https://web.gemspace.com/");
+    }
+
+    #[test]
+    fn only_gem_space_opens_inside() {
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        assert!(gem_navigation(&u("https://web.gemspace.com/chat")));
+        assert!(gem_navigation(&u("https://gemspace.com/")));
+        assert!(gem_navigation(&u("blob:https://web.gemspace.com/5f1c-22")));
+        assert!(!gem_navigation(&u("http://web.gemspace.com/")));
+        assert!(!gem_navigation(&u("https://web.gemspace.com.evil.test/")));
+        assert!(!gem_navigation(&u("https://evilgemspace.com/")));
+        assert!(!gem_navigation(&u("blob:https://evil.test/1")));
+        assert!(!gem_navigation(&u("about:blank")));
+        assert!(!gem_navigation(&u("data:text/html,x")));
+    }
+
+    #[test]
+    fn chat_avatars_are_small_pictures_only() {
+        let row = |avatar: &str| ChatRow { name: "Ирина".into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into() };
+        let ok = "data:image/jpeg;base64,/9j/4AAQ+==";
+        assert_eq!(row(ok).clean().avatar, ok);
+        assert_eq!(row("https://cdn.gemspace.com/a.jpg").clean().avatar, "");
+        assert_eq!(row("data:text/html;base64,PGI+").clean().avatar, "");
+        assert_eq!(row("data:image/jpeg;base64,abc\"><script>").clean().avatar, "");
+        let big = format!("data:image/jpeg;base64,{}", "A".repeat(16_000));
+        assert_eq!(row(&big).clean().avatar, "");
+    }
+
+    #[test]
+    fn chat_pictures_go_to_the_rail_once_by_key() {
+        let row = |name: &str, avatar: &str| ChatRow { name: name.into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into() };
+        let pic = "data:image/jpeg;base64,/9j/4AAQ+==";
+        let key = avatar_key(pic);
+        assert!(key.starts_with("h:") && key.len() == 18, "{key}");
+        assert_ne!(key, avatar_key("data:image/jpeg;base64,/9j/4AAR+=="));
+        let mut rows = vec![row("Ирина", pic), row("Лиза", pic), row("Павел", "")];
+        let pics = take_avatars(&mut rows);
+        assert_eq!(rows.iter().map(|c| c.avatar.as_str()).collect::<Vec<_>>(), [key.as_str(), key.as_str(), ""]);
+        let mut live = Live::default();
+        live.avatars.extend(pics);
+        live.chats.insert("a1".into(), rows);
+        // the picture goes once, however many rows show it
+        assert_eq!(avatars_news(&mut live), (HashMap::from([(key.clone(), pic.to_string())]), vec![]));
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![]));
+        // no row shows it any more: forgotten, and the rail is told to forget it
+        live.chats.insert("a1".into(), vec![row("Ирина", "")]);
+        prune_avatars(&mut live);
+        assert!(live.avatars.is_empty());
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![key.clone()]));
+        assert_eq!(avatars_news(&mut live), (HashMap::new(), vec![]));
+    }
+
+    #[test]
+    fn who_may_sleep() {
+        let mut store = Store::default();
+        for (id, pinned) in [("a", false), ("b", true), ("c", false), ("d", false)] {
+            store.accounts.push(Account::new(id.into(), id.into(), "#3aa0ff".into(), None, pinned));
+        }
+        store.active = Some("a".into());
+        let mut live = Live::default();
+        live.busy.insert("c".into(), std::time::Instant::now());
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        live.waiters.insert("t1".into(), ("d".into(), tx));
+        // open, pinned, forwarding, waiting for a message's answer
+        assert!(["a", "b", "c", "d"].iter().all(|id| !sleepable(&store, &live, id)));
+        live.waiters.clear();
+        assert!(sleepable(&store, &live, "d"));
+        // a forward that never said it ended stops counting after BUSY_MAX
+        if let Some(long_ago) = std::time::Instant::now().checked_sub(BUSY_MAX + std::time::Duration::from_secs(1)) {
+            live.busy.insert("c".into(), long_ago);
+            assert!(sleepable(&store, &live, "c"));
+        }
+    }
+
+    /// Every command is listed everywhere Tauri needs it (a missing one is silently denied, v0.1.106-0.1.119),
+    /// and every page calls only commands it is allowed.
+    #[test]
+    fn commands_and_permissions_agree() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let lib = read(&root.join("src/lib.rs"));
+        let mut commands = BTreeSet::new();
+        let mut lines = lib.lines().map(str::trim);
+        while let Some(line) = lines.next() {
+            if line == "#[tauri::command]" {
+                let f = lines.next().unwrap_or_default();
+                let f = f.trim_start_matches("pub(crate) ").trim_start_matches("pub ").trim_start_matches("async ");
+                let name = f.strip_prefix("fn ").unwrap_or_else(|| panic!("no fn after #[tauri::command]: {f}"));
+                commands.insert(name.split(['(', '<']).next().unwrap().to_string());
+            }
+        }
+        let start = lib.find("generate_handler![").unwrap() + "generate_handler![".len();
+        let handler: BTreeSet<String> =
+            lib[start..][..lib[start..].find(']').unwrap()].split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+        let build = read(&root.join("build.rs"));
+        let start = build.find(".commands(&[").unwrap();
+        let built: BTreeSet<String> = build[start..][..build[start..].find("])").unwrap()].split('"').skip(1).step_by(2).map(String::from).collect();
+        assert!(commands.len() > 30, "{commands:?}");
+        assert_eq!(handler, commands, "generate_handler! and the #[tauri::command] functions");
+        assert_eq!(built, commands, "build.rs and the #[tauri::command] functions");
+
+        let allowed = |file: &str| -> BTreeSet<String> {
+            let v: serde_json::Value = serde_json::from_str(&read(&root.join("capabilities").join(file))).unwrap();
+            v["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()?.strip_prefix("allow-")).map(|c| c.replace('-', "_")).collect()
+        };
+        let (rail, accounts) = (allowed("rail.json"), allowed("accounts.json"));
+        assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "rail.json + accounts.json");
+        assert!(accounts.iter().all(|c| c.starts_with("acc_")), "the Gem Space pages get only acc_* commands: {accounts:?}");
+
+        // invoke('name' / invoke("name" in a script
+        fn invoked(text: &str) -> BTreeSet<String> {
+            text.match_indices("invoke(")
+                .filter_map(|(i, _)| {
+                    let rest = text[i + "invoke(".len()..].trim_start();
+                    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+                    let name: String = rest[1..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
+                    rest[1 + name.len()..].starts_with(quote).then_some(name)
+                })
+                .collect()
+        }
+        let scripts = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+            let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "js")).collect();
+            v.sort();
+            v
+        };
+        let check = |files: Vec<std::path::PathBuf>, may: &BTreeSet<String>, cap: &str| {
+            for f in files {
+                let called = invoked(&read(&f));
+                let missing: Vec<&String> = called.difference(may).collect();
+                assert!(missing.is_empty(), "{} calls {missing:?}, not allowed in capabilities/{cap}", f.display());
+            }
+        };
+        let ui = scripts(&root.join("ui"));
+        assert!(!ui.is_empty());
+        check(ui, &rail, "rail.json");
+        let mut pages = scripts(&root.join("../shared"));
+        pages.push(root.join("src/inject.js"));
+        check(pages, &accounts, "accounts.json");
     }
 
     #[test]

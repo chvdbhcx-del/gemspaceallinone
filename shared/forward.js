@@ -126,7 +126,8 @@
         if (grab) {
           var g = grab;
           grab = null;
-          holdUntil = Date.now() + 2000;
+          // answered: Gem Space's own "Переслать" right after this opens as usual again
+          holdUntil = 0;
           if (ours && p.groupId) { try { g(p.groupId, ids); } catch (e) {} }
           else toast('Не удалось определить сообщение. Ничего не отправлено.');
           return { close: function () {} };
@@ -621,6 +622,132 @@
     bar();
   }
 
+  // ---------- one broadcast message, in the background ----------
+  // Hovi Space's broadcast (рассылка: lib.rs broadcast_send, Android bcStep, shared/chats.js __gemspaceSend):
+  // the text goes to the chat of this exact name through Gem Space's own messaging service, as the forward
+  // above sends, so the chat is never opened (nor marked read), nothing is typed and the screen stays as it is.
+  // Answers with __gemspaceSent({token, ok, error}), or calls `token` back when it is a function; "E_NOBG"
+  // when Gem Space's services are not available here, so Hovi Space sends it the visible way instead.
+  function norm(v) { return String(v == null ? '' : v).replace(/[\s​]+/g, ' ').trim(); }
+  // the chats of this account with this name, as the chat list shows it (shared/chats.js: at most 80 characters)
+  function groupsNamed(name) {
+    var out = [];
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'isFake')) return;
+        var t = norm(get(g, 'title') || get(g, 'avatarTitle'));
+        if (t === name || (name.length === 80 && t.slice(0, 80) === name)) out.push(g);
+      });
+    } catch (e) {}
+    return out;
+  }
+  // text in a message field of the page: the chat open there has a draft that Gem Space would clear
+  function draft() {
+    var all = document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.closest('[data-test="group-link"], [data-test="groups-navigation"], [data-test="group-search"], [role="dialog"], [data-hovi]')) continue;
+      if (norm(el.tagName === 'TEXTAREA' ? el.value : el.textContent)) return true;
+    }
+    return false;
+  }
+  function until(test, ms) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function tick() {
+        var v = null;
+        try { v = test(); } catch (e) {}
+        if (v || Date.now() - t0 > ms) return resolve(v);
+        setTimeout(tick, 250);
+      })();
+    });
+  }
+  // the shape of a plain text message: copied from a real text message the page has loaded (scalars kept,
+  // lists emptied, nested objects such as link previews dropped), remembered for pages that have none loaded yet
+  var RT_KEY = 'hovi-rt-shape';
+  function eachMessage(ms, fn) {
+    var src = null;
+    ['messages', 'data', 'items', 'list', 'messagesList'].some(function (k) { var v = get(ms, k); if (v && typeof v === 'object') { src = v; return true; } return false; });
+    if (!src) return;
+    try {
+      if (Array.isArray(src)) src.forEach(fn);
+      else if (typeof src.forEach === 'function') src.forEach(function (v) { fn(v); });
+      else Object.keys(src).forEach(function (k) { fn(src[k]); });
+    } catch (e) {}
+  }
+  function rtShape() {
+    var shape = null;
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (shape) return;
+        var ms = get(g, 'messagesStore');
+        if (!ms) return;
+        eachMessage(ms, function (m) {
+          if (shape || !m || !m.payload || m.payload.payloadType !== 'RichText' || typeof m.payload.toJSON !== 'function') return;
+          var j;
+          try { j = plain(m.payload.toJSON()); } catch (e) { return; }
+          if (!j || typeof j.text !== 'string') return;
+          var out = {};
+          Object.keys(j).forEach(function (k) {
+            var v = j[k];
+            if (Array.isArray(v)) out[k] = [];
+            else if (v === null || typeof v !== 'object') out[k] = v;
+          });
+          shape = out;
+        });
+      });
+    } catch (e) {}
+    try {
+      if (shape) localStorage.setItem(RT_KEY, JSON.stringify(shape));
+      else shape = JSON.parse(localStorage.getItem(RT_KEY) || 'null');
+    } catch (e) {}
+    return shape && shape.payloadType === 'RichText' ? shape : null;
+  }
+  function textPayload(body) {
+    var p = rtShape() || { payloadType: 'RichText' };
+    p = plain(p);
+    p.text = body;
+    return p;
+  }
+  var bgBusy = false;
+  window.__hoviSendBg = function (name, body, token) {
+    function answer(ok, error) {
+      try {
+        if (typeof token === 'function') token(ok, error || '');
+        else if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' });
+      } catch (e) {}
+    }
+    name = String(name || ''); body = String(body || '').replace(/\r\n?/g, '\n');
+    if (!name || !body.trim()) return answer(false, 'Пустой текст');
+    if (bgBusy) return answer(false, 'Предыдущее сообщение ещё отправляется');
+    if (run && !run.done) return answer(false, 'В этом аккаунте идёт пересылка без имени');
+    if (!internals(true)) return answer(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+    function done(ok, error) { bgBusy = false; answer(ok, error); }
+    bgBusy = true;
+    (async function () {
+      // a page that has just opened may still be loading its chats
+      var found = await until(function () {
+        var l = groupsNamed(name);
+        return l.length && !ROOT.GroupsStore.isLoading ? l : null;
+      }, 15000) || groupsNamed(name);
+      if (!found.length) return done(false, 'Чат не найден в списке');
+      if (found.length > 1) return done(false, 'E_DUP: Два чата с именем «' + name + '» — откройте нужный и вставьте вручную');
+      var g = found[0];
+      if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, 'Нельзя писать в этот чат');
+      if (ROOT.GroupsStore.activeGroupId === get(g, 'id') && draft()) return done(false, 'В поле уже есть черновик, чат пропущен');
+      if (!hooked()) return done(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+      var res = await sendOne(get(g, 'id'), textPayload(body));
+      if (res.ok) return done(true, '');
+      var code = String(res.code || '');
+      if (code === 'TIMEOUT') return done(false, 'TIMEOUT: Gem Space не подтвердил отправку, сообщение могло уйти');
+      if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) return done(false, 'Нельзя писать в этот чат (' + code + ')');
+      if (/^E_/.test(code)) return done(false, code + ': ' + why(code));
+      done(false, 'Не отправлено: ' + code);
+    })().catch(function (e) {
+      done(false, 'Ошибка: ' + (e && e.message || e));
+    });
+  };
+
   // the progress card: built once per run and then only updated, so "Стоп" stays the same element (a click
   // or keyboard focus on it is never lost to the redraw every second) and the list keeps its scroll
   function bar() {
@@ -634,6 +761,7 @@
       el.setAttribute('role', 'region');
       el.setAttribute('aria-label', 'Пересылка без имени');
       el.innerHTML = '<div class="hvf-head"><span class="hvf-tt"><b>Пересылка без имени</b><small></small></span>' +
+        '<button type="button" class="hvf-min" aria-expanded="true"></button>' +
         '<button type="button" class="hovi-btn hvf-stop">Стоп</button></div>' +
         '<div class="hvf-prog"></div><div class="hvf-reason" hidden></div>' +
         '<button type="button" class="hovi-btn link hvf-more" aria-expanded="false"></button><div class="hvf-items" hidden></div>';
@@ -645,8 +773,16 @@
         bar();
       });
       el.querySelector('.hvf-more').addEventListener('click', function () { if (run) { run.open = !run.open; bar(); } });
+      el.querySelector('.hvf-min').addEventListener('click', function () { if (run) { run.min = !run.min; bar(); } });
       document.body.appendChild(el);
     }
+    barShown();
+    el.classList.toggle('min', !!run.min);
+    var mb = el.querySelector('.hvf-min');
+    mb.textContent = run.min ? '▴' : '▾';
+    mb.title = run.min ? 'Развернуть' : 'Свернуть';
+    mb.setAttribute('aria-label', mb.title);
+    mb.setAttribute('aria-expanded', run.min ? 'false' : 'true');
     var items = run.items, total = items.length;
     var n = function (s) { return items.filter(function (x) { return x.status === s; }).length; };
     var ok = n('ok'), bad = n('err'), skip = n('skip');
@@ -678,6 +814,18 @@
       if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
     }
   }
+  // Gem Space's own window (another dialog) is open: the card steps aside until it closes
+  var barHidden = false;
+  function barShown() {
+    var el = document.querySelector('.hvf-bar');
+    if (!el) { barHidden = false; return; }
+    var ds = document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+    var over = false;
+    for (var i = 0; i < ds.length && !over; i++) over = !ds[i].closest('[data-hovi]') && ds[i].getClientRects().length > 0;
+    barHidden = over;
+    el.style.display = over ? 'none' : '';
+  }
+
   // the page is closed or reloaded in the middle: Hovi Space may put the account to sleep again
   window.addEventListener('pagehide', function () { if (run && !run.done) edit({ busy: false }); });
 
@@ -746,7 +894,7 @@
       '.hvf-go{display:inline-flex;align-items:center;gap:6px;height:40px !important;padding:0 18px !important;border-radius:10px !important}',
       '.hvf-cancel{height:40px !important;border-radius:10px !important}',
       '.hovi-btn:disabled{opacity:.45;cursor:default}',
-      '.hvf-bar{position:fixed;top:72px;right:16px;z-index:2147482999;box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:12px;',
+      '.hvf-bar{position:fixed;top:72px;right:16px;z-index:999;box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:12px;',
       'background:var(--base-10,#fafafa);color:var(--base-110,#1f1f21);border:1px solid var(--base-30,#e7e6e8);box-shadow:var(--box-shadow-popover,0 10px 40px #0000001a);',
       'font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
       '.hvf-head{display:flex;align-items:center;gap:10px}',
@@ -763,6 +911,14 @@
       '.hvf-it span{flex-shrink:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hvf-it small{color:var(--base-80,#65636b);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hvf-it.ok i{color:#43a047}.hvf-it.err i,.hvf-it.err small{color:#e34646}',
+      '.hvf-min{width:28px;height:28px;flex-shrink:0;border:0;border-radius:50%;background:none;color:var(--base-80,#65636b);font:14px/1 Arial,sans-serif;cursor:pointer}',
+      '.hvf-min:hover{background:var(--base-20,#edecee)}',
+      // minimised: one line, as a pill
+      '.hvf-bar.min{width:auto;max-width:calc(100vw - 32px);padding:4px 6px 4px 14px;border-radius:20px}',
+      '.hvf-bar.min .hvf-tt b,.hvf-bar.min .hvf-prog,.hvf-bar.min .hvf-reason,.hvf-bar.min .hvf-more,.hvf-bar.min .hvf-items{display:none}',
+      '.hvf-bar.min .hvf-tt small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      // a phone: at the bottom, above the message field, so the chat's header stays free
+      '@media (max-width:600px){.hvf-bar{top:auto;bottom:76px;left:8px;right:8px;width:auto}.hvf-bar.min{left:auto}}',
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
@@ -808,6 +964,8 @@
       if (!internals(true)) return toast('Пересылка без имени сейчас недоступна: Gem Space изменился. Ничего не отправлено.');
       // Gem Space's own "Переслать" knows the message: its window is caught before it opens (hook)
       grab = function (groupId, ids) {
+        // a message's own menu while several are selected: which ones are meant is not certain
+        if (!multi && ids.length > 1) return toast('Выбрано несколько сообщений: нажмите «Переслать без имени» на панели над чатом. Ничего не отправлено.');
         var msgs = takeMessages(groupId, multi ? ids : ids.slice(0, 1));
         if (!msgs || !msgs.length) return toast('Сообщение не найдено. Ничего не отправлено.');
         setTimeout(function () {
@@ -824,8 +982,12 @@
     });
     fwd.after(b);
   }
+  var dirty = false;
   function scan() {
     timer = null;
+    // a hidden page has no menus open: it is looked at when it shows again
+    if (document.hidden) { dirty = true; return; }
+    barShown();
     var list = document.querySelectorAll('[data-test="menu-item-forward"]');
     for (var i = 0; i < list.length; i++) addItem(list[i]);
     // several selected messages: the bar above the chat has a text button "Переслать"
@@ -844,15 +1006,16 @@
   function boot() {
     try {
       new MutationObserver(function (l) {
-        for (var i = 0; i < l.length; i++) if (l[i].addedNodes.length) return soon();
+        for (var i = 0; i < l.length; i++) if (l[i].addedNodes.length || (barHidden && l[i].removedNodes.length)) return soon();
       }).observe(document.body, { childList: true, subtree: true });
     } catch (e) {}
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && dirty) { dirty = false; soon(); }
+    });
     // the services are looked up once the page has started (they exist on the login page already)
     setTimeout(internals, 3000);
   }
   if (document.body) boot();
   else document.addEventListener('DOMContentLoaded', boot);
 
-  // for Hovi Space's own checks (docs/ui-audit): the dialog without a real message
-  window.__hoviForwardTest = { internals: internals, chats: chats, dialog: dialog };
 })();

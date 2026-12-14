@@ -1,0 +1,145 @@
+// Smoke test of the desktop rail UI (desktop/ui) in Chromium, fed by the demo state (docs/demo/demo-state.js)
+// with every Tauri command recorded: Ctrl+K, the three rail views, settings, «Все чаты», a tile drag and the
+// grid edge drag. Fails on a page error or console.error, and on a command the rail's ACL would deny.
+//   node tests/ui/rail.spec.js
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const assert = require('assert');
+const { chromium } = require('./pw');
+
+const ROOT = path.resolve(__dirname, '../..');
+const RAIL = 'file://' + path.join(ROOT, 'desktop/ui/index.html');
+const ALLOWED = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'desktop/capabilities/rail.json'), 'utf8')).permissions);
+
+// runs after demo-state.js: records every invoke, and answers set_settings with a state push as the app does
+const RECORDER = `(() => {
+  const t = window.__TAURI__, orig = t.core.invoke, listeners = {};
+  window.__calls = [];
+  window.__push = async (patch) => {
+    const s = JSON.parse(JSON.stringify(await orig('get_state')));
+    Object.assign(s, patch || {});
+    (listeners.state || []).forEach((cb) => cb({ payload: s }));
+  };
+  window.__emit = (n, payload) => (listeners[n] || []).forEach((cb) => cb({ payload }));
+  t.core.invoke = (cmd, args) => {
+    window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
+    if (cmd === 'set_settings') return orig('get_state').then((s) => { s.settings = args.settings; setTimeout(() => window.__push(), 0); return null; });
+    return orig(cmd, args);
+  };
+  const listen = t.event.listen;
+  t.event.listen = (n, cb) => { (listeners[n] = listeners[n] || []).push(cb); return listen(n, cb); };
+})();`;
+
+const perm = (cmd) => 'allow-' + cmd.replace(/_/g, '-');
+
+async function main() {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ru-RU' });
+  await ctx.addInitScript({ path: path.join(ROOT, 'docs/demo/demo-state.js') });
+  await ctx.addInitScript({ content: RECORDER });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
+  const calls = (cmd) => p.evaluate((c) => window.__calls.filter((x) => x[0] === c).map((x) => x[1]), cmd);
+  const steps = [];
+  const step = async (name, fn) => { await fn(); steps.push(name); console.log('ok  ' + name); };
+
+  await p.goto(RAIL);
+  await p.waitForFunction(() => document.querySelectorAll('#tiles .tile').length > 0);
+  await p.evaluate(() => { try { localStorage.setItem('gs-tip-rclick', '1'); } catch (e) {} });
+  await p.waitForTimeout(300);
+
+  await step('Ctrl+K opens and Esc closes the account search', async () => {
+    await p.locator('body').click({ position: { x: 600, y: 400 } }).catch(() => {});
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('#qs-wrap:not([hidden])');
+    assert.ok((await calls('set_search')).some((a) => a.open === true), 'set_search {open:true} not sent');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#qs-wrap', { state: 'hidden' });
+    assert.ok((await calls('set_search')).some((a) => a.open === false), 'set_search {open:false} not sent');
+  });
+
+  const setView = async (v) => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-view');
+    await p.click(`#s-view button[data-v="${v}"]`);
+    await p.click('#f-ok');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    await p.waitForFunction((v) => document.body.dataset.view === v, v);
+  };
+  await step('settings switch the rail to list, grid and classic', async () => {
+    for (const v of ['list', 'grid', 'classic']) await setView(v);
+    const views = (await calls('set_settings')).map((a) => a.settings.rail_view);
+    assert.deepStrictEqual(views, ['list', 'grid', 'classic']);
+  });
+
+  await step('«Все чаты» opens with rows and closes', async () => {
+    await p.click('#feed');
+    await p.waitForSelector('#panel:not([hidden])');
+    await p.waitForFunction(() => document.querySelectorAll('#feed-list .gs-row').length > 0);
+    assert.ok((await calls('set_panel')).some((a) => a.open === true), 'set_panel {open:true} not sent');
+    await p.click('#p-close');
+    await p.waitForSelector('#panel', { state: 'hidden' });
+  });
+
+  await step('a chat picture that comes after its row replaces the initials', async () => {
+    await p.click('#feed');
+    await p.waitForSelector('#panel:not([hidden])');
+    const key = 'h:00000000000000a1';
+    await p.evaluate(async (key) => {
+      const s = JSON.parse(JSON.stringify(await window.__TAURI__.core.invoke('get_state')));
+      s.chats.a1[0].avatar = key;
+      await window.__push({ chats: s.chats });
+    }, key);
+    const row = '#feed-list .gs-row[data-a="a1"][data-n="Ирина Морозова"]';
+    await p.waitForTimeout(300);
+    assert.strictEqual(await p.$$eval(row + ' img', (x) => x.length), 0, 'a row whose picture has not come shows its initials');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=';
+    await p.evaluate(([key, png]) => window.__emit('avatars', { add: { [key]: png }, drop: [] }), [key, png]);
+    await p.waitForFunction((row) => { const im = document.querySelector(row + ' img'); return im && im.src.startsWith('data:image/png'); }, row, { timeout: 2000 });
+    await p.click('#p-close');
+    await p.waitForSelector('#panel', { state: 'hidden' });
+  });
+
+  await step('a dragged tile moves the account and leaves no tile shifted', async () => {
+    const ids = await p.$$eval('#tiles .tile', (t) => t.map((x) => x.dataset.id));
+    const tile = p.locator(`#tiles .tile[data-id="${ids[0]}"]`);
+    const bb = await tile.boundingBox();
+    const x = bb.x + bb.width / 2, y = bb.y + bb.height / 2;
+    await p.mouse.move(x, y); await p.mouse.down();
+    for (let i = 1; i <= 20; i++) { await p.mouse.move(x, y + (i * bb.height * 2.2) / 20); await p.waitForTimeout(16); }
+    await p.mouse.up();
+    await p.waitForTimeout(600);
+    const mv = await calls('move_account');
+    assert.ok(mv.length === 1 && mv[0].id === ids[0] && mv[0].delta > 0, 'move_account not sent as expected: ' + JSON.stringify(mv));
+    const left = await p.$$eval('#tiles .tile', (t) => t.filter((x) => (x.style.transform && x.style.transform !== 'none') || x.classList.contains('dragging')).map((x) => x.dataset.id + ' ' + x.style.transform));
+    assert.deepStrictEqual(left, [], 'tiles left shifted after the drop');
+    assert.ok(!(await p.$eval('#tiles', (t) => t.classList.contains('sorting'))), '#tiles still .sorting');
+  });
+
+  await step('grid view: dragging the right edge calls rail_resize', async () => {
+    await setView('grid');
+    const g = await p.locator('#grip').boundingBox();
+    assert.ok(g && g.width > 0 && g.height > 0, '#grip not visible in the grid view');
+    const x = g.x + g.width / 2, y = g.y + g.height / 2;
+    await p.mouse.move(x, y); await p.mouse.down();
+    for (let i = 1; i <= 10; i++) { await p.mouse.move(x + i * 6, y); await p.waitForTimeout(20); }
+    await p.mouse.up();
+    await p.waitForTimeout(200);
+    const rr = await calls('rail_resize');
+    assert.ok(rr.length > 0, 'rail_resize not sent');
+    const last = rr[rr.length - 1];
+    assert.ok(last.done === true && last.width > g.x, 'last rail_resize is not the final one: ' + JSON.stringify(last));
+  });
+
+  const all = await p.evaluate(() => window.__calls.map((x) => x[0]));
+  const denied = [...new Set(all)].filter((c) => !ALLOWED.has(perm(c)));
+  await browser.close();
+  assert.deepStrictEqual(denied, [], 'commands the rail capability (desktop/capabilities/rail.json) would deny');
+  assert.deepStrictEqual(errors, [], 'page errors / console errors');
+  console.log(`rail.spec: ${steps.length} steps passed, commands used: ${[...new Set(all)].sort().join(', ')}`);
+}
+
+main().catch((e) => { console.error('FAIL rail.spec: ' + (e && e.stack || e)); process.exit(1); });

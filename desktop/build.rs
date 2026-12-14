@@ -39,6 +39,7 @@ fn main() {
         "template_insert",
         "set_search",
         "rail_resize",
+        "restart_app",
     ])))
     .expect("failed to run tauri-build");
 }

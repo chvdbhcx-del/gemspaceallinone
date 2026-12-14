@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private val views = LinkedHashMap<String, WebView>(16, 0.75f, true)
     /** accounts whose Gem Space page has finished loading (a broadcast waits for it after waking one) */
     private val pageReady = HashSet<String>()
+    /** accounts whose page has sent its chat list since it started loading: Gem Space's stores are filled then
+     *  (a broadcast sent in the background waits for it) */
+    private val chatsSeen = HashSet<String>()
     private val unread = HashMap<String, Int>()
     private val attention = HashSet<String>()
     /** new messages of all accounts, from their notifications (Feed.kt) */
@@ -97,7 +100,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listChips: LinearLayout
     private lateinit var listRows: LinearLayout
     private lateinit var listScroll: ScrollView
-    private val avatars = android.util.LruCache<String, android.graphics.Bitmap>(120)
+    /** chat pictures decoded from the pages' data URLs, at most 8 MB of them */
+    private val avatars = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+    /** each account's own picture for its tile: account id -> (its data URL, the picture) */
+    private val accountAvatars = HashMap<String, Pair<String, android.graphics.Bitmap>>()
+    /** pictures being decoded and the image views waiting for them */
+    private val avatarWaiters = HashMap<String, MutableList<ImageView>>()
     private val avatarsFailed = HashSet<String>()
     private val avatarPoolLazy = lazy { java.util.concurrent.Executors.newFixedThreadPool(3) }
     private val avatarPool by avatarPoolLazy
@@ -121,7 +131,10 @@ class MainActivity : AppCompatActivity() {
     private val injectJs by lazy {
         // inject.js reroutes notifications; chats.js (shared with Windows) reads the chat list for "Все чаты";
         // crm.js puts statuses, reminders, notes and templates into Gem Space's own menus
-        listOf("inject.js", "chats.js", "crm.js", "forward.js", "motion.js").joinToString("\n") { f -> assets.open(f).bufferedReader().use { it.readText() } }
+        // each file in its own try, so one that fails does not stop the others
+        listOf("inject.js", "chats.js", "crm.js", "forward.js", "motion.js").joinToString("\n") { f ->
+            "try {\n" + assets.open(f).bufferedReader().use { it.readText() } + "\n} catch (e) { console.error('Hovi Space $f', e); }"
+        }
     }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -224,9 +237,12 @@ class MainActivity : AppCompatActivity() {
             ?: store.active?.takeIf { store.find(it) != null }
             ?: store.accounts.firstOrNull()?.id
         if (start != null) switchTo(start) else render()
+        // "Не усыплять" accounts load too, hidden and one after another, so they get messages from the start
+        if (!demo) store.accounts.filter { it.pinned && it.id != start }.forEachIndexed { k, a -> bcHandler.postDelayed({ wakeHidden(a.id) }, 1500L * (k + 1)) }
         // cloud updates: a newer release is offered once (Updater.kt)
-        if (!demo) pages.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
-        if (demo) pages.postDelayed({ if (!isFinishing) demoScreen(intent.getStringExtra("screen").orEmpty()) }, 900)
+        if (!demo) bcHandler.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
+        if (demo) bcHandler.postDelayed({ if (!isFinishing) demoScreen(intent.getStringExtra("screen").orEmpty()) }, 900)
+        shownConfig = configKey(resources.configuration)
         updateKeepAlive()
         bcHandler.postDelayed(remindTick, 3_000)
         openChatFrom(intent)
@@ -248,8 +264,21 @@ class MainActivity : AppCompatActivity() {
         backToList = true
         val key = "$account|$chat"
         if (meta.isDue(key)) { meta.reminders.remove(key); saveMeta() }
-        pages.postDelayed({ openChat(account, chat) }, if (account in pageReady) 0L else 4_000L)
+        val gen = ++chatOpenGen
+        var waited = 0
+        // the page needs its chat list first: asked every 500 ms for up to 30 s
+        val tryOpen = object : Runnable {
+            override fun run() {
+                if (isDestroyed || gen != chatOpenGen || store.active != account) return
+                if ((account !in pageReady || chats[account].isNullOrEmpty()) && waited < 30_000) { waited += 500; bcHandler.postDelayed(this, 500); return }
+                openChat(account, chat)
+            }
+        }
+        tryOpen.run()
     }
+
+    /** a newer chat to open from a notification cancels the wait of the one before */
+    private var chatOpenGen = 0
 
     override fun onResume() {
         super.onResume()
@@ -261,6 +290,40 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+    }
+
+    /** The night mode and the font scale the bar was built for (the activity handles these changes itself). */
+    private var shownConfig = ""
+
+    private fun configKey(c: android.content.res.Configuration) =
+        "${c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK}|${c.fontScale}|${c.densityDpi}" +
+            if (Build.VERSION.SDK_INT >= 31) "|${c.fontWeightAdjustment}" else ""
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val key = configKey(newConfig)
+        if (key == shownConfig) return
+        shownConfig = key
+        rebuildUi()
+    }
+
+    /** Builds the bar, the list and the welcome screen again in the new colours and sizes; the account pages
+     *  are only moved over, never reloaded. */
+    private fun rebuildUi() {
+        val kept = views.values.toList()
+        kept.forEach { pages.removeView(it) }
+        val wasOpen = listOpen
+        buildUi()
+        val page = ContextCompat.getColor(this, R.color.page)
+        kept.forEach { wv ->
+            wv.setBackgroundColor(page)
+            pages.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        shownBar = 0
+        shownPage = null
+        listSearch.setText(listQuery)
+        if (wasOpen) { listPanel.visibility = View.VISIBLE; fillList() }
+        render()
     }
 
     override fun onDestroy() {
@@ -311,6 +374,15 @@ class MainActivity : AppCompatActivity() {
     // ---------- UI ----------
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    /** Press feedback on a custom button: a ripple in the text colour at 12 %, in [radius] dp corners, [insetV] px
+     *  in from the top and bottom (for a pill drawn inside a taller touch target). */
+    private fun pressable(v: View, radius: Int = R_LG, insetV: Int = 0) {
+        val fg = ContextCompat.getColor(this, R.color.fg)
+        val mask = GradientDrawable().apply { cornerRadius = dp(radius).toFloat(); setColor(Color.WHITE) }
+        v.foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf((fg and 0x00FFFFFF) or 0x1F000000), null,
+            if (insetV > 0) android.graphics.drawable.InsetDrawable(mask, 0, insetV, 0, insetV) else mask)
+    }
 
     private val night: Boolean
         get() = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -454,8 +526,9 @@ class MainActivity : AppCompatActivity() {
                 // the same big button as the sheets' primary(): 54dp high, 16dp corners
                 text = "Добавить первый аккаунт"; gravity = Gravity.CENTER; textSize = 16f; typeface = fontHeavy
                 setTextColor(Color.WHITE); setPadding(dp(24), 0, dp(24), 0)
-                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(ContextCompat.getColor(this@MainActivity, R.color.accent)) }
+                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(ContextCompat.getColor(this@MainActivity, R.color.accentFill)) }
                 setOnClickListener { editAccount(null) }
+                pressable(this)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply { topMargin = dp(14) })
             addView(TextView(context).apply {
                 text = "Откроется обычная веб-версия Gem Space, вход такой же, как в браузере."
@@ -465,6 +538,7 @@ class MainActivity : AppCompatActivity() {
                 text = "Восстановить из резервной копии"; textSize = 14f; typeface = fontBold; gravity = Gravity.CENTER
                 setTextColor(muted); setPadding(dp(8), dp(14), dp(8), dp(8))
                 setOnClickListener { backupOpen.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
+                pressable(this, R_MD)
             })
         }
         welcome = ScrollView(this).apply {
@@ -481,6 +555,15 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         pages.addView(pageProgress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.TOP))
+        crashNote = TextView(this).apply {
+            text = "Страница несколько раз падала.\nНажмите, чтобы перезагрузить"
+            textSize = 15f; typeface = fontBold; gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.muted))
+            setBackgroundColor(ContextCompat.getColor(context, R.color.page))
+            visibility = View.GONE
+            setOnClickListener { store.active?.let { crashed -= it; crashTimes.remove(it); switchTo(it) } }
+        }
+        pages.addView(crashNote, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         buildList()
         root.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -549,7 +632,8 @@ class MainActivity : AppCompatActivity() {
         maxLines = 1
         gravity = Gravity.CENTER
         setPadding(dp(2), 0, dp(2), 0)
-        ellipsize = android.text.TextUtils.TruncateAt.END
+        // "Продажи Москва" / "Продажи Казань" keep their different ends
+        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         setTextColor(ContextCompat.getColor(context, if (strong) R.color.fg else R.color.muted))
         typeface = if (strong) fontHeavy else fontBold
     }
@@ -613,7 +697,7 @@ class MainActivity : AppCompatActivity() {
                     animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
                 }
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(9).toFloat(); setColor(accent)
+                    cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill))
                     setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                 }
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
@@ -646,7 +730,7 @@ class MainActivity : AppCompatActivity() {
             isClickable = true // touches never fall through to the page under it
         }
         listTabs = FrameLayout(this)
-        listPanel.addView(listTabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
+        listPanel.addView(listTabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
             setMargins(dp(12), dp(10), dp(12), dp(8))
         })
         listSearch = EditText(this).apply {
@@ -662,13 +746,19 @@ class MainActivity : AppCompatActivity() {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(t: CharSequence?, s: Int, c: Int, n: Int) {}
                 override fun onTextChanged(t: CharSequence?, s: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(e: android.text.Editable?) { listQuery = e?.toString().orEmpty(); fillList() }
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    val q = e?.toString().orEmpty()
+                    if (q == listQuery) return
+                    listQuery = q
+                    // typing fast refills the list once, 200 ms after the last letter
+                    bcHandler.removeCallbacks(searchRun); bcHandler.postDelayed(searchRun, 200)
+                }
             })
         }
         // "Рассылка" is an action, not a filter: an icon button next to the search, away from the filter chips
         listSearchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(listSearch, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(listSearch, LinearLayout.LayoutParams(0, dp(48), 1f))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_megaphone); setColorFilter(muted)
                 contentDescription = "Рассылка"
@@ -679,7 +769,8 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
                 }
                 setOnClickListener { broadcastDialog() }
-            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) })
+                pressable(this, R_MD)
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         }
         listPanel.addView(listSearchRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             setMargins(dp(12), 0, dp(12), dp(4))
@@ -747,8 +838,10 @@ class MainActivity : AppCompatActivity() {
     private fun refreshList() {
         if (!listOpen || listRefreshPending) return
         listRefreshPending = true
-        listPanel.postDelayed({ listRefreshPending = false; if (listOpen) fillList() }, 300)
+        bcHandler.postDelayed({ listRefreshPending = false; if (listOpen && !isDestroyed) fillList() }, 300)
     }
+
+    private val searchRun = Runnable { if (listOpen && !isDestroyed) fillList() }
 
     private fun chip(text: String, count: Int, dot: Int?, on: Boolean, onClick: () -> Unit) = TextView(this).apply {
         val fg = ContextCompat.getColor(context, R.color.fg)
@@ -773,6 +866,7 @@ class MainActivity : AppCompatActivity() {
         }, 0, dp(8), 0, dp(8))
         setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { onClick() }
+        pressable(this, R_PILL, dp(8))
     }
 
     private fun addChip(v: View) = listChips.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
@@ -782,7 +876,7 @@ class MainActivity : AppCompatActivity() {
         listTabs.removeAllViews()
         val feedN = feed.size
         listTabs.addView(segmented(listOf("Все чаты", if (feedN > 0) "Лента · $feedN ${plural(feedN, "новое", "новых", "новых")}" else "Лента"), tabs.indexOf(feedTab)) { i ->
-            if (tabs[i] != feedTab) listPanel.postDelayed({ feedTab = tabs[i]; listShown.clear(); listScroll.scrollTo(0, 0); fillList() }, 180)
+            if (tabs[i] != feedTab) bcHandler.postDelayed({ if (!isDestroyed) { feedTab = tabs[i]; listShown.clear(); listScroll.scrollTo(0, 0); fillList() } }, 180)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         listSearchRow.visibility = if (feedTab == "all") View.VISIBLE else View.GONE
         listChips.removeAllViews()
@@ -807,7 +901,7 @@ class MainActivity : AppCompatActivity() {
         if (chatFilter != null && chatFilter != UNREAD && chatFilter != REMIND && chatFilter?.startsWith(LABEL) != true && chatFilter?.startsWith(STATUS) != true &&
             store.find(chatFilter!!) == null) chatFilter = null
         val all = store.accounts.flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
-            .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { ChatRow.timeOf(it.second.time) }.thenBy { it.third })
+            .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
         val unreadN = all.count { it.second.unread > 0 }
         addChip(chip("Все", 0, null, chatFilter == null) { chatFilter = null; fillList() })
         addChip(chip("Непрочитанные", unreadN, null, chatFilter == UNREAD) { chatFilter = UNREAD; fillList() })
@@ -841,9 +935,19 @@ class MainActivity : AppCompatActivity() {
                 (chatFilter?.startsWith(LABEL) == true && chatFilter!!.removePrefix(LABEL) in labelIds(a.id, c.name))) &&
                 (q.isEmpty() || c.name.lowercase().contains(q) || c.preview.lowercase().contains(q) || meta.notes[key].orEmpty().lowercase().contains(q))
         }.let { r -> if (chatFilter == REMIND) r.sortedBy { (a, c, _) -> meta.reminders["${a.id}|${c.name}"] ?: Long.MAX_VALUE } else r }
-        // accounts whose list has not come yet: a compact row with a spinner on top, not a footnote
+        // accounts whose list has not come yet: a compact row with a spinner on top, not a footnote; only the
+        // awake ones load, the sleeping ones say so and load on a tap
         val missing = store.accounts.filter { chats[it.id].isNullOrEmpty() }
-        if (missing.isNotEmpty() && all.isNotEmpty()) listRows.addView(LinearLayout(this).apply {
+        val loading = missing.filter { views.containsKey(it.id) }
+        val asleep = missing.filter { !views.containsKey(it.id) && canLoad(it.id) }
+        if (asleep.isNotEmpty()) listRows.addView(TextView(this).apply {
+            text = if (refreshing.isNotEmpty()) "Обновляются спящие: осталось ${refreshing.size}" else "Спят: ${asleep.size} (нажмите, чтобы обновить)"
+            textSize = 12f; setTextColor(muted); setPadding(dp(12), dp(10), dp(12), dp(10))
+            contentDescription = "Спят: " + asleep.joinToString(", ") { it.name }
+            setOnClickListener { refreshSleeping(asleep.map { it.id }) }
+            pressable(this, R_MD)
+        })
+        if (loading.isNotEmpty() && all.isNotEmpty()) listRows.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(4), dp(12), dp(8))
             addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
@@ -851,7 +955,7 @@ class MainActivity : AppCompatActivity() {
                 indeterminateTintList = android.content.res.ColorStateList.valueOf(muted)
             }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
             addView(TextView(context).apply {
-                text = "Загружаются: " + missing.joinToString(", ") { it.name }
+                text = "Загружаются: " + loading.joinToString(", ") { it.name }
                 textSize = 12f; setTextColor(muted); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         })
@@ -983,7 +1087,7 @@ class MainActivity : AppCompatActivity() {
             text = if (c.unread > 999) "999+" else c.unread.toString()
             textSize = 11f; typeface = fontHeavy; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setPadding(dp(6), dp(2), dp(6), dp(2)); minWidth = dp(20); minHeight = dp(20)
-            background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(accent) }
+            background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         texts.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -994,8 +1098,8 @@ class MainActivity : AppCompatActivity() {
     private fun chatAvatar(a: Account, name: String, avatar: String): FrameLayout {
         val ava = FrameLayout(this)
         ava.addView(TextView(this).apply {
-            text = Store.initials(name.replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim().ifEmpty { name })
-            textSize = 16f; setTextColor(Color.WHITE); typeface = fontHeavy; gravity = Gravity.CENTER
+            text = Store.initials(name.replace(NOT_WORD, " ").trim().ifEmpty { name })
+            textSize = 16f; setTextColor(inkOn(chatColor(name))); typeface = fontHeavy; gravity = Gravity.CENTER
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(chatColor(name)) }
         }, FrameLayout.LayoutParams(dp(50), dp(50)))
         if (avatar.isNotEmpty()) {
@@ -1008,7 +1112,7 @@ class MainActivity : AppCompatActivity() {
             loadAvatar(avatar, img)
         }
         ava.addView(TextView(this).apply {
-            text = Store.initials(a.name).take(1); textSize = 9.5f; setTextColor(Color.WHITE); typeface = fontHeavy; gravity = Gravity.CENTER
+            text = Store.initials(a.name).take(1); textSize = 9.5f; setTextColor(inkOn(a.color)); typeface = fontHeavy; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(a.color)
                 setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.page))
@@ -1024,36 +1128,49 @@ class MainActivity : AppCompatActivity() {
         return Color.parseColor(CHAT_COLORS[(h % CHAT_COLORS.size).toInt()])
     }
 
-    /** An account's picture sent by its page as a data URL (shared/chats.js), decoded once and kept by its text. */
-    private fun dataAvatar(url: String): android.graphics.Bitmap? {
-        avatars[url]?.let { return it }
-        if (url in avatarsFailed) return null
-        val bmp = try {
-            val bytes = android.util.Base64.decode(url.substringAfter(","), android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        } catch (e: Exception) { null }
-        if (bmp == null) { avatarsFailed += url; return null }
-        avatars.put(url, bmp)
+    /** A picture a page sent as a data URL, decoded here (never fetched), scaled down near [px] with inSampleSize. */
+    private fun decodeDataUrl(url: String, px: Int): android.graphics.Bitmap? = try {
+        val bytes = android.util.Base64.decode(url.substringAfter(','), android.util.Base64.DEFAULT)
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > 4096 || bounds.outHeight > 4096) null
+        else {
+            var sample = 1
+            while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= px) sample *= 2
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    } catch (e: Exception) { null }
+
+    /** An account's own picture (shared/chats.js), decoded once per picture. */
+    private fun accountAvatar(a: Account): android.graphics.Bitmap? {
+        if (!a.avatar.startsWith("data:image/")) return null
+        accountAvatars[a.id]?.let { (url, bmp) -> if (url == a.avatar) return bmp }
+        if (a.avatar in avatarsFailed) return null
+        val bmp = decodeDataUrl(a.avatar, dp(AVATAR_SIZE))
+        if (bmp == null) { avatarsFailed += a.avatar; return null }
+        accountAvatars[a.id] = a.avatar to bmp
         return bmp
     }
 
-    /** Chat pictures come from Gem Space's https links; a picture that fails to load leaves the initials. */
+    /** A chat's picture, a data URL from its page: decoded off the main thread, once for all the rows that show it. */
     private fun loadAvatar(url: String, into: ImageView) {
         into.tag = url
         avatars[url]?.let { into.setImageBitmap(it); return }
-        if (url in avatarsFailed) return
+        if (!url.startsWith("data:image/") || url in avatarsFailed) return
+        avatarWaiters[url]?.let { it += into; return }
+        avatarWaiters[url] = mutableListOf(into)
+        val px = dp(50)
         avatarPool.execute {
-            val bmp = try {
-                val con = java.net.URL(url).openConnection() as javax.net.ssl.HttpsURLConnection
-                con.connectTimeout = 8000; con.readTimeout = 8000
-                con.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
-                    ?.let { android.graphics.Bitmap.createScaledBitmap(it, dp(50), dp(50) * it.height / maxOf(1, it.width), true) }
-            } catch (e: Exception) { null }
+            val bmp = decodeDataUrl(url, px)
             runOnUiThread {
+                val waiting = avatarWaiters.remove(url).orEmpty()
                 if (isDestroyed) return@runOnUiThread
-                if (bmp == null) { avatarsFailed += url; return@runOnUiThread }
+                if (bmp == null) {
+                    if (avatarsFailed.size > 500) avatarsFailed.clear()
+                    avatarsFailed += url; return@runOnUiThread
+                }
                 avatars.put(url, bmp)
-                if (into.tag == url) into.setImageBitmap(bmp)
+                waiting.forEach { if (it.tag == url) it.setImageBitmap(bmp) }
             }
         }
     }
@@ -1157,7 +1274,7 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** A destructive neutral button ("Удалить", "Снять напоминание") in the danger colour; the theme keeps
+    /** A destructive neutral button ("Удалить", "Убрать напоминание") in the danger colour; the theme keeps
      *  Cancel and other neutral buttons muted and only the positive one in the accent. Call after show(). */
     private fun AlertDialog.dangerNeutral(): AlertDialog {
         getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
@@ -1176,7 +1293,7 @@ class MainActivity : AppCompatActivity() {
         return sb
     }
 
-    /** The colour choice of a label or status: the row shares the dialog's width in equal 44dp-high cells,
+    /** The colour choice of a label or status: the row shares the dialog's width in equal 48dp-high cells,
      *  each with a centred 32dp circle, so all eight fit without scrolling; the chosen one ringed. */
     private fun swatches(initial: Int, onPick: (Int) -> Unit): LinearLayout {
         var chosen = initial
@@ -1196,11 +1313,11 @@ class MainActivity : AppCompatActivity() {
             row.addView(FrameLayout(this).apply {
                 addView(ImageView(context).apply {
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
-                    setPadding(dp(7), dp(7), dp(7), dp(7)); setColorFilter(Color.WHITE)
+                    setPadding(dp(7), dp(7), dp(7), dp(7)); setColorFilter(inkOn(c))
                 }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
                 contentDescription = colorName(c)
                 setOnClickListener { chosen = c; paint(); onPick(c) }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
         paint()
         return row
@@ -1213,7 +1330,7 @@ class MainActivity : AppCompatActivity() {
         }
         var color = l?.color ?: Store.COLORS[store.labels.size % Store.COLORS.size]
         val input = styleField(EditText(this).apply {
-            setText(l?.name ?: ""); hint = "Например, Клиенты или Ждут оплату"; isSingleLine = true
+            setText(l?.name ?: ""); hint = "Например, Клиенты или Ждёт оплаты"; isSingleLine = true
             filters = arrayOf(android.text.InputFilter.LengthFilter(30))
         })
         val colorRow = swatches(color) { color = it }
@@ -1263,8 +1380,16 @@ class MainActivity : AppCompatActivity() {
 
     /** When each account sent its broadcast and forwarded messages of the last hour, for the hourly limit (kept in Store). */
     private val sentAt get() = store.sentAt
-    /** Accounts whose page is forwarding a message right now (shared/forward.js): never put to sleep. */
-    private val busy = mutableSetOf<String>()
+    /** Accounts whose page is forwarding a message right now (shared/forward.js) and since when it last said so:
+     *  never put to sleep. A page that falls silent for 10 minutes or starts loading again is no longer busy. */
+    private val busy = mutableMapOf<String, Long>()
+
+    private fun isBusy(id: String): Boolean {
+        val at = busy[id] ?: return false
+        if (android.os.SystemClock.elapsedRealtime() - at < BUSY_MS) return true
+        busy -= id
+        return false
+    }
 
     /** One more message sent by [account] (a broadcast or a forward): today's count and the last hour's times. */
     private fun countSent(account: String) {
@@ -1298,12 +1423,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** "сегодня в 18:00", "завтра в 09:00", "28 нояб. в 09:00" (HH:mm, as in the feed) */
+    /** "сегодня в 18:00", "завтра в 9:00", "28 нояб. в 9:00", as on Windows */
     private fun remindText(at: Long): String {
         val day = { ms: Long -> java.util.Calendar.getInstance().apply { timeInMillis = ms; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis }
         val diff = Math.round((day(at) - day(System.currentTimeMillis())) / 86_400_000.0).toInt()
         val ru = java.util.Locale.forLanguageTag("ru")
-        val hm = java.text.SimpleDateFormat("HH:mm", ru).format(java.util.Date(at))
+        val hm = java.text.SimpleDateFormat("H:mm", ru).format(java.util.Date(at))
         return when (diff) {
             0 -> "сегодня в $hm"
             1 -> "завтра в $hm"
@@ -1326,8 +1451,8 @@ class MainActivity : AppCompatActivity() {
     private val remindQuick: List<Pair<String, () -> Long>> get() = listOf(
         "Через 1 час" to { System.currentTimeMillis() + 3_600_000L },
         "Через 3 часа" to { System.currentTimeMillis() + 3 * 3_600_000L },
-        "Завтра в 09:00" to { at9(1) },
-        "В понедельник в 09:00" to { nextMonday9() },
+        "Завтра в 9:00" to { at9(1) },
+        "В понедельник в 9:00" to { nextMonday9() },
     )
 
     /** Long press on a chat of "Все чаты": what to do with it. */
@@ -1359,7 +1484,7 @@ class MainActivity : AppCompatActivity() {
         val cur = meta.chatStatus[key]
         val names = meta.statuses.map { dotted(it) }.toTypedArray()
         val b = AlertDialog.Builder(this).setTitle("Статус · ${key.substringAfter('|')}")
-        if (names.isEmpty()) b.setMessage("Статусов нет. У чата один статус, например «В работе» или «Ждёт оплату».")
+        if (names.isEmpty()) b.setMessage("Статусов нет. У чата один статус, например «В работе» или «Ждёт оплаты».")
         else b.setSingleChoiceItems(names, meta.statuses.indexOfFirst { it.id == cur }) { d, i ->
             meta.chatStatus[key] = meta.statuses[i].id
             saveMeta(); d.dismiss()
@@ -1413,8 +1538,8 @@ class MainActivity : AppCompatActivity() {
                 if (i < quick.size) { meta.reminders[key] = quick[i].second(); saveMeta(); remindToast(key) }
                 else pickTime(key)
             }
-        // the destructive "Снять" on the left (neutral, danger colour), "Отмена" in its usual place
-        if (cur != null) b.setNeutralButton("Снять напоминание") { _, _ -> meta.reminders.remove(key); saveMeta() }
+        // the destructive "Убрать" on the left (neutral, danger colour), "Отмена" in its usual place
+        if (cur != null) b.setNeutralButton("Убрать напоминание") { _, _ -> meta.reminders.remove(key); saveMeta() }
         b.setNegativeButton("Отмена", null)
         b.show().dangerNeutral()
     }
@@ -1425,8 +1550,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun pickTime(key: String) {
         val c = java.util.Calendar.getInstance().apply { timeInMillis = meta.reminders[key] ?: at9(1) }
-        android.app.DatePickerDialog(this, { _, y, m, d ->
-            android.app.TimePickerDialog(this, picked@{ _, h, min ->
+        android.app.DatePickerDialog(this, R.style.Theme_Gemspace_Dialog, { _, y, m, d ->
+            android.app.TimePickerDialog(this, R.style.Theme_Gemspace_Dialog, picked@{ _, h, min ->
                 val at = java.util.Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
                 if (at < System.currentTimeMillis() - 60_000) { Toast.makeText(this, "Это время уже прошло", Toast.LENGTH_SHORT).show(); return@picked }
                 meta.reminders[key] = at; saveMeta(); remindToast(key)
@@ -1477,6 +1602,10 @@ class MainActivity : AppCompatActivity() {
 
     private var tplToken = ""
     private var tplWaited = 0
+    /** a newer template cancels the wait of the one before */
+    private var tplGen = 0
+    /** the account a template is going into: it is not put to sleep meanwhile */
+    private var tplAccount: String? = null
 
     private fun insertTemplate(text: String, account: String?, name: String?) {
         val id = account ?: store.active ?: return
@@ -1485,21 +1614,28 @@ class MainActivity : AppCompatActivity() {
             if (listOpen) closeList()
             backToList = true
         }
+        val gen = ++tplGen
+        tplToken = ""
+        tplAccount = id
         switchTo(id)
         tplWaited = 0
-        tplRun(id, name, text)
+        tplRun(id, name, text, gen)
     }
 
-    private fun tplRun(id: String, name: String?, text: String) {
-        val wv = views[id] ?: return
+    private fun tplRun(id: String, name: String?, text: String, gen: Int) {
+        if (gen != tplGen || isDestroyed) return
+        val wv = views[id]
+        if (wv == null) { tplAccount = null; return }
         if (id !in pageReady) {
             // a sleeping account was just woken: its page has to load first
-            if (tplWaited < 30_000) { tplWaited += 500; bcHandler.postDelayed({ tplRun(id, name, text) }, 500) }
-            else Toast.makeText(this, "Страница аккаунта не загрузилась", Toast.LENGTH_LONG).show()
+            if (tplWaited < 30_000) { tplWaited += 500; bcHandler.postDelayed({ tplRun(id, name, text, gen) }, 500) }
+            else { tplAccount = null; Toast.makeText(this, "Страница аккаунта не загрузилась", Toast.LENGTH_LONG).show() }
             return
         }
         val token = store.newId()
         tplToken = token
+        // the page answers within seconds; one that never does no longer keeps the account awake
+        bcHandler.postDelayed({ if (tplToken == token) { tplToken = ""; tplAccount = null } }, 30_000)
         val names = JSONArray((chats[id] ?: emptyList()).map { it.name }).toString()
         val q = { v: String -> JSONObject.quote(v) }
         wv.evaluateJavascript(
@@ -1512,9 +1648,17 @@ class MainActivity : AppCompatActivity() {
     private fun tplResult(token: String, ok: Boolean, error: String): Boolean {
         if (tplToken.isEmpty() || token != tplToken) return false
         tplToken = ""
-        if (!ok) Toast.makeText(this, "Шаблон не вставлен: ${error.ifEmpty { "ошибка" }}", Toast.LENGTH_LONG).show()
+        tplAccount = null
+        if (!ok) Toast.makeText(this, "Шаблон не вставлен: ${dupText(error).ifEmpty { "ошибка" }}", Toast.LENGTH_LONG).show()
         return true
     }
+
+    /** Two chats with the target's name (shared/chats.js answers "E_DUP"): nothing was typed or sent. */
+    private fun isDup(error: String) = error.startsWith("E_DUP") || error.startsWith("Два чата с именем")
+
+    /** The page's error for the user: its code E_DUP in words, anything else as it came. */
+    private fun dupText(error: String) =
+        if (error.startsWith("E_DUP")) error.removePrefix("E_DUP").trimStart(':', ' ').ifEmpty { "два чата с таким именем, откройте нужный и вставьте вручную" } else error
 
     private fun templatesDialog() {
         val list = meta.templates
@@ -1611,6 +1755,10 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             remindCheck()
             if (meta.reminders.isNotEmpty()) refreshList() // a bell turns red when its time comes
+            // newer Android no longer sends the low-memory levels of onTrimMemory: ask it here too
+            val mi = android.app.ActivityManager.MemoryInfo()
+            (getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.getMemoryInfo(mi)
+            if (mi.lowMemory) sleepSome(all = false)
             bcHandler.postDelayed(this, 20_000)
         }
     }
@@ -1622,14 +1770,20 @@ class MainActivity : AppCompatActivity() {
             val at = meta.reminders[key] ?: continue
             told[key] = at
             val acc = store.find(key.substringBefore('|')) ?: continue
-            Notifier.reminder(this, acc, key.substringAfter('|'), meta.notes[key]?.lineSequence()?.firstOrNull()?.take(120).orEmpty())
+            // the note is a message's kind of text: hidden like one when the settings say so
+            val note = if (store.settings.notifyPreview) meta.notes[key]?.lineSequence()?.firstOrNull()?.take(120).orEmpty() else ""
+            Notifier.reminder(this, acc, key.substringAfter('|'), note)
         }
     }
 
     // ---------- Рассылка: the user's text to chats they picked, one by one, with random pauses ----------
-    // Only chats the accounts already list (never new contacts), within a daily limit per account. The page
-    // types and sends each message (shared/chats.js, __gemspaceSend) and answers through the bridge ("sent").
-    private class BcItem(val account: String, val name: String) { var status = "wait"; var error = "" }
+    // Only chats the accounts already list (never new contacts), within a daily limit per account. Each message
+    // goes in the background: the account's page is loaded hidden if it sleeps (never opened, shown or focused)
+    // and sends it through Gem Space's own messaging service without opening the chat (shared/forward.js,
+    // __hoviSendBg). A page that cannot ("E_NOBG") is opened and types it (shared/chats.js, __gemspaceSend).
+    // The page answers through the bridge ("sent").
+    /** [visible]: this message goes the visible way (the account opened, the text typed) */
+    private class BcItem(val account: String, val name: String) { var status = "wait"; var error = ""; var visible = false }
     private class Bc(val items: List<BcItem>, val text: String) {
         var i = 0; var stop = false; var done = false; var nextAt = 0L; var reason = ""; var fails = 0; var token = ""; var waitedMs = 0
         var sent = 0; var note = ""
@@ -1653,7 +1807,7 @@ class MainActivity : AppCompatActivity() {
     private fun broadcastDialog() {
         if (bc?.done == false) { Toast.makeText(this, "Рассылка уже идёт", Toast.LENGTH_SHORT).show(); return }
         val all = store.accounts.flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
-            .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { ChatRow.timeOf(it.second.time) }.thenBy { it.third })
+            .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
         if (all.isEmpty()) { Toast.makeText(this, "Список чатов ещё не загрузился", Toast.LENGTH_LONG).show(); return }
         val muted = ContextCompat.getColor(this, R.color.muted)
         val fg = ContextCompat.getColor(this, R.color.fg)
@@ -1662,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
         // and "Начать · N чатов" fixed under the list, so the count stays in view while ticking
         val sheet = Sheet()
         val icon = FrameLayout(this).apply {
-            addView(sheet.avatar(ContextCompat.getColor(context, R.color.accent), ""), FrameLayout.LayoutParams(dp(72), dp(72)))
+            addView(sheet.avatar(ContextCompat.getColor(context, R.color.accentFill), ""), FrameLayout.LayoutParams(dp(72), dp(72)))
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_megaphone); setColorFilter(Color.WHITE) },
                 FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
         }
@@ -1766,7 +1920,10 @@ class MainActivity : AppCompatActivity() {
             s.bcLimit = lim.text.toString().toIntOrNull() ?: 50
             s.clampBroadcast()
             store.save()
+            // one account after another (newest chats first within each), so each sleeping account is woken once
+            val place = store.accounts.mapIndexed { k, a -> a.id to k }.toMap()
             val order = all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
+                .sortedBy { place[it.account] ?: Int.MAX_VALUE }
             sheet.dismiss()
             val go = { bc = Bc(order, body); renderBc(); bcStep() }
             if (s.bcWarned) go() else bcWarn(go)
@@ -1845,8 +2002,18 @@ class MainActivity : AppCompatActivity() {
         }
         it.status = "sending"
         renderBc()
-        switchTo(it.account)
-        if (it.account !in pageReady && views.containsKey(it.account)) {
+        // a page that may not be loaded hidden (it went down again and again, or an old WebView) is opened
+        if (!it.visible && (it.account in crashed || !canLoad(it.account))) it.visible = true
+        if (it.visible) switchTo(it.account)
+        else if (!views.containsKey(it.account)) {
+            // woken hidden, under the open account (createWebView): the open account, focus and screen stay as they are
+            createWebView(it.account)
+            enforceSleep()
+            render()
+        }
+        // in the background the page also needs its chat list: Gem Space's stores are filled then
+        val ready = it.account in pageReady && (it.visible || it.account in chatsSeen)
+        if (!ready && views.containsKey(it.account)) {
             if (run.waitedMs < 30_000) {
                 run.waitedMs += 500
                 bcHandler.postDelayed({ if (bc === run && !run.stop) bcStep() else if (bc === run) bcFinish(run) }, 500)
@@ -1854,7 +2021,7 @@ class MainActivity : AppCompatActivity() {
             }
             run.waitedMs = 0
             run.token = store.newId()
-            bcResult(it.account, run.token, false, "Страница аккаунта не загрузилась")
+            bcResult(it.account, run.token, false, "Страница аккаунта не загрузилась", skip = true)
             return
         }
         run.waitedMs = 0
@@ -1863,17 +2030,20 @@ class MainActivity : AppCompatActivity() {
         val wv = views[it.account]
         if (wv == null) { bcResult(it.account, token, false, "Аккаунт не загружен"); return }
         val q = { v: String -> JSONObject.quote(v) }
+        val (send, missing) = if (it.visible) "__gemspaceSend" to "Страница ещё не загрузилась" else "__hoviSendBg" to "E_NOBG"
         wv.evaluateJavascript(
-            "if (window.__gemspaceSend) window.__gemspaceSend(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
-                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'Страница ещё не загрузилась' });", null)
-        // the page waits up to 20 s for its chat list, then opens the chat, types and sends
+            "if (window.$send) window.$send(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
+                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: '$missing' });", null)
+        // visible: the page waits up to 20 s for its chat list, then opens the chat, types and sends; in the
+        // background it waits up to 15 s for the chat in Gem Space's stores, then Gem Space confirms within 45 s
         bcHandler.postDelayed({
-            if (bc === run && run.token == token) { run.late[token] = it.account; bcResult(it.account, token, false, "Страница не ответила") }
-        }, 60_000)
+            if (bc === run && run.token == token) { run.late[token] = it.account; bcResult(it.account, token, false, "Страница не ответила", skip = true) }
+        }, if (it.visible) 60_000L else 65_000L)
     }
 
-    /** The page's answer for the message in flight (bridge "sent"). */
-    private fun bcResult(account: String, token: String, ok: Boolean, error: String) {
+    /** The page's answer for the message in flight (bridge "sent"). [skip]: nothing went wrong with the chat
+     *  itself (the page did not load or answer in time): the chat is skipped, it is not one of the three errors. */
+    private fun bcResult(account: String, token: String, ok: Boolean, error: String, skip: Boolean = false) {
         val run = bc ?: return
         // the page sent it after all, past the timeout: the daily and hourly limits must still see it
         if (token.isNotEmpty() && token != run.token && run.late[token] == account) {
@@ -1885,9 +2055,26 @@ class MainActivity : AppCompatActivity() {
         val it = run.items.getOrNull(run.i) ?: return
         if (it.account != account) return
         run.token = ""
+        // the page cannot send in the background: the same chat again, opened and typed (bcStep)
+        if (!ok && !it.visible && error.startsWith("E_NOBG")) {
+            it.visible = true
+            bcHandler.post { if (bc === run) bcStep() }
+            return
+        }
+        // two chats with this name: the page typed nothing, the chat is skipped
+        val dup = !ok && isDup(error)
+        // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
+        // the run stops at once, as the forward does (shared/forward.js)
+        val refused = !ok && !skip && !dup && Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(error)
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             countSent(account)
+        } else if (skip || dup) {
+            it.status = "skip"; it.error = (if (dup) dupText(error) else error).take(200)
+        } else if (refused) {
+            it.status = "err"; it.error = error.replace(Regex("^[A-Z0-9_]+:\\s*"), "").take(200)
+            if (error.startsWith("TIMEOUT")) countSent(account)
+            run.stop = true; run.reason = "${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом."
         } else {
             it.status = "err"; it.error = error.take(200).ifEmpty { "Не отправлено" }
             if (++run.fails >= 3) { run.stop = true; run.reason = "Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен." }
@@ -1895,7 +2082,8 @@ class MainActivity : AppCompatActivity() {
         run.i++
         if (run.stop || run.i >= run.items.size) { bcFinish(run); return }
         val s = store.settings
-        var ms = if (ok) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
+        // a page that did not answer may still have sent it: the usual pause then too
+        var ms = if (ok || (skip && run.late.containsKey(token))) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
         // a longer break after every few messages, as a person would take
         if (ok && run.sent % BC_BREAK_EVERY == 0) {
             ms += ((BC_BREAK_MIN + Math.random() * (BC_BREAK_MAX - BC_BREAK_MIN)) * 1000).toLong()
@@ -1908,7 +2096,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bcFinish(run: Bc) {
         if (run.done) return
-        run.items.forEach { if (it.status == "wait") { it.status = "skip"; it.error = "Остановлено" } }
+        run.items.forEach { if (it.status == "wait" || it.status == "sending") { it.status = "skip"; it.error = "Остановлено" } }
         run.done = true; run.nextAt = 0
         renderBc()
         val ok = run.items.count { it.status == "ok" }
@@ -1953,6 +2141,7 @@ class MainActivity : AppCompatActivity() {
                 text = if (run.done) "Закрыть" else "Стоп"; typeface = fontHeavy; textSize = 13f
                 setTextColor(if (run.done) fg else accent); setPadding(dp(14), dp(8), dp(14), dp(8))
                 background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setStroke(dp(1), ContextCompat.getColor(context, R.color.line)) }
+                pressable(this, 16)
                 setOnClickListener {
                     if (run.done) { bc = null; renderBc() } else {
                         run.stop = true; run.reason = "Остановлено вами"
@@ -1983,7 +2172,8 @@ class MainActivity : AppCompatActivity() {
 
     /** A row of choices with a sliding accent pill under the chosen one. */
     private fun segmented(labels: List<String>, current: Int, onPick: (Int) -> Unit): FrameLayout {
-        val accent = ContextCompat.getColor(this, R.color.accent)
+        // white text on the chosen one: the darker fill
+        val accent = ContextCompat.getColor(this, R.color.accentFill)
         val muted = ContextCompat.getColor(this, R.color.muted)
         val frame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
@@ -2008,7 +2198,9 @@ class MainActivity : AppCompatActivity() {
         labels.forEachIndexed { i, v ->
             rowL.addView(TextView(this).apply {
                 text = v; textSize = 13f; typeface = fontHeavy; gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(4), 0, dp(4), 0)
                 setOnClickListener { chosen = i; paint(true); onPick(i) }
+                pressable(this, 9)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         rowL.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ -> if (r - l != oldR - oldL) rowL.post { paint(false) } }
@@ -2025,6 +2217,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        if (isDestroyed) return
         renderFeedTile()
         strip.removeAllViews()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
@@ -2049,22 +2242,25 @@ class MainActivity : AppCompatActivity() {
             }
             // a sleeping account: greyed colour and a moon, the initials stay fully opaque and readable
             val sleeping = !views.containsKey(a.id) && !active
+            val fill = if (sleeping) asleep(a.color) else a.color
             tile.addView(TextView(this).apply {
                 text = tileInitials(a.name)
                 textSize = 15f
-                setTextColor(Color.WHITE)
+                setTextColor(inkOn(fill))
                 typeface = fontHeavy
                 gravity = Gravity.CENTER
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (sleeping) asleep(a.color) else a.color) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
             }, iconParams())
-            // the account's own Gem Space picture over its initials; one that does not load leaves the initials
-            if (a.avatar.isNotEmpty()) tile.addView(ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                clipToOutline = true
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
-                if (sleeping) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0.35f) })
-                if (a.avatar.startsWith("data:")) dataAvatar(a.avatar)?.let { setImageBitmap(it) } else loadAvatar(a.avatar, this)
-            }, iconParams())
+            // the account's own Gem Space picture over its initials; one that does not decode leaves the initials
+            accountAvatar(a)?.let { bmp ->
+                tile.addView(ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    clipToOutline = true
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+                    if (sleeping) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0.35f) })
+                    setImageBitmap(bmp)
+                }, iconParams())
+            }
             if (sleeping) tile.addView(ImageView(this).apply {
                 setImageResource(R.drawable.ic_moon)
                 setColorFilter(ContextCompat.getColor(context, R.color.muted))
@@ -2085,7 +2281,7 @@ class MainActivity : AppCompatActivity() {
                 append(a.name)
                 if (active) append(", открыт")
                 if (n > 0) append(", непрочитанных: $n") else if (a.id in attention) append(", новые сообщения")
-                if (sleeping) append(", спит")
+                if (sleeping) append(if (a.id in crashed) ", страница падала" else ", спит")
             }
             val avatarRight = avatarRightPx()
             if (n > 0) {
@@ -2102,7 +2298,7 @@ class MainActivity : AppCompatActivity() {
                         animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
                     }
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(9).toFloat(); setColor(accent)
+                        cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill))
                         setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                     }
                 }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
@@ -2166,6 +2362,10 @@ class MainActivity : AppCompatActivity() {
         }
         shownPage = store.active
         if (store.accounts.isEmpty() && listOpen) { listOpen = false; listPanel.visibility = View.GONE }
+        // the open account's page went down several times: it waits for a tap instead of loading again
+        val down = store.active?.takeIf { it in crashed && !views.containsKey(it) && store.find(it) != null }
+        crashNote.visibility = if (down != null && !listOpen) View.VISIBLE else View.GONE
+        if (down != null) crashNote.bringToFront()
         if (listOpen) listPanel.bringToFront()
         updateLoading()
         // the welcome screen has only the settings tile in the bar: the bar takes the page's colour, so the
@@ -2176,7 +2376,20 @@ class MainActivity : AppCompatActivity() {
             appRoot.setBackgroundColor(barColor)
             paintBars(window, barColor)
         }
-        Notifier.updateKeepAlive(this, unread.values.sum())
+        postKeepAliveText()
+    }
+
+    private var keepAliveAt = 0L
+    private val keepAliveRun = Runnable {
+        keepAliveAt = android.os.SystemClock.uptimeMillis()
+        Notifier.updateKeepAlive(this, views.size, store.accounts.size, unread.values.sum())
+    }
+
+    /** The keep-alive notification follows the counts, at most once in 2 s (it is posted only when they change). */
+    private fun postKeepAliveText() {
+        bcHandler.removeCallbacks(keepAliveRun)
+        val wait = keepAliveAt + 2000 - android.os.SystemClock.uptimeMillis()
+        if (wait <= 0) keepAliveRun.run() else bcHandler.postDelayed(keepAliveRun, wait)
     }
 
     private var shownBar = 0
@@ -2192,7 +2405,7 @@ class MainActivity : AppCompatActivity() {
     private fun accountMenu(anchor: View, a: Account) {
         // androidx PopupMenu, styled by the theme's popupMenuStyle: card fill, R_MD corners, a hairline
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 1, 0, "Изменить")
+        m.menu.add(0, 1, 0, "Изменить…")
         m.menu.add(0, 2, 1, "Перезагрузить")
         if (views.containsKey(a.id) && a.id != store.active) m.menu.add(0, 3, 2, "Усыпить сейчас")
         // a state, shown as the app's tick after the words (not a stock square checkbox), rather than a command
@@ -2206,10 +2419,12 @@ class MainActivity : AppCompatActivity() {
         }
         m.menu.add(0, 4, 3, keep).setContentDescription(if (a.pinned) "Не усыплять, включено" else "Не усыплять, выключено")
         val i = store.accounts.indexOf(a)
-        if (i > 0) m.menu.add(0, 5, 4, "Переместить влево")
-        if (i < store.accounts.size - 1) m.menu.add(0, 6, 5, "Переместить вправо")
+        // an old WebView keeps one login for the first account only: that one stays first
+        val fixed = if (multiProfile) 0 else 1
+        if (i > fixed) m.menu.add(0, 5, 4, "Переместить влево")
+        if (i >= fixed && i < store.accounts.size - 1) m.menu.add(0, 6, 5, "Переместить вправо")
         // the destructive item apart, in the danger colour
-        m.menu.add(1, 7, 6, android.text.SpannableString("Удалить").apply {
+        m.menu.add(1, 7, 6, android.text.SpannableString("Удалить аккаунт…").apply {
             setSpan(android.text.style.ForegroundColorSpan(ContextCompat.getColor(this@MainActivity, R.color.danger)), 0, length, 0)
         })
         if (Build.VERSION.SDK_INT >= 28) m.menu.setGroupDividerEnabled(true)
@@ -2221,7 +2436,7 @@ class MainActivity : AppCompatActivity() {
                 1 -> editAccount(a)
                 2 -> views[a.id]?.reload() ?: switchTo(a.id)
                 3 -> { sleep(a.id); render() }
-                4 -> { a.pinned = !a.pinned; store.save(); enforceSleep(); render() }
+                4 -> { a.pinned = !a.pinned; store.save(); if (a.pinned) wakeHidden(a.id); enforceSleep(); render() }
                 5, 6 -> {
                     store.accounts.removeAt(i)
                     store.accounts.add((if (it.itemId == 5) i - 1 else i + 1).coerceIn(0, store.accounts.size), a)
@@ -2289,25 +2504,26 @@ class MainActivity : AppCompatActivity() {
             for (k in 0 until colors.childCount) {
                 val c = Store.COLORS[k]
                 val sw = colors.getChildAt(k) as ImageView
-                sw.background = GradientDrawable().apply {
+                // the 34dp circle in the middle of the 48dp-high touch target; the padding goes after the inset background
+                sw.background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
                     shape = GradientDrawable.OVAL; setColor(c)
                     if (c == color) setStroke(dp(3), ContextCompat.getColor(this@MainActivity, R.color.fg))
-                }
+                }, 0, dp(7), 0, dp(7))
+                sw.setPadding(dp(7), dp(14), dp(7), dp(14))
                 sw.setImageResource(if (c == color) R.drawable.ic_check else 0)
+                sw.setColorFilter(inkOn(c))
                 sw.isSelected = c == color
             }
         }
         Store.COLORS.forEach { c ->
             colors.addView(ImageView(this).apply {
                 contentDescription = colorName(c)
-                setPadding(dp(7), dp(7), dp(7), dp(7))
-                setColorFilter(Color.WHITE)
                 setOnClickListener {
                     color = c; paint()
-                    (ava.background as GradientDrawable).setColor(c)
+                    (ava.background as GradientDrawable).setColor(c); ava.setTextColor(inkOn(c))
                     sheet.pop(ava); sheet.pop(this)
                 }
-            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) })
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
         }
         paint()
         card.addView(colors)
@@ -2394,15 +2610,16 @@ class MainActivity : AppCompatActivity() {
                 max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
                 s.maxAwake = max; store.save()
             }
+            pressable(this, R_MD)
         }
         val stepper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = sheet.field(false)
-            addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(value, LinearLayout.LayoutParams(dp(30), dp(44)))
-            addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(value, LinearLayout.LayoutParams(dp(30), dp(48)))
+            addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        // at large font scales the 118dp stepper leaves the title ~120dp; it goes under the row then
+        // at large font scales the 126dp stepper leaves the title ~110dp; it goes under the row then
         val bigFont = resources.configuration.fontScale > 1.15f
         val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в\u00A0памяти", "Открытый и «Не усыплять» не считаются",
             if (bigFont) null else stepper)
@@ -2481,6 +2698,7 @@ class MainActivity : AppCompatActivity() {
                     contentDescription = "Закрыть"
                     setPadding(dp(12), dp(12), dp(12), dp(12))
                     setOnClickListener { dismiss() }
+                    pressable(this, R_PILL)
                 }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginEnd = -dp(14) })
             val root = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
@@ -2508,7 +2726,7 @@ class MainActivity : AppCompatActivity() {
 
         /** The hero's 72dp tile: round for an account (as in the strip), a rounded square for an icon. */
         fun avatar(color: Int, text: String, round: Boolean = false) = TextView(this@MainActivity).apply {
-            this.text = text; textSize = 26f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            this.text = text; textSize = 26f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(inkOn(color))
             background = GradientDrawable().apply { if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(22).toFloat(); setColor(color) }
         }
 
@@ -2598,14 +2816,16 @@ class MainActivity : AppCompatActivity() {
             background = android.graphics.drawable.InsetDrawable(field(false), 0, dp(4), 0, dp(4))
             setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { onClick() }
+            pressable(this, R_MD, dp(4))
         }
 
         fun primary(t: String, danger: Boolean = false, sticky: Boolean = false, onClick: () -> Unit): TextView {
             val b = TextView(this@MainActivity).apply {
                 text = t; textSize = 16f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(if (danger) ContextCompat.getColor(this@MainActivity, R.color.dangerFill) else accent) }
+                background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(ContextCompat.getColor(this@MainActivity, if (danger) R.color.dangerFill else R.color.accentFill)) }
                 // flat like the cards: a shadow here was clipped by the column's padding into a hard grey band
                 setOnClickListener { onClick() }
+                pressable(this)
             }
             if (sticky) foot.visibility = View.VISIBLE
             (if (sticky) foot else col).addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply { topMargin = dp(10) })
@@ -2617,6 +2837,7 @@ class MainActivity : AppCompatActivity() {
             (if (sticky) foot else col).addView(TextView(this@MainActivity).apply {
                 text = t; textSize = 15f; typeface = fontBold; gravity = Gravity.CENTER; setTextColor(muted)
                 setOnClickListener { onClick() }
+                pressable(this)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(4) })
         }
 
@@ -2644,6 +2865,9 @@ class MainActivity : AppCompatActivity() {
     // ---------- accounts ----------
 
     private fun switchTo(id: String) {
+        if (isDestroyed) return
+        // opening it is the tap that loads a page that went down again
+        if (id in crashed) { crashed -= id; crashTimes.remove(id) }
         store.active = id
         store.save()
         attention.remove(id)
@@ -2730,12 +2954,15 @@ class MainActivity : AppCompatActivity() {
             // accounts) or it crashes, a WebView without this handler takes the whole app down with it. Here only
             // the WebViews are lost: each one is closed, and the open account loads again.
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
-                pages.post { recoverPage(id, view) }
+                pageGone(id, view)
                 return true
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageReady -= id
+                chatsSeen -= id
+                // a new page has no forward running (C4)
+                busy -= id
                 loadingPages += id; updateLoading()
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(injectJs, null)
             }
@@ -2791,6 +3018,8 @@ class MainActivity : AppCompatActivity() {
         }
         // the page colour, not black, until Gem Space draws
         wv.setBackgroundColor(ContextCompat.getColor(this, R.color.page))
+        // an account woken in the background stays under the open one (render() shows the open one)
+        if (id != store.active) wv.visibility = View.GONE
         pages.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         views[id] = wv
         wv.loadUrl(if (demo) "file:///android_asset/chat.html?phone" else GEM_URL)
@@ -2804,6 +3033,7 @@ class MainActivity : AppCompatActivity() {
         val o = try { JSONObject(data ?: return) } catch (e: Exception) { return }
         if (o.optString("t") == "chats") {
             if (store.find(id) == null) return
+            chatsSeen += id
             val arr = o.optJSONArray("chats") ?: return
             val rows = (0 until minOf(arr.length(), 40)).mapNotNull { i -> arr.optJSONObject(i)?.let { ChatRow.of(it) } }
             if (rows == chats[id]) return
@@ -2815,6 +3045,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (o.optString("t") == "avatar") {
             val account = store.find(id) ?: return
+            // a data URL only (cleanAvatar): the picture is decoded here, never fetched past the page
             val v = cleanAvatar(o.optString("avatar"))
             if (v == account.avatar) return
             account.avatar = v
@@ -2826,11 +3057,14 @@ class MainActivity : AppCompatActivity() {
             if (store.find(id) == null) return
             val e = o.optJSONObject("edit") ?: return
             if (e.optBoolean("get")) { metaSent.remove(id); pushMeta(); return }
-            // a forward in this page (shared/forward.js): it runs, it is over, one message went out, the warning was read
-            if (e.has("busy")) { if (e.optBoolean("busy")) busy += id else busy -= id }
+            // a forward in this page (shared/forward.js): it runs, it is over, one message went out. "warned" from a
+            // page is ignored (C4): only Hovi Space's own warning dialog marks the risk as read
+            if (e.has("busy")) { if (e.optBoolean("busy")) busy[id] = android.os.SystemClock.elapsedRealtime() else busy -= id }
             if (e.optBoolean("sent") || e.optBoolean("warned")) {
-                if (e.optBoolean("sent")) countSent(id)
-                if (e.optBoolean("warned")) { store.settings.bcWarned = true; store.save() }
+                if (e.optBoolean("sent")) {
+                    if (busy.containsKey(id)) busy[id] = android.os.SystemClock.elapsedRealtime()
+                    countSent(id)
+                }
                 pushMeta()
                 return
             }
@@ -2840,8 +3074,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (o.optString("t") == "sent") {
-            if (tplResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
-            bcResult(id, o.optString("token"), o.optBoolean("ok"), o.optString("error"))
+            // the page's code for two chats of that name (C5) may come apart from its words
+            val err = o.optString("error").let { if (o.optString("code") == "E_DUP" && !isDup(it)) "E_DUP: $it" else it }
+            if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
+            bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
             return
         }
         if (o.optString("t") != "notify") return
@@ -2859,25 +3095,83 @@ class MainActivity : AppCompatActivity() {
         Notifier.message(this, account, title, body)
     }
 
-    private fun enforceSleep() {
-        if (!store.settings.sleepEnabled) return
-        val limit = store.settings.maxAwake
-        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true && it !in busy }
-        val fixed = views.size - sleepable.size
-        val extra = sleepable.size - (limit - fixed).coerceAtLeast(0)
-        sleepable.take(extra.coerceAtLeast(0)).forEach { sleep(it) }
+    /** Accounts that must stay loaded now: the open one, "Не усыплять", a forward in its page, the template or the
+     *  broadcast message going into it. */
+    private fun keepsAwake(id: String): Boolean {
+        if (id == store.active || store.find(id)?.pinned == true || isBusy(id) || id == tplAccount) return true
+        val run = bc
+        return run != null && !run.done && run.items.getOrNull(run.i)?.account == id
     }
 
-    /** The page process of [view] is gone (see onRenderProcessGone): the account sleeps, the open one loads again. */
-    private fun recoverPage(id: String, view: WebView) {
-        if (views.entries.none { it.key == id && it.value === view }) {
+    private fun enforceSleep() {
+        if (!store.settings.sleepEnabled) return
+        sleepVictims(views.keys.toList(), store.settings.maxAwake) { keepsAwake(it) }.forEach { sleep(it) }
+    }
+
+    /** Loads an account without opening it ("Не усыплять" at start, or turned on), unless it is awake already. */
+    private fun wakeHidden(id: String) {
+        if (isDestroyed || views.containsKey(id) || store.find(id) == null || id in crashed || !canLoad(id)) return
+        createWebView(id)
+        render()
+    }
+
+    /** An old WebView (no profiles) loads the first account only. */
+    private fun canLoad(id: String) = multiProfile || store.accounts.firstOrNull()?.id == id
+
+    /** Sleeping accounts woken one by one for their chat list ("Все чаты"), then put back to sleep. */
+    private val refreshing = ArrayDeque<String>()
+
+    private fun refreshSleeping(ids: List<String>) {
+        if (refreshing.isNotEmpty()) return
+        refreshing.addAll(ids)
+        refreshNext()
+    }
+
+    private fun refreshNext() {
+        if (isDestroyed) { refreshing.clear(); return }
+        val id = refreshing.firstOrNull() ?: run { refreshList(); return }
+        if (views.containsKey(id) || store.find(id) == null || id in crashed || !canLoad(id)) { refreshing.removeFirst(); refreshNext(); return }
+        createWebView(id) ?: run { refreshing.clear(); refreshList(); return }
+        refreshList()
+        var waited = 0
+        val check = object : Runnable {
+            override fun run() {
+                if (isDestroyed) return
+                // done when the list came, or after 20 s; the account sleeps again unless it was opened meanwhile
+                if (chats[id].isNullOrEmpty() && waited < 20_000 && views.containsKey(id)) { waited += 500; bcHandler.postDelayed(this, 500); return }
+                if (views.containsKey(id) && !keepsAwake(id)) sleep(id)
+                refreshing.remove(id)
+                render(); refreshNext()
+            }
+        }
+        bcHandler.postDelayed(check, 500)
+    }
+
+    /** When the page process of an account ends (see onRenderProcessGone): its WebView goes at once (a dead one
+     *  must not be used again); the open account loads again, at most 3 times in 3 minutes, then waits for a tap. */
+    private val crashTimes = HashMap<String, MutableList<Long>>()
+    private val crashed = HashSet<String>()
+    private lateinit var crashNote: TextView
+
+    private fun pageGone(id: String, view: WebView) {
+        if (views.entries.any { it.key == id && it.value === view }) sleep(id)
+        else {
             // an account already closed: only let go of the dead WebView
             pages.removeView(view)
             try { view.destroy() } catch (e: Exception) { }
-            return
         }
-        sleep(id)
-        if (store.active == id && store.find(id) != null) createWebView(id)
+        if (store.active == id && store.find(id) != null) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val times = crashTimes.getOrPut(id) { mutableListOf() }
+            times.removeAll { now - it > 180_000L }
+            times += now
+            if (times.size <= 3) {
+                bcHandler.post { if (!isDestroyed && store.active == id && !views.containsKey(id) && store.find(id) != null) { createWebView(id); render() } }
+            } else {
+                crashed += id
+                Toast.makeText(this, "Страница аккаунта несколько раз падала", Toast.LENGTH_LONG).show()
+            }
+        }
         render()
     }
 
@@ -2886,10 +3180,18 @@ class MainActivity : AppCompatActivity() {
         super.onTrimMemory(level)
         @Suppress("DEPRECATION")
         val all = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        // newer Android sends only these two: the app went to the background (half the spare accounts sleep), or
+        // its screen was hidden (the picture caches go and the usual limit applies)
         @Suppress("DEPRECATION")
-        val some = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_MODERATE
-        if (!all && !some) return
-        val sleepable = views.keys.filter { it != store.active && store.find(it)?.pinned != true && it !in busy }
+        val some = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) avatars.evictAll()
+        if (all || some) sleepSome(all) else if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) { enforceSleep(); render() }
+    }
+
+    /** Puts all (or about half) of the accounts that may sleep to sleep, least recently used first. */
+    private fun sleepSome(all: Boolean) {
+        val sleepable = views.keys.filter { !keepsAwake(it) }
         val n = if (all) sleepable.size else (sleepable.size + 1) / 2
         if (n == 0) return
         sleepable.take(n).forEach { sleep(it) }
@@ -2900,11 +3202,13 @@ class MainActivity : AppCompatActivity() {
     override fun onLowMemory() {
         @Suppress("DEPRECATION")
         super.onLowMemory()
+        @Suppress("DEPRECATION")
         onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
     private fun sleep(id: String) {
         pageReady -= id
+        chatsSeen -= id
         loadingPages -= id
         busy -= id
         metaSent.remove(id)
@@ -2915,7 +3219,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun remove(a: Account) {
         sleep(a.id)
+        // an old WebView has one login, the first account's: only removing that one clears it
+        val wasFirst = store.accounts.firstOrNull() === a
         store.accounts.remove(a)
+        accountAvatars.remove(a.id)
+        crashed -= a.id; crashTimes.remove(a.id)
         unread.remove(a.id)
         attention.remove(a.id)
         feed.clear(a.id)
@@ -2927,10 +3235,10 @@ class MainActivity : AppCompatActivity() {
         Notifier.cancel(this, a.id)
         if (multiProfile) {
             // the profile can be deleted only once no WebView uses it; the destroy above is processed on the next frames
-            pages.postDelayed({
+            bcHandler.postDelayed({
                 try { ProfileStore.getInstance().deleteProfile(profileName(a.id)) } catch (e: Exception) { }
             }, 1500)
-        } else {
+        } else if (wasFirst) {
             CookieManager.getInstance().removeAllCookies(null)
             android.webkit.WebStorage.getInstance().deleteAllData()
         }
@@ -2984,7 +3292,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Spoken name of a swatch colour (Store.COLORS), for TalkBack. */
     private fun colorName(c: Int): String = when (Store.COLORS.indexOf(c)) {
-        0 -> "Синий"; 1 -> "Бирюзовый"; 2 -> "Фиолетовый"; 3 -> "Красный"
+        0 -> "Голубой"; 1 -> "Бирюзовый"; 2 -> "Фиолетовый"; 3 -> "Красный"
         4 -> "Оранжевый"; 5 -> "Зелёный"; 6 -> "Розовый"; 7 -> "Коричневый"
         else -> "Цвет"
     }
@@ -2999,6 +3307,9 @@ class MainActivity : AppCompatActivity() {
         /** chatFilter of a status: STATUS + its id; REMIND: chats with a reminder, soonest first */
         private const val STATUS = "\u0000status:"
         private const val REMIND = "\u0000remind"
+        private val NOT_WORD = Regex("[^\\p{L}\\p{N}\\s]")
+        /** how long a page's "busy" (a forward running) lasts without news from it */
+        private const val BUSY_MS = 10 * 60_000L
         private val CHAT_COLORS = listOf("#E53935", "#F4511E", "#FB8C00", "#43A047", "#00897B", "#039BE5", "#3949AB", "#8E24AA", "#D81B60", "#6D4C41")
 
         // geometry of the bar tiles, dp

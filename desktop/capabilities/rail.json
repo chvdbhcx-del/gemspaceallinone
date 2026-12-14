@@ -33,6 +33,7 @@
     "allow-send-wait",
     "allow-check-update",
     "allow-install-update",
-    "allow-hotkey"
+    "allow-hotkey",
+    "allow-restart-app"
   ]
 }
