@@ -199,6 +199,7 @@ function renderRail(prev) {
   if (dragging) { dragging.dirty = true; return; } // redrawn on drop
   const tiles = $('#tiles');
   document.body.dataset.view = railView();
+  if (!gripping) gridSize(state.settings && state.settings.grid_width);
   const keep = new Set(state.accounts.map((a) => a.id));
   // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
   const was = prev || tileTops();
@@ -278,7 +279,7 @@ function renderRail(prev) {
   // «Все чаты» can be turned off in the settings; an open column closes with it
   const noFeed = state.settings && state.settings.show_feed === false;
   if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#find').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
+  $('#feed').hidden = none || noFeed; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -655,6 +656,7 @@ const BELL_PATH = 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4
 const TEXT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 9h12v2H6zm8 5H6v-2h8zm4-6H6V6h12z';
 const LAYERS_PATH = 'M12 16.5 4.6 10.8 3 12l9 7 9-7-1.6-1.2zM12 14l9-7-9-7-9 7z';
 const CHATS_PATH = 'M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z';
+const FIND_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z';
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
 const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
@@ -1013,6 +1015,7 @@ async function openOverlay(kind, a) {
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
         ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопка «Все чаты»', 'Сверху панели аккаунтов: чаты всех аккаунтов одним списком и лента')}
+        ${row(FIND_PATH, 's-find', s.show_find !== false, 'Кнопка поиска', 'Под «Все чаты». Без неё поиск открывается по Ctrl+K')}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1100,10 +1103,11 @@ async function openOverlay(kind, a) {
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       show_feed: $('#s-feed').checked,
+      show_find: $('#s-find').checked,
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : state.settings[k]));
+    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const settings = formSettings();
       if (!dirty(settings)) return true;
@@ -1185,23 +1189,24 @@ $('#add').onclick = () => openOverlay('add');
 $('#gear').onclick = () => openOverlay('settings');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);
-// right click on «Все чаты»: hide the button (it comes back in Настройки → Окно)
-async function hideFeed() {
-  const settings = { ...state.settings, show_feed: false };
-  try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return; }
-  const b = $('#feed');
-  if (motionOk()) await b.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+// right click on «Все чаты» or the search button: hide it (both come back in Настройки → Окно; Ctrl+K still searches)
+async function hideTool(key, el) {
+  const settings = { ...state.settings, [key]: false };
+  // hidden here at once, whatever the native menu or the save does next
   apply({ ...state, settings });
-  b.getAnimations().forEach((x) => x.cancel());
+  try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); }
 }
-$('#feed').oncontextmenu = async (e) => {
+let toolMenuRef = null; // the open native menu stays referenced until it is used, or its click can be lost
+const toolMenu = (key, el, text) => async (e) => {
   e.preventDefault();
-  const menu = await Menu.new({ items: [
-    { id: 'hide-feed', text: 'Скрыть «Все чаты»', action: hideFeed },
-    { id: 'hide-feed-hint', text: 'Вернуть: Настройки → Окно', enabled: false },
+  e.stopPropagation();
+  toolMenuRef = await Menu.new({ items: [
+    { id: 'hide-' + key, text, action: () => { hideTool(key, el).catch(alertErr); } },
   ] });
-  await menu.popup();
+  await toolMenuRef.popup();
 };
+$('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты»');
+$('#find').oncontextmenu = toolMenu('show_find', $('#find'), 'Скрыть кнопку поиска');
 $('#p-close').onclick = () => setPanel(false);
 $('#p-q').oninput = (e) => { chatQuery = e.target.value; $('#p-q-x').hidden = !chatQuery; chatSeen.clear(); renderFeed(); };
 function clearQuery() { $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
@@ -1309,7 +1314,8 @@ function apply(s) {
     lastActive = state.active;
   }
   renderRail();
-  if (qsOpen) renderSearch();
+  // the search window is not redrawn on every state push (they come every few seconds): only its counter
+  if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed();
   if (!state.accounts.length && overlayKind !== 'add' && overlayKind !== 'welcome') openOverlay('welcome');
 }
@@ -1435,6 +1441,21 @@ function renderSearch() {
   const sel = $('#qs-list li.sel');
   if (sel) sel.scrollIntoView({ block: 'nearest' });
 }
+// moves the highlight without redrawing the list (no avatar reloads while the mouse moves over it)
+function qsSelect(k) {
+  const rows = [...$('#qs-list').querySelectorAll('li[data-id]')];
+  if (!rows.length) return;
+  qsSel = (k + rows.length) % rows.length;
+  rows.forEach((li, i) => {
+    const on = i === qsSel;
+    li.classList.toggle('sel', on);
+    li.setAttribute('aria-selected', String(on));
+    const kbd = li.querySelector(':scope > kbd');
+    if (on && !kbd) li.insertAdjacentHTML('beforeend', '<kbd>Enter</kbd>');
+    if (!on && kbd) kbd.remove();
+  });
+  rows[qsSel].scrollIntoView({ block: 'nearest' });
+}
 async function openSearch() {
   if (railView() === 'list') { $('#acc-q').focus(); $('#acc-q').select(); return; }
   if (qsOpen || qsBusy || overlayKind || !state.accounts.length) return;
@@ -1442,13 +1463,13 @@ async function openSearch() {
   $('#qs-q').value = '';
   qsSel = 0;
   renderSearch();
-  try { await invoke('set_overlay', { open: true }); } catch (e) { console.error(e); }
+  try { await invoke('set_search', { open: true }); } catch (e) { console.error(e); }
   $('#qs-wrap').hidden = false;
   $('#find').classList.add('active');
   moveIndicator();
   if (motionOk()) {
     // the window grows out of the search button, the page behind fades
-    const f = $('#find').getBoundingClientRect(), w = $('#qs').getBoundingClientRect();
+    const w = $('#qs').getBoundingClientRect(), f = $('#find').hidden ? { left: w.left - 12, top: w.top - 8 } : $('#find').getBoundingClientRect();
     $('#qs').animate([{ opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
     $('#qs-back').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
   }
@@ -1459,7 +1480,7 @@ async function closeSearch(then) {
   if (!qsOpen || qsBusy) return;
   qsBusy = true;
   if (motionOk()) {
-    const f = $('#find').getBoundingClientRect(), w = $('#qs').getBoundingClientRect();
+    const w = $('#qs').getBoundingClientRect(), f = $('#find').hidden ? { left: w.left - 12, top: w.top - 8 } : $('#find').getBoundingClientRect();
     $('#qs-back').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in', fill: 'forwards' });
     await $('#qs').animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }], { duration: 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.catch(() => {});
   }
@@ -1469,15 +1490,15 @@ async function closeSearch(then) {
   $('#find').classList.remove('active');
   qsOpen = false;
   if (then) then();
-  else { try { await invoke('set_overlay', { open: false }); } catch (e) { console.error(e); } }
+  else { try { await invoke('set_search', { open: false }); } catch (e) { console.error(e); } }
   qsBusy = false;
   moveIndicator();
 }
 function pickSearch(id) {
   if (!id) return;
   closeSearch(async () => {
+    try { await invoke('set_search', { open: false }); } catch (e) { console.error(e); }
     if (panelOpen) await setPanel(false);
-    try { await invoke('set_overlay', { open: false }); } catch (e) { console.error(e); }
     if (id !== state.active) invoke('switch_account', { id }).catch(alertErr);
   });
 }
@@ -1486,7 +1507,7 @@ $('#qs-back').onclick = () => closeSearch();
 $('#qs-q').addEventListener('input', () => { qsSel = 0; renderSearch(); });
 $('#qs-q').addEventListener('keydown', (e) => {
   const n = $('#qs-list').querySelectorAll('li[data-id]').length;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) { qsSel = (qsSel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; renderSearch(); } }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) qsSelect(qsSel + (e.key === 'ArrowDown' ? 1 : -1)); }
   else if (e.key === 'Enter') { e.preventDefault(); const li = $('#qs-list li.sel'); if (li) pickSearch(li.dataset.id); }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); }
 });
@@ -1495,10 +1516,54 @@ $('#qs-list').addEventListener('mousemove', (e) => {
   const li = e.target.closest('li[data-id]');
   if (!li) return;
   const k = [...$('#qs-list').querySelectorAll('li[data-id]')].indexOf(li);
-  if (k !== qsSel) { qsSel = k; renderSearch(); }
+  if (k !== qsSel) qsSelect(k);
 });
 $('#qs-rec').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pickSearch(b.dataset.id); });
 listen('search', () => openSearch());
+
+// grid view: the rail's width (dragged by its right edge) sets the avatar size, two columns always
+const GRID_MIN = 76, GRID_MAX = 240;
+let gripping = false;
+function gridSize(w) {
+  w = Math.max(GRID_MIN, Math.min(GRID_MAX, Math.round(Number(w) || GRID_MIN)));
+  const gap = Math.max(8, Math.round(w / 10));
+  const g = Math.floor((w - gap - 2 * Math.max(4, gap * .6)) / 2); // room for the badges at the sides
+  const b = document.body.style;
+  b.setProperty('--rw', w + 'px'); b.setProperty('--g', g + 'px'); b.setProperty('--gap', gap + 'px');
+  return w;
+}
+$('#grip').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || railView() !== 'grid') return;
+  e.preventDefault();
+  const grip = $('#grip');
+  grip.setPointerCapture(e.pointerId);
+  gripping = true;
+  document.body.classList.add('resizing');
+  const x0 = e.clientX, w0 = $('#rail').getBoundingClientRect().width;
+  let w = w0, raf = 0;
+  const send = (done) => invoke('rail_resize', { width: w, done }).catch((err) => console.error(err));
+  const move = (ev) => {
+    w = gridSize(w0 + ev.clientX - x0);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; send(false); });
+    moveIndicator();
+  };
+  const up = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', up);
+    grip.removeEventListener('pointercancel', up);
+    cancelAnimationFrame(raf);
+    gripping = false;
+    document.body.classList.remove('resizing');
+    state.settings = { ...state.settings, grid_width: w };
+    send(true);
+    const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+});
+// double click on the edge: back to the narrowest
+$('#grip').addEventListener('dblclick', () => { gridSize(GRID_MIN); state.settings = { ...state.settings, grid_width: GRID_MIN }; invoke('rail_resize', { width: GRID_MIN, done: true }).catch(() => {}); });
 
 listen('state', (e) => apply(e.payload));
 listen('update-progress', (e) => {

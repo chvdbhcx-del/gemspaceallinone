@@ -667,19 +667,23 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 .qs-ft span { display: flex; gap: 4px; align-items: center; }
 
 /* grid: two columns of small avatars, about 17 rows fit a full-height window; the name is in the tooltip */
-body[data-view="grid"] #feed, body[data-view="grid"] #find { height: 50px; padding-top: 4px; }
+body[data-view="grid"] #feed, body[data-view="grid"] #find { width: 52px; height: 52px; padding-top: 0; justify-content: center; border-radius: 14px; }
 body[data-view="grid"] #feed .lbl, body[data-view="grid"] #find .lbl { display: none; }
-body[data-view="grid"] #tiles { display: grid; grid-template-columns: 30px 30px; gap: 7px 8px; justify-content: center; align-content: start; padding: 6px 0 8px; margin: 0; }
+body[data-view="grid"] { --rw: 76px; --g: 30px; --gap: 8px; }
+body[data-view="grid"] #rail { width: var(--rw); }
+body[data-view="grid"] #panel, body[data-view="grid"] #qs-back { left: var(--rw); }
+body[data-view="grid"] #qs { left: calc(var(--rw) + 12px); }
+body[data-view="grid"] #tiles { display: grid; grid-template-columns: var(--g) var(--g); gap: calc(var(--gap) * .9) var(--gap); justify-content: center; align-content: start; padding: 6px 0 8px; margin: 0; }
 /* the list reaches down to the + button and fades out under it while more accounts are below */
 body[data-view="grid"] #tiles.scrolls { mask-image: linear-gradient(#000 calc(100% - 36px), transparent); }
 body[data-view="grid"] #tiles.scrolls.at-end { mask-image: none; }
 body[data-view="grid"] #tiles { flex: 1 1 auto; }
 body[data-view="grid"] #add { margin-top: 4px; margin-bottom: 8px; }
-body[data-view="grid"] #tiles .tile { width: 30px; height: 30px; padding: 0; border-radius: 50%; background: none; }
-body[data-view="grid"] #tiles .tile .ava { width: 30px; height: 30px; font-size: 11px; font-weight: 800; letter-spacing: -.02em; }
+body[data-view="grid"] #tiles .tile { width: var(--g); height: var(--g); padding: 0; border-radius: 50%; background: none; }
+body[data-view="grid"] #tiles .tile .ava { width: var(--g); height: var(--g); font-size: calc(var(--g) * .37); font-weight: 800; letter-spacing: -.02em; }
 body[data-view="grid"] #tiles .tile .lbl, body[data-view="grid"] #tiles .tile .moon, body[data-view="grid"] #tiles .tile .pin { display: none; }
 body[data-view="grid"] #tiles .tile:hover .ava { transform: scale(1.12); }
-body[data-view="grid"] #tiles .tile.active .ava { border-radius: 9px; box-shadow: 0 0 0 2px var(--rail), 0 0 0 4px var(--accent); }
+body[data-view="grid"] #tiles .tile.active .ava { border-radius: 30%; box-shadow: 0 0 0 2px var(--rail), 0 0 0 4px var(--accent); }
 body[data-view="grid"] #tiles .tile .badge { top: -6px; right: -8px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; font-size: 9.5px; line-height: 12px; border-width: 2px; border-color: var(--rail); }
 body[data-view="grid"] #tiles .tile .dot { top: -2px; right: -2px; width: 10px; height: 10px; border-color: var(--rail); }
 body[data-view="grid"] #indicator { display: none; }
@@ -736,3 +740,11 @@ body[data-view="list"] #gear { margin-bottom: 0; }
   body[data-view="list"] .tile { height: 38px; padding-top: 0; }
   body[data-view="list"] .tile .lbl { display: block; }
 }
+
+/* the grid view's rail is resized by its right edge */
+#grip { display: none; }
+body[data-view="grid"] #grip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 3; touch-action: none; }
+body[data-view="grid"] #grip::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity var(--fast) ease; }
+body[data-view="grid"] #grip:hover::after, body.resizing #grip::after { opacity: .7; }
+body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
+body.resizing #tiles .tile .ava { transition: none; }
