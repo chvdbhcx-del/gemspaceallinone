@@ -37,6 +37,8 @@ fn main() {
         "set_chat_meta",
         "set_templates",
         "template_insert",
+        "set_search",
+        "rail_resize",
     ])))
     .expect("failed to run tauri-build");
 }
