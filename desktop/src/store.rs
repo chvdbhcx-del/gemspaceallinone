@@ -83,8 +83,13 @@ pub struct Settings {
     pub bc_pause_max: u32,
     /// the user has read the ban-risk warning
     pub bc_warned: bool,
+    /// how the account rail looks: "classic" (tiles with names), "list" (a wide list with search), "grid" (two columns)
+    pub rail_view: String,
+    /// the «Все чаты» button on top of the rail
+    pub show_feed: bool,
 }
 
+pub const RAIL_VIEWS: [&str; 3] = ["classic", "list", "grid"];
 pub const BC_LIMIT_MAX: u32 = 150;
 pub const BC_PAUSE_FLOOR: u32 = 20;
 /// Ban safety for broadcasts and forwards alike: at most this many messages from one account in any hour,
@@ -114,6 +119,9 @@ impl Settings {
         self.bc_limit = self.bc_limit.clamp(1, BC_LIMIT_MAX);
         self.bc_pause_min = self.bc_pause_min.clamp(BC_PAUSE_FLOOR, 600);
         self.bc_pause_max = self.bc_pause_max.clamp(self.bc_pause_min, 900);
+        if !RAIL_VIEWS.contains(&self.rail_view.as_str()) {
+            self.rail_view = RAIL_VIEWS[0].into();
+        }
     }
 }
 
@@ -131,6 +139,8 @@ impl Default for Settings {
             bc_pause_min: 25,
             bc_pause_max: 70,
             bc_warned: false,
+            rail_view: RAIL_VIEWS[0].into(),
+            show_feed: true,
         }
     }
 }
@@ -670,6 +680,16 @@ mod tests {
         let mut s = Settings { max_awake: 0, ui_scale: 500, bc_pause_min: 1, bc_pause_max: 5, bc_limit: 0, ..Settings::default() };
         s.clamp();
         assert_eq!((s.max_awake, s.ui_scale, s.bc_pause_min, s.bc_pause_max, s.bc_limit), (1, 150, 20, 20, 1));
+        assert_eq!(s.rail_view, "classic");
+        let mut v = Settings { rail_view: "zzz".into(), ..Settings::default() };
+        v.clamp();
+        assert_eq!(v.rail_view, "classic");
+        let mut g = Settings { rail_view: "grid".into(), ..Settings::default() };
+        g.clamp();
+        assert_eq!(g.rail_view, "grid");
+        // settings saved by an older version (no rail_view) still load
+        let old: Settings = serde_json::from_str(r#"{"ui_scale":110}"#).unwrap();
+        assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
         s.bc_limit = 1000;
         s.clamp();
         assert_eq!(s.bc_limit, BC_LIMIT_MAX);

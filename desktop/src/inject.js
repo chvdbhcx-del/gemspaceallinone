@@ -297,6 +297,7 @@
     var key = null;
     if (!e.shiftKey && e.key >= '1' && e.key <= '9') key = e.key;
     else if (e.key === 'Tab') key = e.shiftKey ? 'prev' : 'next';
+    else if (!e.shiftKey && e.code === 'KeyK') key = 'search'; // the account search of the rail
     if (!key) return;
     e.preventDefault();
     e.stopPropagation();
