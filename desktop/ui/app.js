@@ -1314,7 +1314,8 @@ function apply(s) {
     lastActive = state.active;
   }
   renderRail();
-  if (qsOpen) renderSearch();
+  // the search window is not redrawn on every state push (they come every few seconds): only its counter
+  if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed();
   if (!state.accounts.length && overlayKind !== 'add' && overlayKind !== 'welcome') openOverlay('welcome');
 }
