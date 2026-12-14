@@ -270,6 +270,7 @@ function renderRail(prev) {
   });
   filterTiles();
   tiles.classList.toggle('scrolls', tiles.scrollHeight > tiles.clientHeight + 1);
+  tiles.classList.toggle('at-end', tiles.scrollTop + tiles.clientHeight >= tiles.scrollHeight - 2);
   // only a real move glides: a tile that stayed in its place has the same top
   if ([...was.keys()].some((t) => Math.abs(was.get(t) - t.getBoundingClientRect().top) > 1)) glide(was);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
@@ -1184,6 +1185,23 @@ $('#add').onclick = () => openOverlay('add');
 $('#gear').onclick = () => openOverlay('settings');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);
+// right click on «Все чаты»: hide the button (it comes back in Настройки → Окно)
+async function hideFeed() {
+  const settings = { ...state.settings, show_feed: false };
+  try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return; }
+  const b = $('#feed');
+  if (motionOk()) await b.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+  apply({ ...state, settings });
+  b.getAnimations().forEach((x) => x.cancel());
+}
+$('#feed').oncontextmenu = async (e) => {
+  e.preventDefault();
+  const menu = await Menu.new({ items: [
+    { id: 'hide-feed', text: 'Скрыть «Все чаты»', action: hideFeed },
+    { id: 'hide-feed-hint', text: 'Вернуть: Настройки → Окно', enabled: false },
+  ] });
+  await menu.popup();
+};
 $('#p-close').onclick = () => setPanel(false);
 $('#p-q').oninput = (e) => { chatQuery = e.target.value; $('#p-q-x').hidden = !chatQuery; chatSeen.clear(); renderFeed(); };
 function clearQuery() { $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
@@ -1268,6 +1286,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => { if (panelOpen) chipsEdge(true); const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1); moveIndicator(); });
 // the bar follows its tile while the account list scrolls, without the slide animation
 $('#tiles').addEventListener('scroll', () => {
+  const t = $('#tiles'); t.classList.toggle('at-end', t.scrollTop + t.clientHeight >= t.scrollHeight - 2);
   const ind = $('#indicator');
   ind.style.transition = 'none'; moveIndicator();
   requestAnimationFrame(() => { ind.style.transition = ''; });

@@ -670,7 +670,11 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 body[data-view="grid"] #feed, body[data-view="grid"] #find { height: 50px; padding-top: 4px; }
 body[data-view="grid"] #feed .lbl, body[data-view="grid"] #find .lbl { display: none; }
 body[data-view="grid"] #tiles { display: grid; grid-template-columns: 30px 30px; gap: 7px 8px; justify-content: center; align-content: start; padding: 6px 0 8px; margin: 0; }
-body[data-view="grid"] #tiles.scrolls { mask-image: none; border-block: 1px solid var(--line); }
+/* the list reaches down to the + button and fades out under it while more accounts are below */
+body[data-view="grid"] #tiles.scrolls { mask-image: linear-gradient(#000 calc(100% - 36px), transparent); }
+body[data-view="grid"] #tiles.scrolls.at-end { mask-image: none; }
+body[data-view="grid"] #tiles { flex: 1 1 auto; }
+body[data-view="grid"] #add { margin-top: 4px; margin-bottom: 8px; }
 body[data-view="grid"] #tiles .tile { width: 30px; height: 30px; padding: 0; border-radius: 50%; background: none; }
 body[data-view="grid"] #tiles .tile .ava { width: 30px; height: 30px; font-size: 11px; font-weight: 800; letter-spacing: -.02em; }
 body[data-view="grid"] #tiles .tile .lbl, body[data-view="grid"] #tiles .tile .moon, body[data-view="grid"] #tiles .tile .pin { display: none; }
