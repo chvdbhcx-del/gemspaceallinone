@@ -33,6 +33,8 @@ pub const GEM_URL: &str = "https://web.gemspace.com/";
 const MAIN: &str = "main";
 pub(crate) const RAIL: &str = "rail";
 const RAIL_WIDTH: f64 = 76.0;
+/// the rail as a wide list of accounts with their names (settings, rail_view "list")
+const RAIL_LIST_WIDTH: f64 = 272.0;
 /// "Все чаты": the chat list column next to the rail, the open chat stays visible on the right
 const PANEL_WIDTH: f64 = 380.0;
 
@@ -46,7 +48,9 @@ fn ui_scale(app: &AppHandle) -> f64 {
 /// the interface size so their contents keep their proportions.
 fn rail_width(app: &AppHandle) -> f64 {
     let panel = app.state::<AppState>().live.lock().unwrap().panel;
-    ((RAIL_WIDTH + if panel { PANEL_WIDTH } else { 0.0 }) * ui_scale(app)).round()
+    let list = app.state::<AppState>().store.lock().unwrap().settings.rail_view == "list";
+    let rail = if list { RAIL_LIST_WIDTH } else { RAIL_WIDTH };
+    ((rail + if panel { PANEL_WIDTH } else { 0.0 }) * ui_scale(app)).round()
 }
 
 /// Applies the interface size to the rail and every loaded account.
@@ -1580,6 +1584,12 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
 async fn set_overlay(app: AppHandle, open: bool) {
     app.state::<AppState>().live.lock().unwrap().overlay = open;
     layout(&app);
+    // the rail's sheets and its account search take the keyboard (Ctrl+K from a page left the focus there)
+    if open {
+        if let Some(rail) = app.get_webview(RAIL) {
+            let _ = rail.set_focus();
+        }
+    }
     if !open {
         let active = app.state::<AppState>().store.lock().unwrap().active.clone();
         if let Some(wv) = active.and_then(|id| app.get_webview(&label_of(&id))) {
@@ -1614,11 +1624,15 @@ async fn set_settings(app: AppHandle, mut settings: Settings) {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
         let rescale = store.settings.ui_scale != settings.ui_scale;
+        let relayout = store.settings.rail_view != settings.rail_view;
         store.settings = settings;
-        rescale
+        (rescale, relayout)
     };
+    let (rescale, relayout) = rescale;
     if rescale {
         apply_scale(&app);
+    } else if relayout {
+        layout(&app); // the list view is wider: the account pages move over, nothing reloads
     }
     save(&app);
     enforce_sleep(&app);
@@ -1634,6 +1648,13 @@ fn handle_hotkey(app: &AppHandle, key: &str) {
     match key {
         "next" => cycle(app, 1),
         "prev" => cycle(app, -1),
+        // Ctrl+K: the rail opens its account search and takes the keyboard
+        "search" => {
+            if let Some(rail) = app.get_webview(RAIL) {
+                let _ = rail.set_focus();
+            }
+            let _ = app.emit_to(RAIL, "search", ());
+        }
         "devtools" => {
             let active = app.state::<AppState>().store.lock().unwrap().active.clone();
             if let Some(wv) = active.and_then(|id| app.get_webview(&label_of(&id))) {

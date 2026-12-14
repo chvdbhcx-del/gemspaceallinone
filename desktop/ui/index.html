@@ -9,9 +9,16 @@
 <body>
 <nav id="rail">
   <button id="feed" class="tile feed-tile" title="Все чаты всех аккаунтов" aria-label="Все чаты"><span class="ava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z"/></svg></span><span class="lbl">Все чаты</span></button>
+  <button id="find" class="tile feed-tile find-tile" title="Найти аккаунт (Ctrl+K)" aria-label="Найти аккаунт"><span class="ava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg></span><span class="lbl">Поиск</span></button>
   <span id="indicator"></span>
   <div class="sep"></div>
+  <!-- the list view: a field and chips over the account list -->
+  <div id="acc-find">
+    <label class="acc-q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="acc-q" type="search" placeholder="Найти аккаунт" aria-label="Найти аккаунт" autocomplete="off" spellcheck="false"><button type="button" id="acc-q-x" class="q-x" title="Очистить" aria-label="Очистить поиск" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button><kbd>Ctrl K</kbd></label>
+    <div id="acc-chips" class="acc-chips"><button type="button" data-f="all">Все <b></b></button><button type="button" data-f="new">С новыми <b></b></button><button type="button" data-f="sleep">Спят <b></b></button></div>
+  </div>
   <div id="tiles"></div>
+  <p id="acc-none" hidden>Такого аккаунта нет</p>
   <button id="add" class="tool" title="Добавить аккаунт" aria-label="Добавить аккаунт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <div class="spacer"></div>
   <button id="upd" class="tool upd" title="Доступно обновление" aria-label="Обновить Hovi Space" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4h2v9.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 18h14v2H5z"/></svg></button>
@@ -32,6 +39,18 @@
   <p class="hint" id="feed-note"></p>
 </aside>
 
+
+<!-- Ctrl+K: find an account by name (the classic and grid views; the list view has its own field) -->
+<div id="qs-wrap" hidden>
+  <div id="qs-back"></div>
+  <div id="qs" role="dialog" aria-label="Найти аккаунт">
+    <label class="qs-in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="qs-q" type="search" placeholder="Найти аккаунт" aria-label="Найти аккаунт" autocomplete="off" spellcheck="false" role="combobox" aria-controls="qs-list" aria-expanded="true"><span id="qs-n"></span><kbd>Esc</kbd></label>
+    <div id="qs-recent"><h6>Недавние</h6><div id="qs-rec"></div></div>
+    <h6>Аккаунты</h6>
+    <ul id="qs-list" role="listbox"></ul>
+    <div class="qs-ft"><span><kbd>↑</kbd><kbd>↓</kbd> выбрать</span><span><kbd>Enter</kbd> открыть</span><span><kbd>Esc</kbd> закрыть</span></div>
+  </div>
+</div>
 
 <section id="overlay" hidden>
   <div class="sheet">
