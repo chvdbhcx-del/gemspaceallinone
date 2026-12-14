@@ -274,7 +274,10 @@ function renderRail(prev) {
   if ([...was.keys()].some((t) => Math.abs(was.get(t) - t.getBoundingClientRect().top) > 1)) glide(was);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
-  $('#feed').hidden = none; $('#find').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
+  // «Все чаты» can be turned off in the settings; an open column closes with it
+  const noFeed = state.settings && state.settings.show_feed === false;
+  if (noFeed && panelOpen) setPanel(false);
+  $('#feed').hidden = none || noFeed; $('#find').hidden = none; $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -650,6 +653,7 @@ const MOON_PATH = 'M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z';
 const BELL_PATH = 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z';
 const TEXT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 9h12v2H6zm8 5H6v-2h8zm4-6H6V6h12z';
 const LAYERS_PATH = 'M12 16.5 4.6 10.8 3 12l9 7 9-7-1.6-1.2zM12 14l9-7-9-7-9 7z';
+const CHATS_PATH = 'M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z';
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
 const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
@@ -1007,6 +1011,7 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
+        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопка «Все чаты»', 'Сверху панели аккаунтов: чаты всех аккаунтов одним списком и лента')}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1093,10 +1098,11 @@ async function openOverlay(kind, a) {
       close_to_tray: $('#s-tray').checked,
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
+      show_feed: $('#s-feed').checked,
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale', 'rail_view']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'rail_view' ? railView() : state.settings[k]));
+    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const settings = formSettings();
       if (!dirty(settings)) return true;

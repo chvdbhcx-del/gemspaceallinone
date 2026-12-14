@@ -85,6 +85,8 @@ pub struct Settings {
     pub bc_warned: bool,
     /// how the account rail looks: "classic" (tiles with names), "list" (a wide list with search), "grid" (two columns)
     pub rail_view: String,
+    /// the «Все чаты» button on top of the rail
+    pub show_feed: bool,
 }
 
 pub const RAIL_VIEWS: [&str; 3] = ["classic", "list", "grid"];
@@ -138,6 +140,7 @@ impl Default for Settings {
             bc_pause_max: 70,
             bc_warned: false,
             rail_view: RAIL_VIEWS[0].into(),
+            show_feed: true,
         }
     }
 }
@@ -686,7 +689,7 @@ mod tests {
         assert_eq!(g.rail_view, "grid");
         // settings saved by an older version (no rail_view) still load
         let old: Settings = serde_json::from_str(r#"{"ui_scale":110}"#).unwrap();
-        assert_eq!((old.ui_scale, old.rail_view.as_str()), (110, "classic"));
+        assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
         s.bc_limit = 1000;
         s.clamp();
         assert_eq!(s.bc_limit, BC_LIMIT_MAX);
