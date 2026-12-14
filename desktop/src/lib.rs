@@ -499,9 +499,10 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             // port_or_known_default: the URL leaves out port 80 of an HTTP proxy
             let port = url.port_or_known_default().unwrap_or_default();
             args.push_str(&format!(" --proxy-server={}://{}:{port}", url.scheme(), url.host_str().unwrap_or_default()));
-            // WebRTC (calls) sends UDP past the proxy and shows the computer's own address to the other side:
-            // only through the proxy, as Chrome's "disable_non_proxied_udp" policy does
-            args.push_str(" --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+            // WebRTC (calls) cannot go through an ordinary proxy: "disable_non_proxied_udp" ended every call
+            // within a second (v0.1.85). Calls go straight to Gem Space's call server over the main network
+            // only, without the computer's local addresses; everything else stays on the proxy.
+            args.push_str(" --force-webrtc-ip-handling-policy=default_public_interface_only");
         }
         builder = builder.additional_browser_args(&args);
     }
