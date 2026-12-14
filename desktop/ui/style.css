@@ -84,6 +84,11 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   transition: background var(--fast) ease, transform var(--fast) var(--ease); animation: tile-in var(--mid) var(--ease) both; }
 .tile:hover { --tile-bg: color-mix(in srgb, var(--fg) 6%, var(--rail)); }
 .tile:active { transform: scale(.94); }
+/* drag to reorder: the held tile floats above the others, which slide aside */
+#tiles.sorting .tile:not(.dragging) { transition: transform var(--mid) var(--ease); }
+#tiles.sorting .tile:hover { --tile-bg: var(--rail); }
+.tile.dragging { z-index: 2; cursor: grabbing; --tile-bg: color-mix(in srgb, var(--fg) 9%, var(--rail)); box-shadow: 0 10px 24px rgba(0, 0, 0, .35); transition: none; }
+.tile.dragging:active { transform: none; }
 .tile.active { --tile-bg: color-mix(in srgb, var(--accent) 16%, var(--rail)); }
 .ava { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: none;
   font-weight: 800; font-size: 16px; letter-spacing: .02em; transition: opacity var(--mid) ease, transform var(--mid) var(--ease), border-radius var(--mid) var(--ease); }

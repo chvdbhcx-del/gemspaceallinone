@@ -88,8 +88,95 @@ function leave(el, then) {
   a.onfinish = () => { el.remove(); if (then) then(); };
 }
 
+// Drag an account tile up or down to reorder the rail: the tile lifts and follows the pointer, the others
+// slide aside, the list scrolls near its edges, and the drop saves the order (move_account by the distance).
+// Pointer events, not HTML drag and drop: the window takes file drops, and a drag image can't be styled.
+let dragging = null;
+function dragTile(b) {
+  b.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || dragging) return;
+    const tiles = $('#tiles');
+    const d = { b, x: e.clientX, y: e.clientY, on: false, id: e.pointerId };
+    const startDrag = () => {
+      d.on = true;
+      d.list = [...tiles.querySelectorAll('.tile:not([data-leaving])')];
+      d.from = d.list.indexOf(b);
+      d.to = d.from;
+      d.tops = d.list.map((t) => t.offsetTop);
+      d.step = d.list.length > 1 ? d.tops[1] - d.tops[0] : b.offsetHeight;
+      d.scroll0 = tiles.scrollTop;
+      b.setPointerCapture(e.pointerId);
+      b.classList.add('dragging');
+      tiles.classList.add('sorting');
+      dragging = d;
+    };
+    const place = () => {
+      const dy = d.cy - d.y + tiles.scrollTop - d.scroll0;
+      b.style.transform = `translateY(${dy}px) scale(1.06)`;
+      const to = Math.max(0, Math.min(d.list.length - 1, d.from + Math.round(dy / d.step)));
+      if (to !== d.to) {
+        d.to = to;
+        d.list.forEach((t, i) => {
+          if (t === b) return;
+          const shift = d.from < to && i > d.from && i <= to ? -d.step : d.from > to && i >= to && i < d.from ? d.step : 0;
+          t.style.transform = shift ? `translateY(${shift}px)` : '';
+        });
+      }
+    };
+    // near the top or bottom edge of the list it scrolls, so a tile can go past the 20th account
+    const tick = () => {
+      if (dragging !== d) return;
+      const r = tiles.getBoundingClientRect();
+      const v = d.cy < r.top + 40 ? -(r.top + 40 - d.cy) / 3 : d.cy > r.bottom - 40 ? (d.cy - r.bottom + 40) / 3 : 0;
+      if (v) { tiles.scrollTop += Math.max(-14, Math.min(14, v)); place(); }
+      d.raf = requestAnimationFrame(tick);
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== d.id) return;
+      d.cy = ev.clientY;
+      if (!d.on) {
+        if (Math.abs(ev.clientY - d.y) < 6 && Math.abs(ev.clientX - d.x) < 6) return;
+        startDrag();
+        tick();
+      }
+      place();
+      moveIndicator();
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== d.id) return;
+      b.removeEventListener('pointermove', move);
+      b.removeEventListener('pointerup', end);
+      b.removeEventListener('pointercancel', end);
+      if (!d.on) return;
+      cancelAnimationFrame(d.raf);
+      dragging = null;
+      b.dataset.dragged = '1';
+      setTimeout(() => delete b.dataset.dragged, 0);
+      // the tiles take their new places in the DOM at once and glide there from where they are on screen
+      const was = new Map(d.list.map((t) => [t, t.getBoundingClientRect().top]));
+      d.list.forEach((t) => { t.style.transform = ''; });
+      b.classList.remove('dragging');
+      tiles.classList.remove('sorting');
+      if (ev.type !== 'pointercancel' && d.to !== d.from) {
+        const rest = d.list.filter((t) => t !== b);
+        tiles.insertBefore(b, rest[d.to] || null);
+        const i = state.accounts.findIndex((a) => a.id === b.dataset.id);
+        if (i >= 0) state.accounts.splice(d.to, 0, state.accounts.splice(i, 1)[0]);
+        invoke('move_account', { id: b.dataset.id, delta: d.to - d.from }).catch(alertErr);
+      }
+      glide(was);
+      if (d.dirty) renderRail();
+      moveIndicator();
+    };
+    b.addEventListener('pointermove', move);
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', end);
+  });
+}
+
 // Updates the tiles in place (keyed by account id): a state push every few seconds must not replay animations.
 function renderRail() {
+  if (dragging) { dragging.dirty = true; return; } // redrawn on drop
   const tiles = $('#tiles');
   const keep = new Set(state.accounts.map((a) => a.id));
   // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
@@ -102,7 +189,9 @@ function renderRail() {
       b = document.createElement('button');
       b.dataset.id = a.id;
       b.innerHTML = '<span class="ava"></span><span class="lbl"></span>';
+      dragTile(b);
       b.onclick = () => {
+        if (b.dataset.dragged) { delete b.dataset.dragged; return; } // the click that ends a drag opens nothing
         if (panelOpen) setPanel(false); // an account tile leaves "Все чаты", as in Hivogram
         invoke('switch_account', { id: b.dataset.id }).catch(alertErr);
       };
