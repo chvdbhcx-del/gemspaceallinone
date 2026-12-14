@@ -1,8 +1,8 @@
 // Hovi Space rail: broadcasts (рассылка). The user writes a text, picks chats of "Все чаты" (by label or one by
 // one) and starts it; Hovi Space then sends the text to those chats one by one, with a random pause between
 // two messages and a daily limit per account (Rust checks both the chat and the limit again, lib.rs
-// broadcast_send). Only chats the accounts already have; nothing is sent to new contacts. The user can stop
-// it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
+// broadcast_send). Each goes in the background: the screen, the open account and the keyboard stay as they are.
+// Only chats the accounts already have; nothing is sent to new contacts. The user can stop it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
 'use strict';
 
 const MEGA_PATH = 'M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z';
@@ -16,7 +16,7 @@ const BC_HOUR = 30, BC_EVERY = 10, BC_REST_MIN = 180, BC_REST_MAX = 360;
 const bcClock = (ms) => new Date(Date.now() + ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
 let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
-let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open }
+let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open, visible }
 let bcStarting = false; // between «Начать» and the run: a double click must not start two broadcasts at once
 
 const bcKey = (account, name) => account + '|' + name;
@@ -162,7 +162,7 @@ function bcWarn(body, start, back) {
       <li>меняйте текст, {имя} делает сообщения разными;</li>
       <li>сначала попробуйте на одном-двух своих чатах.</li></ul>
     </div>
-    <label class="af-card af-toggle"><span class="af-txt"><b>Понимаю риск</b><small>Ответственность за рассылку на мне. Hovi Space только вставляет текст и нажимает «Отправить»</small></span>
+    <label class="af-card af-toggle"><span class="af-txt"><b>Понимаю риск</b><small>Ответственность за рассылку на мне. Hovi Space только отправляет мой текст в выбранные чаты</small></span>
       <input type="checkbox" id="bc-ok"><span class="switch"></span></label>
     <div class="err"></div>
     <button class="btn primary big wide" id="f-ok" disabled>Продолжить</button>
@@ -183,8 +183,9 @@ async function runBroadcast() {
   let fails = 0, sent = 0;
   for (; run.i < run.items.length && !run.stop; run.i++) {
     const it = run.items[run.i];
-    // the rail's own windows (settings, account editor, Ctrl+K) cover the pages: wait until they are closed
-    if ((overlayKind || qsOpen) && !run.stop) {
+    // a page that cannot send in the background shows its account and types (lib.rs "E_VIEW"): the rail's own
+    // windows (settings, account editor, Ctrl+K) would cover it, so the run then waits until they are closed
+    if (run.visible && (overlayKind || qsOpen) && !run.stop) {
       run.paused = true; renderBc();
       while ((overlayKind || qsOpen) && !run.stop) await bcSleep(run, 500);
       run.paused = false; renderBc();
@@ -207,10 +208,21 @@ async function runBroadcast() {
       it.status = 'ok'; fails = 0; sent++;
     } catch (e) {
       const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
+      // this account sends only on screen and a window of the rail covers it: the same chat once it is closed
+      if (/^E_VIEW/.test(msg)) {
+        run.visible = true; it.status = 'wait'; run.i--;
+        await bcSleep(run, 1000);
+        continue;
+      }
       // two chats with this name (shared/chats.js E_DUP) or a page that did not load in time: this chat is
       // skipped, it says nothing about the next ones
       if (/E_DUP|Два чата с именем|не загрузилась/.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^\s*E_DUP\s*[:\-—]?\s*/, ''); }
-      else {
+      // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
+      // stopped at once, as the forward does (shared/forward.js)
+      else if (/^(E_[A-Z0-9_]+|TIMEOUT)\b/.test(msg)) {
+        it.status = 'err'; it.error = msg.replace(/^[A-Z0-9_]+:\s*/, '');
+        run.stop = true; run.reason = `${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом.`;
+      } else {
         it.status = 'err'; it.error = msg;
         if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
       }

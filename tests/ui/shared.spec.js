@@ -2,8 +2,9 @@
 // order of INJECT_JS in desktop/src/lib.rs, each in its own try/catch as there) on a minimal fixture page at
 // https://web.gemspace.com, with a fake __TAURI_INTERNALS__ recording the commands.
 // Checks: acc_chats carries the fixture's chat names, chat avatars are data: URLs or '' (never https), the
-// account's own picture is never sent as https, 50 quick mutations cause at most 2 more acc_chats, no page
-// error, every command allowed by accounts.json.
+// account's own picture is never sent as https, 50 quick mutations cause at most 2 more acc_chats, a broadcast
+// message goes in the background through (fake) Gem Space services without touching the page, and the visible
+// way when those services are missing (E_NOBG), no page error, every command allowed by accounts.json.
 //   node tests/ui/shared.spec.js
 'use strict';
 const path = require('path');
@@ -31,11 +32,57 @@ const row = (n, i) => `<div style="position:absolute;top:${i * 72}px;left:0;righ
 const PAGE = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Gem Space</title></head><body>
 <div id="list" style="position:relative;height:400px;width:320px">${NAMES.map(row).join('')}</div>
 <button data-test="my-profile"><img src="https://cdn.gemspace.invalid/me.jpg" alt=""></button>
-<div data-test="chat-header"><h6>Ирина Морозова</h6></div><div contenteditable="true" role="textbox"></div></body></html>`;
+<div data-test="chat-header"><h6>Ирина Морозова</h6></div><div contenteditable="true" role="textbox" style="min-height:24px"></div></body></html>`;
 // 2x2 grey PNG, the avatar of the first row
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=', 'base64');
 
 const perm = (cmd) => 'allow-' + cmd.replace(/_/g, '-');
+
+// Gem Space's webpack bundle as shared/forward.js finds it: a messaging service and the stores. A message to
+// "Лиза" is refused by the server (spam filter); every other one is confirmed. Page clicks on chat rows are counted.
+function fakeGemSpace() {
+  window.__gs = { sent: [], clicks: 0 };
+  const groups = new Map([
+    ['g1', { id: 'g1', title: 'Ирина Морозова', canSendMessages: true }],
+    ['g2', { id: 'g2', title: 'Кафе «Терраса»', canSendMessages: true }],
+    ['g3', { id: 'g3', title: 'Бухгалтерия', canSendMessages: true }],
+    ['g4', { id: 'g4', title: 'Бухгалтерия', canSendMessages: true }],
+    ['g5', { id: 'g5', title: 'Лиза', canSendMessages: true }],
+  ]);
+  const GD = {
+    messaging: {
+      createNewMessages(groupId, msgs) {
+        const m = msgs[0];
+        window.__gs.sent.push({ groupId, payload: m.payload.toJSON() });
+        setTimeout(() => {
+          if (groupId === 'g5') GD.messaging.handleMessageError({ message: { clientUuid: m.clientUuid }, error: { code: 'E_MESSAGE_FILTER' } });
+          else GD.messaging.updateOldOrFakeMessages({ messages: [{ clientUuid: m.clientUuid }] });
+        }, 30);
+      },
+      updateOldOrFakeMessages() {},
+      handleMessageError() {},
+      canSendMessage() { return { result: true }; },
+    },
+    app: { openPopup() { return { close() {} }; } },
+  };
+  const stores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
+  const mods = { 101: { default: GD }, 102: { default: stores } };
+  const req = (id) => mods[id];
+  // module sources as webpack minifies them (forward.js looks for these words and `default:()=>`)
+  req.m = {
+    101: function(e,t,n){n.d(t,{default:()=>0});/* createNewMessages handleMessageError */},
+    102: function(e,t,n){n.d(t,{default:()=>0});/* GroupsStore UsersStore */},
+  };
+  window.webpackChunkgemspace = { push(c) { c[2](req); } };
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-test="group-link"]')) window.__gs.clicks++; }, true);
+}
+// the message field of the fixture "sends" on Enter: it keeps what it had and empties itself, as Gem Space does
+function fakeComposer() {
+  document.addEventListener('keydown', (e) => {
+    const f = e.target.closest && e.target.closest('[role="textbox"]');
+    if (f && e.key === 'Enter') { window.__typed = f.innerText.trim(); f.textContent = ''; }
+  }, true);
+}
 
 async function main() {
   const browser = await chromium.launch();
@@ -87,7 +134,54 @@ async function main() {
   assert.strictEqual(after[after.length - 1][0].preview, 'Сообщение #50', 'the last acc_chats has the final text');
   console.log(`ok  50 mutations → ${n} acc_chats`);
 
+  // ---- a broadcast message in the background (shared/forward.js __hoviSendBg via chats.js __gemspaceSend) ----
+  const watch = (pg) => {
+    pg.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    pg.on('console', (m) => { if (m.type() === 'error' && !/cdn\.gemspace\.invalid/.test(m.location().url || '')) errors.push('console.error: ' + m.text()); });
+  };
+  const answer = (pg, token) => pg.waitForFunction((t) => window.__calls.find((x) => x[0] === 'acc_sent' && x[1].token === t), token, { timeout: 30000 })
+    .then((h) => h.jsonValue()).then((x) => x[1]);
+  const send = (pg, fn, name, text, token) => pg.evaluate(([f, n, t, k]) => window[f](n, t, k), [fn, name, text, token]).then(() => answer(pg, token));
+  const b = await ctx.newPage();
+  watch(b);
+  await b.addInitScript(fakeGemSpace);
+  await b.goto('https://web.gemspace.com/');
+  await b.waitForFunction(() => window.__calls.some((x) => x[0] === 'acc_chats'), null, { timeout: 15000 });
+  assert.deepStrictEqual(await send(b, '__gemspaceSend', 'Кафе «Терраса»', 'Здравствуйте!\nКак дела?', 'bg1'), { token: 'bg1', ok: true, error: '' }, 'background send answer');
+  const page = await b.evaluate(() => ({
+    sent: window.__gs.sent, clicks: window.__gs.clicks, hash: location.hash,
+    field: document.querySelector('[role="textbox"]').textContent, focus: document.activeElement === document.body,
+  }));
+  assert.deepStrictEqual(page.sent, [{ groupId: 'g2', payload: { payloadType: 'RichText', text: 'Здравствуйте!\nКак дела?' } }], 'sent through createNewMessages');
+  assert.deepStrictEqual([page.clicks, page.hash, page.field, page.focus], [0, '', '', true], 'the page is not touched (no row click, no typing, no focus)');
+  console.log('ok  broadcast message sent in the background, page untouched');
+  const dup = await send(b, '__gemspaceSend', 'Бухгалтерия', 'Текст', 'bg2');
+  assert.ok(!dup.ok && /^E_DUP: Два чата с именем «Бухгалтерия»/.test(dup.error), 'two chats with one name: ' + dup.error);
+  const spam = await send(b, '__hoviSendBg', 'Лиза', 'Текст', 'bg3');
+  assert.ok(!spam.ok && /^E_MESSAGE_FILTER: /.test(spam.error), 'server code: ' + spam.error);
+  await b.evaluate(() => { document.querySelector('[role="textbox"]').textContent = 'черновик'; });
+  const draft = await send(b, '__gemspaceSend', 'Ирина Морозова', 'Текст', 'bg4');
+  assert.ok(!draft.ok && /черновик/.test(draft.error), 'a draft in the open chat: ' + draft.error);
+  const none = await send(b, '__gemspaceSend', 'Нет такого', 'Текст', 'bg5');
+  assert.ok(!none.ok && /не найден/.test(none.error), 'no such chat: ' + none.error);
+  assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), 2, 'only the confirmed and the refused message reached createNewMessages');
+  console.log('ok  E_DUP, server code, draft and unknown chat are answered, nothing else sent');
+
+  // ---- without Gem Space's services: E_NOBG, and __gemspaceSend opens the chat and types as before ----
+  const v = await ctx.newPage();
+  watch(v);
+  await v.addInitScript(fakeComposer);
+  await v.goto('https://web.gemspace.com/');
+  await v.waitForFunction(() => window.__calls.some((x) => x[0] === 'acc_chats'), null, { timeout: 15000 });
+  const nobg = await send(v, '__hoviSendBg', 'Ирина Морозова', 'Привет', 'v0');
+  assert.ok(!nobg.ok && /^E_NOBG/.test(nobg.error), 'no services: ' + nobg.error);
+  assert.deepStrictEqual(await send(v, '__gemspaceSend', 'Ирина Морозова', 'Привет', 'v1'), { token: 'v1', ok: true, error: '' }, 'visible fallback answer');
+  assert.strictEqual(await v.evaluate(() => window.__typed), 'Привет', 'typed into the message field and sent with Enter');
+  console.log('ok  without the services: E_NOBG, the visible way still sends');
+  const extra = await Promise.all([b, v].map((pg) => pg.evaluate(() => window.__calls.map((x) => x[0]))));
+
   const r = await p.evaluate(() => ({ calls: window.__calls.map((x) => x[0]), inject: window.__injectErrors || [] }));
+  r.calls.push(...extra.flat());
   await browser.close();
   const denied = [...new Set(r.calls)].filter((c) => !ALLOWED.has(perm(c)));
   assert.deepStrictEqual(r.inject, [], 'an injected file threw while loading');

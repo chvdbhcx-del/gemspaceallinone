@@ -74,8 +74,9 @@ const ACC_PREFIX: &str = "acc-";
 
 /// Injected into every account webview before the page's own scripts. It reroutes the page's web
 /// notifications to Hovi Space (so they carry the account name), forwards account hotkeys and reads the
-/// chat list the page shows for "Все чаты" (shared/chats.js). It types only when the user asks: a broadcast
-/// (`__gemspaceSend`) or a template put into the message field without sending (`__gemspaceInsert`).
+/// chat list the page shows for "Все чаты" (shared/chats.js). It sends or types only when the user asks: a
+/// broadcast (`__hoviSendBg`, `__gemspaceSend`) or a template put into the message field without sending
+/// (`__gemspaceInsert`).
 /// Each file runs in its own try, so one that fails does not take the others with it.
 const INJECT_JS: &str = concat!(
     "try {\n",
@@ -1452,8 +1453,11 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 
 /// One message of a broadcast (рассылка) the user started in "Все чаты": the rail calls this for each chat
 /// it picked, with its own random pauses in between. Only a chat the account's page lists (never a new
-/// contact), only within the account's daily limit; the account is shown while its page opens the chat,
-/// types the text and sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
+/// contact), only within the account's daily limit. It goes in the background: the account's page is woken
+/// hidden if it sleeps (never shown, focused or made the open account) and sends the text through Gem Space's
+/// own messaging service without opening the chat (shared/forward.js, `__hoviSendBg`). Only when that is not
+/// available in the page ("E_NOBG") is the account shown while its page opens the chat, types the text and
+/// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
     let text = text.trim().to_string();
@@ -1479,22 +1483,44 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     if hour_wait_of(&app, &account) > 0 {
         return Err(format!("Не больше {} сообщений в час с аккаунта", store::BC_HOUR_MAX));
     }
-    let (reserved, rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
-    switch_to(&app, &account)?;
-    // an account woken up for this message has no Gem Space page yet to send it
-    wait_loaded(&app, &account).await?;
+    let (mut reserved, rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
+    wake_hidden(&app, &account)?;
+    // Gem Space's stores are filled once the page has shown its chat list
+    wait_loaded(&app, &account, true).await?;
     let wv = loaded_page(&app, &account)?;
-    let panel = app.state::<AppState>().live.lock().unwrap().panel;
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
-    let (jn, jt, jk) = (q(&name), q(&text), q(&reserved.token));
-    let js = format!(
-        "{}if (window.__gemspaceSend) window.__gemspaceSend({jn}, {jt}, {jk}); \
-         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'Страница ещё не загрузилась' }});",
-        focus_js(panel)
-    );
-    let _ = wv.eval(js);
-    // the page waits up to 20 s for its chat list, then opens the chat, types and sends
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    let (jn, jt) = (q(&name), q(&text));
+    let jk = q(&reserved.token);
+    let _ = wv.eval(format!(
+        "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}); \
+         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'E_NOBG' }});"
+    ));
+    // the page waits up to 15 s for the chat in its stores, then Gem Space confirms within 45 s
+    let mut answer = tokio::time::timeout(std::time::Duration::from_secs(65), rx).await;
+    if matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_NOBG")) {
+        // the visible way: the account must be on screen, so not behind the rail's own windows
+        let covered = {
+            let st = app.state::<AppState>();
+            let live = st.live.lock().unwrap();
+            live.overlay || live.search
+        };
+        if covered {
+            return Err("E_VIEW: этот аккаунт отправляет только на экране, закройте окно Hovi Space".into());
+        }
+        let rx = reserved.renew();
+        switch_to(&app, &account)?;
+        wait_loaded(&app, &account, false).await?;
+        let wv = loaded_page(&app, &account)?;
+        let panel = app.state::<AppState>().live.lock().unwrap().panel;
+        let jk = q(&reserved.token);
+        let _ = wv.eval(format!(
+            "{}if (window.__gemspaceSend) window.__gemspaceSend({jn}, {jt}, {jk}); \
+             else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'Страница ещё не загрузилась' }});",
+            focus_js(panel)
+        ));
+        // the page waits up to 20 s for its chat list, then opens the chat, types and sends
+        answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    }
     match answer {
         Ok(Ok((true, _))) => {
             let n = count_sent(&app, &account);
@@ -1502,7 +1528,15 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
             publish(&app);
             Ok(n)
         }
-        Ok(Ok((false, error))) => Err(if error.is_empty() { "Не отправлено".into() } else { error.chars().take(200).collect() }),
+        Ok(Ok((false, error))) => {
+            // Gem Space did not confirm it in time: it may still have gone out, so it counts toward the limits
+            if error.starts_with("TIMEOUT") {
+                count_sent(&app, &account);
+                save(&app);
+                publish(&app);
+            }
+            Err(if error.is_empty() { "Не отправлено".into() } else { error.chars().take(200).collect() })
+        }
         Ok(Err(_)) => Err("Страница не ответила".into()),
         Err(_) => {
             // it may still go out: a late answer counts toward the limits all the same (acc_sent)
@@ -1518,10 +1552,30 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     }
 }
 
+/// Wakes an account for work in its page without opening it: hidden, without the keyboard, the open account,
+/// its attention mark or the window changing. It then counts as an awake account like any other and sleeps
+/// again by the usual limit (enforce_sleep) once nothing keeps it awake.
+fn wake_hidden(app: &AppHandle, id: &str) -> Result<(), String> {
+    let created = {
+        let _life = lifecycle(app);
+        let had = app.get_webview(&label_of(id)).is_some();
+        wake(app, id).map_err(|e| e.to_string())?;
+        !had
+    };
+    enforce_sleep(app);
+    // a new hidden page gets its low memory target
+    if created {
+        layout(app);
+        publish(app);
+    }
+    Ok(())
+}
+
 /// A broadcast message or template of one account waiting for its page's answer (Live::waiters). Taken before
 /// the account is opened, so nothing puts it to sleep on the way; given back however the command ends.
 struct Reserved {
     app: AppHandle,
+    account: String,
     token: String,
 }
 
@@ -1547,7 +1601,19 @@ impl Reserved {
             return Err(busy.into());
         }
         live.waiters.insert(token.clone(), (account.to_string(), tx));
-        Ok((Reserved { app: app.clone(), token }, rx))
+        Ok((Reserved { app: app.clone(), account: account.to_string(), token }, rx))
+    }
+
+    /// A new token for a second try of the same message (the page has answered the first one).
+    fn renew(&mut self) -> tokio::sync::oneshot::Receiver<(bool, String)> {
+        let token = store::new_id();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let st = self.app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        live.waiters.remove(&self.token);
+        live.waiters.insert(token.clone(), (self.account.clone(), tx));
+        self.token = token;
+        rx
     }
 }
 
@@ -1559,10 +1625,16 @@ impl Drop for Reserved {
     }
 }
 
-/// Waits until the account's Gem Space page has loaded, at most 30 seconds.
-async fn wait_loaded(app: &AppHandle, account: &str) -> Result<(), String> {
+/// Waits until the account's Gem Space page has loaded and, with `chats`, sent its chat list since it
+/// started loading; at most 30 seconds.
+async fn wait_loaded(app: &AppHandle, account: &str, chats: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
-    while !app.state::<AppState>().live.lock().unwrap().loaded.contains(account) {
+    let ready = || {
+        let st = app.state::<AppState>();
+        let live = st.live.lock().unwrap();
+        live.loaded.contains(account) && (!chats || live.chats_seen.contains(account))
+    };
+    while !ready() {
         if started.elapsed() > std::time::Duration::from_secs(30) {
             return Err("Страница аккаунта не загрузилась".into());
         }
@@ -1616,7 +1688,7 @@ async fn send_wait(app: AppHandle, account: String) -> i64 {
     hour_wait_of(&app, &account)
 }
 
-/// The page's answer for one broadcast message (shared/chats.js via inject.js).
+/// The page's answer for one broadcast message (shared/forward.js or shared/chats.js, via inject.js).
 #[tauri::command]
 async fn acc_sent(app: AppHandle, webview: Webview, token: String, ok: bool, error: String) {
     let Some(id) = id_of(webview.label()) else { return };
@@ -1797,7 +1869,7 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
         live.chats.get(&account).map(|rows| rows.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
     };
     switch_to(&app, &account)?;
-    wait_loaded(&app, &account).await?;
+    wait_loaded(&app, &account, false).await?;
     let wv = loaded_page(&app, &account)?;
     let panel = app.state::<AppState>().live.lock().unwrap().panel;
     let j = |v: &serde_json::Value| serde_json::to_string(v).unwrap_or_else(|_| "null".into());

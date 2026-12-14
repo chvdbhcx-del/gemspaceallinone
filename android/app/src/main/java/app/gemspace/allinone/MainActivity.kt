@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private val views = LinkedHashMap<String, WebView>(16, 0.75f, true)
     /** accounts whose Gem Space page has finished loading (a broadcast waits for it after waking one) */
     private val pageReady = HashSet<String>()
+    /** accounts whose page has sent its chat list since it started loading: Gem Space's stores are filled then
+     *  (a broadcast sent in the background waits for it) */
+    private val chatsSeen = HashSet<String>()
     private val unread = HashMap<String, Int>()
     private val attention = HashSet<String>()
     /** new messages of all accounts, from their notifications (Feed.kt) */
@@ -1774,9 +1777,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Рассылка: the user's text to chats they picked, one by one, with random pauses ----------
-    // Only chats the accounts already list (never new contacts), within a daily limit per account. The page
-    // types and sends each message (shared/chats.js, __gemspaceSend) and answers through the bridge ("sent").
-    private class BcItem(val account: String, val name: String) { var status = "wait"; var error = "" }
+    // Only chats the accounts already list (never new contacts), within a daily limit per account. Each message
+    // goes in the background: the account's page is loaded hidden if it sleeps (never opened, shown or focused)
+    // and sends it through Gem Space's own messaging service without opening the chat (shared/forward.js,
+    // __hoviSendBg). A page that cannot ("E_NOBG") is opened and types it (shared/chats.js, __gemspaceSend).
+    // The page answers through the bridge ("sent").
+    /** [visible]: this message goes the visible way (the account opened, the text typed) */
+    private class BcItem(val account: String, val name: String) { var status = "wait"; var error = ""; var visible = false }
     private class Bc(val items: List<BcItem>, val text: String) {
         var i = 0; var stop = false; var done = false; var nextAt = 0L; var reason = ""; var fails = 0; var token = ""; var waitedMs = 0
         var sent = 0; var note = ""
@@ -1913,7 +1920,7 @@ class MainActivity : AppCompatActivity() {
             s.bcLimit = lim.text.toString().toIntOrNull() ?: 50
             s.clampBroadcast()
             store.save()
-            // one account after another (newest chats first within each), so pages are not switched for every message
+            // one account after another (newest chats first within each), so each sleeping account is woken once
             val place = store.accounts.mapIndexed { k, a -> a.id to k }.toMap()
             val order = all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
                 .sortedBy { place[it.account] ?: Int.MAX_VALUE }
@@ -1995,8 +2002,18 @@ class MainActivity : AppCompatActivity() {
         }
         it.status = "sending"
         renderBc()
-        switchTo(it.account)
-        if (it.account !in pageReady && views.containsKey(it.account)) {
+        // a page that may not be loaded hidden (it went down again and again, or an old WebView) is opened
+        if (!it.visible && (it.account in crashed || !canLoad(it.account))) it.visible = true
+        if (it.visible) switchTo(it.account)
+        else if (!views.containsKey(it.account)) {
+            // woken hidden, under the open account (createWebView): the open account, focus and screen stay as they are
+            createWebView(it.account)
+            enforceSleep()
+            render()
+        }
+        // in the background the page also needs its chat list: Gem Space's stores are filled then
+        val ready = it.account in pageReady && (it.visible || it.account in chatsSeen)
+        if (!ready && views.containsKey(it.account)) {
             if (run.waitedMs < 30_000) {
                 run.waitedMs += 500
                 bcHandler.postDelayed({ if (bc === run && !run.stop) bcStep() else if (bc === run) bcFinish(run) }, 500)
@@ -2013,13 +2030,15 @@ class MainActivity : AppCompatActivity() {
         val wv = views[it.account]
         if (wv == null) { bcResult(it.account, token, false, "Аккаунт не загружен"); return }
         val q = { v: String -> JSONObject.quote(v) }
+        val (send, missing) = if (it.visible) "__gemspaceSend" to "Страница ещё не загрузилась" else "__hoviSendBg" to "E_NOBG"
         wv.evaluateJavascript(
-            "if (window.__gemspaceSend) window.__gemspaceSend(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
-                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'Страница ещё не загрузилась' });", null)
-        // the page waits up to 20 s for its chat list, then opens the chat, types and sends
+            "if (window.$send) window.$send(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
+                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: '$missing' });", null)
+        // visible: the page waits up to 20 s for its chat list, then opens the chat, types and sends; in the
+        // background it waits up to 15 s for the chat in Gem Space's stores, then Gem Space confirms within 45 s
         bcHandler.postDelayed({
             if (bc === run && run.token == token) { run.late[token] = it.account; bcResult(it.account, token, false, "Страница не ответила", skip = true) }
-        }, 60_000)
+        }, if (it.visible) 60_000L else 65_000L)
     }
 
     /** The page's answer for the message in flight (bridge "sent"). [skip]: nothing went wrong with the chat
@@ -2036,13 +2055,26 @@ class MainActivity : AppCompatActivity() {
         val it = run.items.getOrNull(run.i) ?: return
         if (it.account != account) return
         run.token = ""
+        // the page cannot send in the background: the same chat again, opened and typed (bcStep)
+        if (!ok && !it.visible && error.startsWith("E_NOBG")) {
+            it.visible = true
+            bcHandler.post { if (bc === run) bcStep() }
+            return
+        }
         // two chats with this name: the page typed nothing, the chat is skipped
         val dup = !ok && isDup(error)
+        // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
+        // the run stops at once, as the forward does (shared/forward.js)
+        val refused = !ok && !skip && !dup && Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(error)
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             countSent(account)
         } else if (skip || dup) {
             it.status = "skip"; it.error = (if (dup) dupText(error) else error).take(200)
+        } else if (refused) {
+            it.status = "err"; it.error = error.replace(Regex("^[A-Z0-9_]+:\\s*"), "").take(200)
+            if (error.startsWith("TIMEOUT")) countSent(account)
+            run.stop = true; run.reason = "${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом."
         } else {
             it.status = "err"; it.error = error.take(200).ifEmpty { "Не отправлено" }
             if (++run.fails >= 3) { run.stop = true; run.reason = "Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен." }
@@ -2928,6 +2960,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageReady -= id
+                chatsSeen -= id
                 // a new page has no forward running (C4)
                 busy -= id
                 loadingPages += id; updateLoading()
@@ -3000,6 +3033,7 @@ class MainActivity : AppCompatActivity() {
         val o = try { JSONObject(data ?: return) } catch (e: Exception) { return }
         if (o.optString("t") == "chats") {
             if (store.find(id) == null) return
+            chatsSeen += id
             val arr = o.optJSONArray("chats") ?: return
             val rows = (0 until minOf(arr.length(), 40)).mapNotNull { i -> arr.optJSONObject(i)?.let { ChatRow.of(it) } }
             if (rows == chats[id]) return
@@ -3174,6 +3208,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sleep(id: String) {
         pageReady -= id
+        chatsSeen -= id
         loadingPages -= id
         busy -= id
         metaSent.remove(id)

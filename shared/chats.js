@@ -2,9 +2,9 @@
 // that the page already shows (name, time, preview, unread count, avatar of the rows in the DOM) and
 // hands it to Hovi Space for the "Все чаты" list across accounts. Nothing is sent anywhere else. It relies
 // on Gem Space's data-test="group-link" rows; if their markup changes, the list simply stays empty and
-// Hovi Space shows a hint instead. It types in Gem Space only when the user asks: __gemspaceSend below for a
-// broadcast (рассылка) to chats they picked, and __gemspaceInsert for a template, which is only put into the
-// message field and never sent.
+// Hovi Space shows a hint instead. It acts in Gem Space only when the user asks: __gemspaceSend below for a
+// broadcast (рассылка) to chats they picked (in the background when it can, else typed), and __gemspaceInsert
+// for a template, which is only put into the message field and never sent.
 (function () {
   if (window.__gemspaceChats) return;
   window.__gemspaceChats = true;
@@ -229,7 +229,8 @@
       setTimeout(function () { var r = rowsNamed(name)[0]; if (r) r.click(); }, 400);
     })();
   };
-  // Broadcast (рассылка), started only by the user: opens one chat of the list by its exact name, checks that
+  // Broadcast (рассылка), started only by the user: sent in the background through Gem Space's own service when
+  // it can (shared/forward.js, __hoviSendBg). Otherwise it opens one chat of the list by its exact name, checks that
   // this chat is the one open, puts the text into the message field and sends it the way a person would
   // (the send button, or Enter). Reports the result with __gemspaceSent({token, ok, error}). It refuses
   // rather than guesses: no such row, another chat open, a draft already in the field, or a field that is
@@ -315,49 +316,59 @@
     sending = true;
     name = String(name || ''); body = String(body || '');
     if (!name || !body.trim()) return done(false, 'Пустой текст');
-    (async function () {
-      // an account woken up for this message shows its chat list only after a while
-      if (!(await wait(function () { return document.querySelector(ROW); }, 20000))) return done(false, 'Список чатов не загрузился');
-      if (dup(name)) return done(false, dup(name));
-      window.__gemspaceOpenChat(name);
-      var row = await wait(function () { return rowsNamed(name)[0] || null; }, 3000);
-      if (!row) return done(false, 'Чат не найден в списке');
-      if (dup(name)) return done(false, dup(name));
-      if (!(await wait(function () { return headerShows(name); }, 8000))) return done(false, 'Не открылся нужный чат');
-      var field = await wait(composer, 5000);
-      if (!field) return done(false, 'Нет поля для сообщения (канал или закрытый чат?)');
-      await wait(function () { return false; }, 400); // a draft of this chat comes back right after opening it
-      if (fieldText(field)) return done(false, 'В поле уже есть черновик, чат пропущен');
-      field.focus();
-      var lines = body.replace(/\r\n?/g, '\n').split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        if (i) {
-          // a new line inside the message, not "send"
-          if (field.tagName === 'TEXTAREA') document.execCommand('insertText', false, '\n');
-          else if (!document.execCommand('insertLineBreak')) document.execCommand('insertParagraph');
+    // first in the background, through Gem Space's own messaging service (shared/forward.js), without opening
+    // the chat; the visible way below only when that is not available in this page ("E_NOBG")
+    if (window.__hoviSendBg) {
+      return window.__hoviSendBg(name, body, function (ok, error) {
+        if (!ok && /^E_NOBG/.test(error)) visibly(); else done(ok, error);
+      });
+    }
+    visibly();
+    function visibly() {
+      (async function () {
+        // an account woken up for this message shows its chat list only after a while
+        if (!(await wait(function () { return document.querySelector(ROW); }, 20000))) return done(false, 'Список чатов не загрузился');
+        if (dup(name)) return done(false, dup(name));
+        window.__gemspaceOpenChat(name);
+        var row = await wait(function () { return rowsNamed(name)[0] || null; }, 3000);
+        if (!row) return done(false, 'Чат не найден в списке');
+        if (dup(name)) return done(false, dup(name));
+        if (!(await wait(function () { return headerShows(name); }, 8000))) return done(false, 'Не открылся нужный чат');
+        var field = await wait(composer, 5000);
+        if (!field) return done(false, 'Нет поля для сообщения (канал или закрытый чат?)');
+        await wait(function () { return false; }, 400); // a draft of this chat comes back right after opening it
+        if (fieldText(field)) return done(false, 'В поле уже есть черновик, чат пропущен');
+        field.focus();
+        var lines = body.replace(/\r\n?/g, '\n').split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          if (i) {
+            // a new line inside the message, not "send"
+            if (field.tagName === 'TEXTAREA') document.execCommand('insertText', false, '\n');
+            else if (!document.execCommand('insertLineBreak')) document.execCommand('insertParagraph');
+          }
+          if (lines[i]) document.execCommand('insertText', false, lines[i]);
         }
-        if (lines[i]) document.execCommand('insertText', false, lines[i]);
-      }
-      var want = body.replace(/\s+/g, ' ').trim();
-      if (fieldText(field) !== want) {
-        clear(field);
-        return done(false, 'Не удалось вставить текст в поле');
-      }
-      await wait(function () { return false; }, 250);
-      var btn = sendButton(field);
-      if (btn) btn.click();
-      else {
-        ['keydown', 'keypress', 'keyup'].forEach(function (type) {
-          field.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-        });
-      }
-      var gone = await wait(function () { var f = composer(); return !f || !fieldText(f); }, 6000);
-      if (!gone) {
-        clear(composer() || field);
-        return done(false, 'Gem Space не принял отправку');
-      }
-      done(true);
-    })().catch(function (e) { done(false, 'Ошибка: ' + (e && e.message || e)); });
+        var want = body.replace(/\s+/g, ' ').trim();
+        if (fieldText(field) !== want) {
+          clear(field);
+          return done(false, 'Не удалось вставить текст в поле');
+        }
+        await wait(function () { return false; }, 250);
+        var btn = sendButton(field);
+        if (btn) btn.click();
+        else {
+          ['keydown', 'keypress', 'keyup'].forEach(function (type) {
+            field.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          });
+        }
+        var gone = await wait(function () { var f = composer(); return !f || !fieldText(f); }, 6000);
+        if (!gone) {
+          clear(composer() || field);
+          return done(false, 'Gem Space не принял отправку');
+        }
+        done(true);
+      })().catch(function (e) { done(false, 'Ошибка: ' + (e && e.message || e)); });
+    }
   };
 
   // Quick-reply template (шаблон), picked by the user: puts the text into the message field of the open chat,

@@ -622,6 +622,132 @@
     bar();
   }
 
+  // ---------- one broadcast message, in the background ----------
+  // Hovi Space's broadcast (рассылка: lib.rs broadcast_send, Android bcStep, shared/chats.js __gemspaceSend):
+  // the text goes to the chat of this exact name through Gem Space's own messaging service, as the forward
+  // above sends, so the chat is never opened (nor marked read), nothing is typed and the screen stays as it is.
+  // Answers with __gemspaceSent({token, ok, error}), or calls `token` back when it is a function; "E_NOBG"
+  // when Gem Space's services are not available here, so Hovi Space sends it the visible way instead.
+  function norm(v) { return String(v == null ? '' : v).replace(/[\s​]+/g, ' ').trim(); }
+  // the chats of this account with this name, as the chat list shows it (shared/chats.js: at most 80 characters)
+  function groupsNamed(name) {
+    var out = [];
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'isFake')) return;
+        var t = norm(get(g, 'title') || get(g, 'avatarTitle'));
+        if (t === name || (name.length === 80 && t.slice(0, 80) === name)) out.push(g);
+      });
+    } catch (e) {}
+    return out;
+  }
+  // text in a message field of the page: the chat open there has a draft that Gem Space would clear
+  function draft() {
+    var all = document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.closest('[data-test="group-link"], [data-test="groups-navigation"], [data-test="group-search"], [role="dialog"], [data-hovi]')) continue;
+      if (norm(el.tagName === 'TEXTAREA' ? el.value : el.textContent)) return true;
+    }
+    return false;
+  }
+  function until(test, ms) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function tick() {
+        var v = null;
+        try { v = test(); } catch (e) {}
+        if (v || Date.now() - t0 > ms) return resolve(v);
+        setTimeout(tick, 250);
+      })();
+    });
+  }
+  // the shape of a plain text message: copied from a real text message the page has loaded (scalars kept,
+  // lists emptied, nested objects such as link previews dropped), remembered for pages that have none loaded yet
+  var RT_KEY = 'hovi-rt-shape';
+  function eachMessage(ms, fn) {
+    var src = null;
+    ['messages', 'data', 'items', 'list', 'messagesList'].some(function (k) { var v = get(ms, k); if (v && typeof v === 'object') { src = v; return true; } return false; });
+    if (!src) return;
+    try {
+      if (Array.isArray(src)) src.forEach(fn);
+      else if (typeof src.forEach === 'function') src.forEach(function (v) { fn(v); });
+      else Object.keys(src).forEach(function (k) { fn(src[k]); });
+    } catch (e) {}
+  }
+  function rtShape() {
+    var shape = null;
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (shape) return;
+        var ms = get(g, 'messagesStore');
+        if (!ms) return;
+        eachMessage(ms, function (m) {
+          if (shape || !m || !m.payload || m.payload.payloadType !== 'RichText' || typeof m.payload.toJSON !== 'function') return;
+          var j;
+          try { j = plain(m.payload.toJSON()); } catch (e) { return; }
+          if (!j || typeof j.text !== 'string') return;
+          var out = {};
+          Object.keys(j).forEach(function (k) {
+            var v = j[k];
+            if (Array.isArray(v)) out[k] = [];
+            else if (v === null || typeof v !== 'object') out[k] = v;
+          });
+          shape = out;
+        });
+      });
+    } catch (e) {}
+    try {
+      if (shape) localStorage.setItem(RT_KEY, JSON.stringify(shape));
+      else shape = JSON.parse(localStorage.getItem(RT_KEY) || 'null');
+    } catch (e) {}
+    return shape && shape.payloadType === 'RichText' ? shape : null;
+  }
+  function textPayload(body) {
+    var p = rtShape() || { payloadType: 'RichText' };
+    p = plain(p);
+    p.text = body;
+    return p;
+  }
+  var bgBusy = false;
+  window.__hoviSendBg = function (name, body, token) {
+    function answer(ok, error) {
+      try {
+        if (typeof token === 'function') token(ok, error || '');
+        else if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' });
+      } catch (e) {}
+    }
+    name = String(name || ''); body = String(body || '').replace(/\r\n?/g, '\n');
+    if (!name || !body.trim()) return answer(false, 'Пустой текст');
+    if (bgBusy) return answer(false, 'Предыдущее сообщение ещё отправляется');
+    if (run && !run.done) return answer(false, 'В этом аккаунте идёт пересылка без имени');
+    if (!internals(true)) return answer(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+    function done(ok, error) { bgBusy = false; answer(ok, error); }
+    bgBusy = true;
+    (async function () {
+      // a page that has just opened may still be loading its chats
+      var found = await until(function () {
+        var l = groupsNamed(name);
+        return l.length && !ROOT.GroupsStore.isLoading ? l : null;
+      }, 15000) || groupsNamed(name);
+      if (!found.length) return done(false, 'Чат не найден в списке');
+      if (found.length > 1) return done(false, 'E_DUP: Два чата с именем «' + name + '» — откройте нужный и вставьте вручную');
+      var g = found[0];
+      if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, 'Нельзя писать в этот чат');
+      if (ROOT.GroupsStore.activeGroupId === get(g, 'id') && draft()) return done(false, 'В поле уже есть черновик, чат пропущен');
+      if (!hooked()) return done(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+      var res = await sendOne(get(g, 'id'), textPayload(body));
+      if (res.ok) return done(true, '');
+      var code = String(res.code || '');
+      if (code === 'TIMEOUT') return done(false, 'TIMEOUT: Gem Space не подтвердил отправку, сообщение могло уйти');
+      if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) return done(false, 'Нельзя писать в этот чат (' + code + ')');
+      if (/^E_/.test(code)) return done(false, code + ': ' + why(code));
+      done(false, 'Не отправлено: ' + code);
+    })().catch(function (e) {
+      done(false, 'Ошибка: ' + (e && e.message || e));
+    });
+  };
+
   // the progress card: built once per run and then only updated, so "Стоп" stays the same element (a click
   // or keyboard focus on it is never lost to the redraw every second) and the list keeps its scroll
   function bar() {
