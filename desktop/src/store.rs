@@ -89,8 +89,11 @@ pub struct Settings {
     pub show_feed: bool,
     /// the account search button under it (Ctrl+K works either way)
     pub show_find: bool,
+    /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
+    pub grid_width: u32,
 }
 
+pub const GRID_WIDTH: (u32, u32) = (76, 240);
 pub const RAIL_VIEWS: [&str; 3] = ["classic", "list", "grid"];
 pub const BC_LIMIT_MAX: u32 = 150;
 pub const BC_PAUSE_FLOOR: u32 = 20;
@@ -121,6 +124,7 @@ impl Settings {
         self.bc_limit = self.bc_limit.clamp(1, BC_LIMIT_MAX);
         self.bc_pause_min = self.bc_pause_min.clamp(BC_PAUSE_FLOOR, 600);
         self.bc_pause_max = self.bc_pause_max.clamp(self.bc_pause_min, 900);
+        self.grid_width = self.grid_width.clamp(GRID_WIDTH.0, GRID_WIDTH.1);
         if !RAIL_VIEWS.contains(&self.rail_view.as_str()) {
             self.rail_view = RAIL_VIEWS[0].into();
         }
@@ -144,6 +148,7 @@ impl Default for Settings {
             rail_view: RAIL_VIEWS[0].into(),
             show_feed: true,
             show_find: true,
+            grid_width: GRID_WIDTH.0,
         }
     }
 }
@@ -694,6 +699,10 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"ui_scale":110}"#).unwrap();
         assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
         assert!(old.show_find);
+        assert_eq!(old.grid_width, 76);
+        let mut w = Settings { grid_width: 9000, ..Settings::default() };
+        w.clamp();
+        assert_eq!(w.grid_width, 240);
         s.bc_limit = 1000;
         s.clamp();
         assert_eq!(s.bc_limit, BC_LIMIT_MAX);

@@ -199,6 +199,7 @@ function renderRail(prev) {
   if (dragging) { dragging.dirty = true; return; } // redrawn on drop
   const tiles = $('#tiles');
   document.body.dataset.view = railView();
+  if (!gripping) gridSize(state.settings && state.settings.grid_width);
   const keep = new Set(state.accounts.map((a) => a.id));
   // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
   const was = prev || tileTops();
@@ -1518,6 +1519,50 @@ $('#qs-list').addEventListener('mousemove', (e) => {
 });
 $('#qs-rec').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pickSearch(b.dataset.id); });
 listen('search', () => openSearch());
+
+// grid view: the rail's width (dragged by its right edge) sets the avatar size, two columns always
+const GRID_MIN = 76, GRID_MAX = 240;
+let gripping = false;
+function gridSize(w) {
+  w = Math.max(GRID_MIN, Math.min(GRID_MAX, Math.round(Number(w) || GRID_MIN)));
+  const gap = Math.max(8, Math.round(w / 10));
+  const g = Math.floor((w - gap - 2 * Math.max(4, gap * .6)) / 2); // room for the badges at the sides
+  const b = document.body.style;
+  b.setProperty('--rw', w + 'px'); b.setProperty('--g', g + 'px'); b.setProperty('--gap', gap + 'px');
+  return w;
+}
+$('#grip').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || railView() !== 'grid') return;
+  e.preventDefault();
+  const grip = $('#grip');
+  grip.setPointerCapture(e.pointerId);
+  gripping = true;
+  document.body.classList.add('resizing');
+  const x0 = e.clientX, w0 = $('#rail').getBoundingClientRect().width;
+  let w = w0, raf = 0;
+  const send = (done) => invoke('rail_resize', { width: w, done }).catch((err) => console.error(err));
+  const move = (ev) => {
+    w = gridSize(w0 + ev.clientX - x0);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; send(false); });
+    moveIndicator();
+  };
+  const up = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', up);
+    grip.removeEventListener('pointercancel', up);
+    cancelAnimationFrame(raf);
+    gripping = false;
+    document.body.classList.remove('resizing');
+    state.settings = { ...state.settings, grid_width: w };
+    send(true);
+    const t = $('#tiles'); t.classList.toggle('scrolls', t.scrollHeight > t.clientHeight + 1);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+});
+// double click on the edge: back to the narrowest
+$('#grip').addEventListener('dblclick', () => { gridSize(GRID_MIN); state.settings = { ...state.settings, grid_width: GRID_MIN }; invoke('rail_resize', { width: GRID_MIN, done: true }).catch(() => {}); });
 
 listen('state', (e) => apply(e.payload));
 listen('update-progress', (e) => {

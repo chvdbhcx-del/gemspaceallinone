@@ -48,8 +48,15 @@ fn ui_scale(app: &AppHandle) -> f64 {
 /// the interface size so their contents keep their proportions.
 fn rail_width(app: &AppHandle) -> f64 {
     let panel = app.state::<AppState>().live.lock().unwrap().panel;
-    let list = app.state::<AppState>().store.lock().unwrap().settings.rail_view == "list";
-    let rail = if list { RAIL_LIST_WIDTH } else { RAIL_WIDTH };
+    let rail = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        match store.settings.rail_view.as_str() {
+            "list" => RAIL_LIST_WIDTH,
+            "grid" => store.settings.grid_width as f64,
+            _ => RAIL_WIDTH,
+        }
+    };
     ((rail + if panel { PANEL_WIDTH } else { 0.0 }) * ui_scale(app)).round()
 }
 
@@ -1603,6 +1610,33 @@ async fn set_overlay(app: AppHandle, open: bool) {
     }
 }
 
+/// The grid view's rail is dragged wider or narrower by its edge. While the edge moves only the rail and the
+/// open account follow (30+ hidden pages are not resized on every mouse move); the drop saves the width
+/// and places everything.
+#[tauri::command]
+async fn rail_resize(app: AppHandle, width: f64, done: bool) {
+    let w = (width.round().max(0.0) as u32).clamp(store::GRID_WIDTH.0, store::GRID_WIDTH.1);
+    app.state::<AppState>().store.lock().unwrap().settings.grid_width = w;
+    if done {
+        save(&app);
+        layout(&app);
+        publish(&app);
+        return;
+    }
+    let Some(window) = main_window(&app) else { return };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+    let size = size.to_logical::<f64>(scale);
+    let rail_w = rail_width(&app);
+    if let Some(rail) = app.get_webview(RAIL) {
+        let _ = rail.set_size(LogicalSize::new(rail_w, size.height));
+    }
+    let active = app.state::<AppState>().store.lock().unwrap().active.clone();
+    if let Some(wv) = active.and_then(|id| app.get_webview(&label_of(&id))) {
+        let _ = wv.set_position(LogicalPosition::new(rail_w, 0.0));
+        let _ = wv.set_size(LogicalSize::new((size.width - rail_w).max(1.0), size.height));
+    }
+}
+
 /// Opens or closes the Ctrl+K account search: only the rail grows over the window and the open account is
 /// hidden behind it. Nothing else is moved or resized, so it opens and closes at once even with 30+ accounts.
 #[tauri::command]
@@ -1910,6 +1944,7 @@ pub fn run() {
             sleep_account,
             set_overlay,
             set_search,
+            rail_resize,
             set_settings,
             feed_open,
             feed_clear,
