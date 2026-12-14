@@ -1326,7 +1326,7 @@ function filterTiles() {
   state.accounts.forEach((a) => {
     const t = tiles.querySelector(`.tile[data-id="${CSS.escape(a.id)}"]`);
     if (!t) return;
-    const ok = !list || ((!q.trim() || findIn(a.name, q)) && accTest[accFilter](a));
+    const ok = !list || (!!(!q.trim() || findIn(a.name, q)) && accTest[accFilter](a));
     const lbl = t.querySelector('.lbl');
     lbl.innerHTML = list && q.trim() ? accHl(a.name, findIn(a.name, q)) : esc(a.name);
     if (t.classList.contains('filtered') === ok) {
