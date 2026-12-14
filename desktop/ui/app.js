@@ -108,6 +108,8 @@ function dragTile(b) {
       d.rects = d.list.map((t) => ({ x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
       d.scroll0 = tiles.scrollTop;
       b.setPointerCapture(e.pointerId);
+      // released outside the window or the focus went elsewhere: the drop still happens, nothing stays shifted
+      b.addEventListener('lostpointercapture', () => { if (dragging === d) end({ pointerId: d.id, type: 'pointercancel' }); }, { once: true });
       b.classList.add('dragging');
       tiles.classList.add('sorting');
       dragging = d;
@@ -198,6 +200,9 @@ function tileTops() {
 function renderRail(prev) {
   if (dragging) { dragging.dirty = true; return; } // redrawn on drop
   const tiles = $('#tiles');
+  // no tile keeps a shift from a drag that ended some other way
+  tiles.querySelectorAll('.tile[style*="transform"], .tile.dragging').forEach((t) => { t.style.transform = ''; t.classList.remove('dragging'); });
+  tiles.classList.remove('sorting');
   document.body.dataset.view = railView();
   if (!gripping) gridSize(state.settings && state.settings.grid_width);
   const keep = new Set(state.accounts.map((a) => a.id));
