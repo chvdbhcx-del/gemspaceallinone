@@ -90,6 +90,8 @@ pub(crate) struct Live {
     lru: Vec<String>,
     /// the rail covers the whole window (settings, account editor)
     overlay: bool,
+    /// the Ctrl+K account search covers the window: the open account is only hidden, never trimmed
+    search: bool,
     /// the chat list column ("Все чаты") is open next to the rail
     panel: bool,
     /// new messages of all accounts, from their notifications
@@ -304,19 +306,20 @@ fn layout(app: &AppHandle) {
     let size = size.to_logical::<f64>(scale);
     let st = app.state::<AppState>();
     let active = st.store.lock().unwrap().active.clone();
-    let overlay = st.live.lock().unwrap().overlay;
+    let (overlay, search) = { let l = st.live.lock().unwrap(); (l.overlay, l.search) };
     let rail_w = rail_width(app);
     let content_w = (size.width - rail_w).max(1.0);
     for wv in window.webviews() {
         let label = wv.label().to_string();
         if label == RAIL {
-            let w = if overlay { size.width } else { rail_w };
+            let w = if overlay || search { size.width } else { rail_w };
             let _ = wv.set_position(LogicalPosition::new(0.0, 0.0));
             let _ = wv.set_size(LogicalSize::new(w, size.height));
         } else if let Some(id) = id_of(&label) {
             let _ = wv.set_position(LogicalPosition::new(rail_w, 0.0));
             let _ = wv.set_size(LogicalSize::new(content_w, size.height));
-            let visible = !overlay && active.as_deref() == Some(id);
+            let is_active = active.as_deref() == Some(id);
+            let visible = !overlay && !search && is_active;
             if visible {
                 let _ = wv.show();
             } else {
@@ -325,11 +328,13 @@ fn layout(app: &AppHandle) {
             // a hidden account keeps running (messages, notifications) but gives back what memory it can
             let changed = {
                 let mut live = st.live.lock().unwrap();
-                if visible { live.low_mem.remove(id) } else { live.low_mem.insert(id.to_string()) }
+                // behind the search window the open account keeps its memory: trimming it and paging it
+                // back in when the window closes is what froze the app for a moment
+                if visible || (search && is_active) { live.low_mem.remove(id) } else { live.low_mem.insert(id.to_string()) }
             };
             if changed {
                 #[cfg(windows)]
-                memory_target(&wv, !visible);
+                memory_target(&wv, !(visible || (search && is_active)));
             }
         }
     }
@@ -1598,6 +1603,35 @@ async fn set_overlay(app: AppHandle, open: bool) {
     }
 }
 
+/// Opens or closes the Ctrl+K account search: only the rail grows over the window and the open account is
+/// hidden behind it. Nothing else is moved or resized, so it opens and closes at once even with 30+ accounts.
+#[tauri::command]
+async fn set_search(app: AppHandle, open: bool) {
+    app.state::<AppState>().live.lock().unwrap().search = open;
+    let Some(window) = main_window(&app) else { return };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+    let size = size.to_logical::<f64>(scale);
+    let overlay = app.state::<AppState>().live.lock().unwrap().overlay;
+    let active = app.state::<AppState>().store.lock().unwrap().active.clone();
+    let account = active.and_then(|id| app.get_webview(&label_of(&id)));
+    let rail = app.get_webview(RAIL);
+    if let Some(rail) = &rail {
+        let w = if open || overlay { size.width } else { rail_width(&app) };
+        let _ = rail.set_size(LogicalSize::new(w, size.height));
+    }
+    if let Some(wv) = &account {
+        if open || overlay {
+            let _ = wv.hide();
+        } else {
+            let _ = wv.show();
+        }
+    }
+    let focus = if open { rail } else { account };
+    if let Some(wv) = focus {
+        let _ = wv.set_focus();
+    }
+}
+
 /// Opens or closes the chat list column next to the rail.
 #[tauri::command]
 async fn set_panel(app: AppHandle, open: bool) {
@@ -1875,6 +1909,7 @@ pub fn run() {
             reload_account,
             sleep_account,
             set_overlay,
+            set_search,
             set_settings,
             feed_open,
             feed_clear,
