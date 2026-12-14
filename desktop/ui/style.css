@@ -667,7 +667,7 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 .qs-ft span { display: flex; gap: 4px; align-items: center; }
 
 /* grid: two columns of small avatars, about 17 rows fit a full-height window; the name is in the tooltip */
-body[data-view="grid"] #feed, body[data-view="grid"] #find { height: 50px; padding-top: 4px; }
+body[data-view="grid"] #feed, body[data-view="grid"] #find { width: 52px; height: 52px; padding-top: 0; justify-content: center; border-radius: 14px; }
 body[data-view="grid"] #feed .lbl, body[data-view="grid"] #find .lbl { display: none; }
 body[data-view="grid"] #tiles { display: grid; grid-template-columns: 30px 30px; gap: 7px 8px; justify-content: center; align-content: start; padding: 6px 0 8px; margin: 0; }
 /* the list reaches down to the + button and fades out under it while more accounts are below */

@@ -1191,18 +1191,18 @@ $('#feed').onclick = () => setPanel(!panelOpen);
 // right click on «Все чаты» or the search button: hide it (both come back in Настройки → Окно; Ctrl+K still searches)
 async function hideTool(key, el) {
   const settings = { ...state.settings, [key]: false };
-  try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return; }
-  if (motionOk()) await el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+  // hidden here at once, whatever the native menu or the save does next
   apply({ ...state, settings });
-  el.getAnimations().forEach((x) => x.cancel());
+  try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); }
 }
+let toolMenuRef = null; // the open native menu stays referenced until it is used, or its click can be lost
 const toolMenu = (key, el, text) => async (e) => {
   e.preventDefault();
-  const menu = await Menu.new({ items: [
-    { id: 'hide-' + key, text, action: () => hideTool(key, el) },
-    { id: 'hint-' + key, text: 'Вернуть: Настройки → Окно', enabled: false },
+  e.stopPropagation();
+  toolMenuRef = await Menu.new({ items: [
+    { id: 'hide-' + key, text, action: () => { hideTool(key, el).catch(alertErr); } },
   ] });
-  await menu.popup();
+  await toolMenuRef.popup();
 };
 $('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты»');
 $('#find').oncontextmenu = toolMenu('show_find', $('#find'), 'Скрыть кнопку поиска');
