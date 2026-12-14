@@ -553,7 +553,9 @@ function renderFeed() {
     else if (f.matches('.chip')) { const k = ['k', 's', 'l', 'a'].find((x) => d[x] !== undefined); if (k) sel = `.chip[data-${k}="${CSS.escape(d[k])}"]`; }
   }
   renderFeedNow();
-  if (sel && !$('#panel').contains(document.activeElement)) { const el = $('#panel').querySelector(sel); if (el) el.focus({ preventScroll: true }); }
+  // only while the rail has the keyboard: focus() in a WebView2 that is not focused pulls the keyboard out of
+  // the account page, where the user is typing (each typed letter changes the chat list and redraws this column)
+  if (sel && document.hasFocus() && !$('#panel').contains(document.activeElement)) { const el = $('#panel').querySelector(sel); if (el) el.focus({ preventScroll: true }); }
 }
 function renderFeedNow() {
   const box = $('#feed-list');

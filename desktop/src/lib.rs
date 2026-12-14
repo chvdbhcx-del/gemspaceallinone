@@ -407,6 +407,10 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
     let id_load = account.id.clone();
     let id_perm = account.id.clone();
     let mut builder = WebviewBuilder::new(label_of(&account.id), WebviewUrl::External(GEM_URL.parse().unwrap()))
+        // a new page never takes the keyboard by itself: WebView2 would move the focus into it as it is created
+        // (the patrol wakes sleeping accounts in the background every few seconds), and the text the user was
+        // typing in the open account lost its caret. switch_to focuses the page the user opens.
+        .focused(false)
         .data_directory(dir)
         .initialization_script(INJECT_JS)
         .zoom_hotkeys_enabled(true)
