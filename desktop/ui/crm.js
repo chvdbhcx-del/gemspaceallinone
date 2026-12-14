@@ -16,7 +16,7 @@ const ALARM_PATH = 'M12 4a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 16a7 7 0 1 1 0-14 7 7
 const metaOf = () => ({ notes: state.notes || {}, statuses: state.statuses || [], chat_status: state.chat_status || {}, reminders: state.reminders || {} });
 async function saveMeta(m) {
   Object.assign(state, m);
-  renderFeed(); renderFeedButton();
+  renderFeed(); renderFeedButton(); remindSchedule();
   try { await invoke('set_chat_meta', { meta: m }); } catch (e) { alertErr(e); }
 }
 const noteOf = (key) => (state.notes || {})[key] || '';
@@ -46,12 +46,13 @@ function remindText(at) {
   const d = new Date(at);
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(new Date())) / 86400000);
-  const hm = d.toLocaleTimeString('ru-RU', { hour: 'numeric', minute: '2-digit' });
+  const hm = RU_HM.format(d); // app.js: one formatter for every row
   if (diff === 0) return 'сегодня в ' + hm;
   if (diff === 1) return 'завтра в ' + hm;
   if (diff === -1) return 'вчера в ' + hm;
-  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ' в ' + hm;
+  return RU_DAY.format(d) + ' в ' + hm;
 }
+const RU_LONG = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 function at9(daysAhead) { const d = new Date(); d.setDate(d.getDate() + daysAhead); d.setHours(9, 0, 0, 0); return d.getTime(); }
 function nextMonday9() { const d = new Date(); const add = ((8 - d.getDay()) % 7) || 7; return at9(add); }
 const REMIND_QUICK = [
@@ -110,7 +111,11 @@ async function statusMenu(id) {
   if (!s) return;
   const menu = await Menu.new({ items: [
     { id: 'edit', text: 'Изменить…', action: () => openOverlay('status', { mark: s }) },
-    { id: 'delete', text: 'Удалить статус', action: () => { const m = metaOf(); saveMeta({ ...m, statuses: m.statuses.filter((x) => x.id !== id) }); } },
+    { id: 'delete', text: 'Удалить статус…', action: () => {
+      const n = Object.values(state.chat_status || {}).filter((x) => x === id).length;
+      openOverlay('confirm', { icon: FLAG_PATH, title: `Удалить статус «${s.name}»?`, text: n ? `Он снимется с ${chatsGen(n)}.` : '',
+        act: () => { const m = metaOf(); return saveMeta({ ...m, statuses: m.statuses.filter((x) => x.id !== id) }); } });
+    } },
   ] });
   await menu.popup();
 }
@@ -120,7 +125,10 @@ async function insertTemplate(t, account, name) {
   try { await invoke('template_insert', { account, name, text: t.text }); }
   catch (e) {
     const msg = String(typeof e === 'string' ? e : (e && e.message) || e).trim();
-    openOverlay('notice', { title: 'Шаблон не вставлен', text: /[.!?…]$/.test(msg) ? msg : msg + '.' });
+    const text = /[.!?…]$/.test(msg) ? msg : msg + '.';
+    // a sheet opened meanwhile stays: the reason goes to the note at the bottom instead
+    if (overlayKind || overlayOpening) toast('Шаблон не вставлен. ' + text);
+    else openOverlay('notice', { title: 'Шаблон не вставлен', text });
   }
 }
 
@@ -164,6 +172,8 @@ function crmOverlay(kind, body, a) {
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
     const ta = $('#f-note'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
     const ok = async () => { await setNote(a.key, ta.value); closeOverlay(); };
+    // × and Esc keep what was typed, as in the settings (Отмена is the way to drop it)
+    saveOnDismiss = async () => { if (ta.value.trim() !== cur) await setNote(a.key, ta.value); return true; };
     $('#f-ok').onclick = ok;
     ta.onkeydown = (e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); ok(); } };
     if ($('#f-del')) confirmClick($('#f-del'), async () => { await setNote(a.key, ''); closeOverlay(); });
@@ -183,7 +193,7 @@ function crmOverlay(kind, body, a) {
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Убрать напоминание</button>' : ''}
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
     // the native field formats by the Windows locale (12/05/2026, 09:00 AM on an English Windows): the date in Russian under it
-    const atRu = (v) => { const d = new Date(v); $('#f-at-ru').textContent = v && !isNaN(d) ? new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d) : ''; };
+    const atRu = (v) => { const d = new Date(v); $('#f-at-ru').textContent = v && !isNaN(d) ? RU_LONG.format(d) : ''; };
     atRu($('#f-at').value); $('#f-at').addEventListener('input', () => atRu($('#f-at').value));
     body.querySelectorAll('.crm-quick .chip').forEach((c) => { c.onclick = async () => { const t = REMIND_QUICK[c.dataset.i][1](); atRu(t); await setReminder(a.key, t); closeOverlay(); }; });
     $('#f-ok').onclick = async () => {
@@ -287,6 +297,13 @@ function crmOverlay(kind, body, a) {
     };
     if ($('#f-del')) confirmClick($('#f-del'), async () => { await saveTemplates((state.templates || []).filter((x) => x.id !== t.id)); openOverlay('templates'); });
     $('#f-cancel').onclick = () => openOverlay('templates');
+    // Esc and × go back to the list like «Отмена», but what was typed is saved, not dropped
+    saveOnDismiss = async () => {
+      const text = $('#f-text').value.trim(), title = $('#f-name').value.trim();
+      if (text && (text !== (t ? t.text : '') || title !== (t ? t.title : ''))) await $('#f-ok').onclick();
+      else openOverlay('templates');
+      return false;
+    };
     return;
   } else if (kind === 'notice') {
     body.innerHTML = `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava">${icon(BOLT_PATH)}</span><h1>${esc(a.title)}</h1><p>${esc(a.text)}</p></div>
@@ -296,5 +313,14 @@ function crmOverlay(kind, body, a) {
   if (cancel) cancel.onclick = () => closeOverlay();
 }
 
-// a reminder comes due while the list is open: its bell turns red without waiting for the next state push
-setInterval(() => { if (Object.keys(state.reminders || {}).length) { renderFeedButton(); if (panelOpen) renderFeed(); } }, 20000);
+// a reminder comes due: its bell turns red without waiting for the next state push. One timer, set for the next
+// reminder (app.js apply sets it again after every push)
+let remindTimer = 0;
+function remindSchedule() {
+  clearTimeout(remindTimer);
+  const now = Date.now();
+  const next = Math.min(...Object.values(state.reminders || {}).filter((at) => at > now));
+  if (!isFinite(next)) return;
+  remindTimer = setTimeout(() => { renderFeedButton(); if (panelOpen) renderFeed(true); remindSchedule(); }, Math.min(next - now + 250, 6 * 3600e3));
+}
+remindSchedule();

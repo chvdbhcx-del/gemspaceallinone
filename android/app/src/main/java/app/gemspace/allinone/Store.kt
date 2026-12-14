@@ -52,22 +52,39 @@ fun hourWait(times: List<Long>, now: Long, max: Int = BC_HOUR_MAX): Long {
     return (recent[recent.size - max] + 3_600_000L - now).coerceAtLeast(1)
 }
 
-/** What a page may set as its account's picture: a JPEG/PNG/WebP data URL up to 60 KB or an https address up
- *  to 1000 characters, the same as on Windows (store.rs); anything else means no picture. */
+/** What a page may set as its account's picture: a JPEG/PNG/WebP data URL up to 60 KB, the same as on Windows
+ *  (store.rs); anything else, an https address too (it would be fetched past the page), means no picture. */
 fun cleanAvatar(v: String): String {
     val s = v.trim()
-    val data = listOf("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,").firstOrNull { s.startsWith(it) }
-    if (data != null) {
-        val body = s.substring(data.length)
-        return if (s.length <= 60_000 && body.isNotEmpty() && body.all { it.isLetterOrDigit() && it.code < 128 || it == '+' || it == '/' || it == '=' }) s else ""
-    }
-    if (s.length <= 1000 && Regex("^https://[A-Za-z0-9.-]+(:\\d+)?(/[^\\s\"'<>\\\\]*)?$").matches(s)) return s
-    return ""
+    val data = listOf("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,").firstOrNull { s.startsWith(it) } ?: return ""
+    val body = s.substring(data.length)
+    return if (s.length <= 60_000 && body.isNotEmpty() && body.all { it.isLetterOrDigit() && it.code < 128 || it == '+' || it == '/' || it == '=' }) s else ""
 }
 
+/**
+ * Which awake accounts go to sleep for the limit of [limit] awake ones: [awake] is least recently used first,
+ * [keep] marks the ones that never sleep now (open, "Не усыплять", busy). They count towards the limit.
+ */
+fun sleepVictims(awake: List<String>, limit: Int, keep: (String) -> Boolean): List<String> {
+    val sleepable = awake.filter { !keep(it) }
+    val extra = sleepable.size - (limit - (awake.size - sleepable.size)).coerceAtLeast(0)
+    return sleepable.take(extra.coerceAtLeast(0))
+}
+
+/** Dark or white text on [color] (ARGB), whichever reads better: the same rule as the Windows rail (inkOn in app.js). */
+fun inkOn(color: Int): Int {
+    fun lin(c: Int): Double { val v = c / 255.0; return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4) }
+    val l = 0.2126 * lin(color shr 16 and 0xFF) + 0.7152 * lin(color shr 8 and 0xFF) + 0.0722 * lin(color and 0xFF)
+    return if (l > 0.2) INK_DARK else INK_WHITE
+}
+
+const val INK_DARK = 0xFF18181B.toInt()
+const val INK_WHITE = 0xFFFFFFFF.toInt()
+
 /** Accounts and settings, kept as one JSON string in SharedPreferences. */
-class Store(context: Context) {
-    private val prefs = context.getSharedPreferences("gemspace", Context.MODE_PRIVATE)
+class Store(context: Context?) {
+    /** null in unit tests: [load] is then fed by hand and [save] writes nowhere */
+    private val prefs = context?.getSharedPreferences("gemspace", Context.MODE_PRIVATE)
 
     val accounts = mutableListOf<Account>()
     var active: String? = null
@@ -85,20 +102,30 @@ class Store(context: Context) {
     val meta = ChatMeta()
 
     init {
-        load()
-        if (prefs.getString("state", null) == null) meta.statuses += ChatMeta.defaultStatuses()
+        val raw = prefs?.getString("state", null)
+        if (raw == null) meta.statuses += ChatMeta.defaultStatuses()
+        // a part that could not be read is lost from the next save: the text as it was stays in "state.bad"
+        else if (!load(raw)) prefs?.edit()?.putString("state.bad", raw)?.apply()
     }
 
-    private fun load() {
-        val raw = prefs.getString("state", null) ?: return
-        try {
-            val o = JSONObject(raw)
-            val arr = o.optJSONArray("accounts") ?: JSONArray()
-            for (i in 0 until arr.length()) {
+    /** Reads a saved state; each account and each part separately, so one broken entry loses only itself.
+     *  Returns false when anything was skipped. */
+    fun load(raw: String): Boolean {
+        val o = try { JSONObject(raw) } catch (e: Exception) { meta.read(JSONObject(), merge = false); return false }
+        var ok = true
+        val arr = o.optJSONArray("accounts") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            try {
                 val a = arr.getJSONObject(i)
-                accounts += Account(a.getString("id"), a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")))
+                val id = a.getString("id")
+                if (id.isEmpty() || accounts.any { it.id == id }) { ok = false; continue }
+                accounts += Account(id, a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")))
+            } catch (e: Exception) {
+                ok = false
             }
-            active = o.optString("active").ifEmpty { null }
+        }
+        active = o.optString("active").ifEmpty { null }
+        try {
             o.optJSONObject("settings")?.let { s ->
                 settings.notifications = s.optBoolean("notifications", true)
                 settings.notifyPreview = s.optBoolean("notifyPreview", true)
@@ -110,8 +137,12 @@ class Store(context: Context) {
                 settings.bcPauseMin = s.optInt("bcPauseMin", 25)
                 settings.bcPauseMax = s.optInt("bcPauseMax", 70)
                 settings.bcWarned = s.optBoolean("bcWarned", false)
-                settings.clampBroadcast()
             }
+        } catch (e: Exception) {
+            ok = false
+        }
+        settings.clampBroadcast()
+        try {
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
             val now = System.currentTimeMillis()
@@ -123,11 +154,10 @@ class Store(context: Context) {
                 }
             }
         } catch (e: Exception) {
-            accounts.clear()
+            ok = false
         }
         // labels are optional: a broken entry loses the labels, never the accounts
         try {
-            val o = JSONObject(raw)
             o.optJSONArray("labels")?.let { ls ->
                 for (i in 0 until ls.length()) {
                     val l = ls.getJSONObject(i)
@@ -141,14 +171,15 @@ class Store(context: Context) {
                 }
             }
         } catch (e: Exception) {
-            labels.clear(); chatLabels.clear()
+            labels.clear(); chatLabels.clear(); ok = false
         }
         // the same: a broken entry loses these, never the accounts
         try {
-            meta.read(JSONObject(raw), merge = false)
+            meta.read(o, merge = false)
         } catch (e: Exception) {
-            meta.read(JSONObject(), merge = false)
+            meta.read(JSONObject(), merge = false); ok = false
         }
+        return ok
     }
 
     fun save() {
@@ -180,7 +211,7 @@ class Store(context: Context) {
         sentAt.forEach { (k, v) -> v.filter { now - it < 3_600_000L }.takeIf { it.isNotEmpty() }?.let { at.put(k, JSONArray(it)) } }
         o.put("sentAt", at)
         meta.write(o)
-        prefs.edit().putString("state", o.toString()).apply()
+        prefs?.edit()?.putString("state", o.toString())?.apply()
     }
 
     /** Broadcast messages [id] sent today; a new day starts from zero. */

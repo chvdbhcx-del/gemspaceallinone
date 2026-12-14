@@ -116,6 +116,12 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .moon { left: 40px; }
 .pin { left: 6px; }
 .pin svg, .moon svg { width: 10px; height: 10px; fill: currentColor; }
+/* an account waiting for a restart (amber arrow) or put to sleep after its page kept crashing (red !) */
+.warn-mark { position: absolute; top: 1px; left: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--warn); color: #18181b; border: 2px solid var(--tile-bg); font: 900 11px/1 var(--font); }
+.warn-mark.crash { background: var(--danger-fill); color: #fff; }
+@media (prefers-color-scheme: light) { .warn-mark { color: #fff; } }
+.warn-mark svg { width: 11px; height: 11px; fill: currentColor; }
 .tool { width: 42px; height: 42px; margin: 5px 11px 19px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--muted) 60%, transparent); background: none;
   font-size: 22px; font-weight: 400; color: var(--muted); flex: none; display: grid; place-items: center;
   transition: color var(--fast) ease, border-color var(--fast) ease, transform var(--fast) var(--ease), background var(--fast) ease; }
@@ -143,11 +149,6 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .feed-tile .ava svg { width: 20px; height: 20px; fill: currentColor; }
 .feed-tile:hover .ava, .feed-tile.active .ava { color: var(--accent); }
 .sep { width: 36px; height: 1px; background: var(--line); margin: 4px 0; flex: none; }
-/* a short window: avatars only (the name stays in the tooltip and aria-label), so 7 accounts fit without scrolling */
-@media (max-height: 720px) {
-  .tile { height: 54px; padding-top: 6px; }
-  .lbl { display: none; }
-}
 
 /* ---------- overlays: add, edit, remove, settings, welcome ---------- */
 #overlay { position: fixed; inset: 0; background: var(--bg); display: flex; justify-content: center; overflow-y: auto; user-select: text;
@@ -188,7 +189,7 @@ input[type=text]:focus, input[type=number]:focus { outline: none; border-color: 
   transition: transform var(--fast) var(--ease), filter var(--fast) ease, background var(--fast) ease; }
 .btn:hover { filter: brightness(1.08); }
 .btn:active { transform: scale(.96); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--badge); border-color: var(--badge); color: #fff; }
 .btn.danger { color: var(--danger-text); }
 .err { color: var(--danger-text); font-size: 13px; font-weight: 600; margin-top: 10px; }
 .err:empty { display: none; }
@@ -204,6 +205,7 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 5px; border
 .chip b { font-weight: 800; color: var(--fg); font-variant-numeric: tabular-nums; }
 .chip:hover { color: var(--fg); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.chip:focus-visible, .acc-chips button:focus-visible { outline-color: var(--fg); }
 #feed-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .feed-row { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; border-radius: 14px;
   border: 1px solid var(--line); background: var(--card); transition: background var(--fast) ease, transform var(--fast) var(--ease), border-color var(--fast) ease; }
@@ -254,14 +256,6 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 5px; border
 .btn.primary:disabled { background: var(--line); border-color: var(--line); color: var(--muted); opacity: 1; }
 .w-note { font-size: var(--fs-sm); color: var(--muted); margin: 16px 0 0; line-height: 1.6; text-wrap: pretty; }
 @media (max-width: 720px) { .features { grid-template-columns: repeat(2, 1fr); } }
-/* a 640 px high window: the whole first-start screen fits without scrolling */
-@media (max-height: 700px) {
-  .w-logo img { width: 76px; height: 76px; }
-  .welcome h1 { font-size: 32px; }
-  .w-sub { margin-bottom: 20px; }
-  .features { margin-bottom: 20px; }
-  #overlay.welcome-mode .sheet { padding: 24px 32px; }
-}
 /* ---------- account form (add, edit, remove): centered like the first start ---------- */
 #overlay.form-mode { background: radial-gradient(ellipse 60% 45% at 50% 0%, rgba(var(--accent-rgb), .12), transparent 70%), var(--bg); }
 #overlay.form-mode .sheet { width: min(480px, 100%); padding: 36px 24px; margin: auto 0; position: relative; }
@@ -283,6 +277,8 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 5px; border
   .w-logo img { filter: drop-shadow(0 12px 24px rgba(var(--accent-rgb), .22)); }
 }
 .af-ava.bump { animation: pop 320ms var(--ease); }
+.af-ava.img { overflow: hidden; }
+.af-ava.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .af-hero h1 { font-size: 26px; font-weight: 900; margin: 0; letter-spacing: -.01em; max-width: 100%; overflow-wrap: anywhere; }
 .af-hero p { color: var(--muted); margin: 6px 0 0; max-width: 46ch; font-size: 14px; text-wrap: balance; }
 .af-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: block; }
@@ -297,7 +293,8 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 5px; border
 .af-more summary[inert] { cursor: default; }
 /* a neutral notice inside the form (saved, restart needed): not red, it is not an error */
 .af-note { display: flex; align-items: flex-start; gap: 12px; font-size: 13px; color: var(--fg); line-height: 1.5; }
-.af-note > span:last-child { padding-top: 7px; }
+.af-note > span:nth-child(2) { flex: 1; padding-top: 7px; }
+.af-note .btn { flex: none; align-self: center; }
 .af-note .af-ic { background: var(--hover); color: var(--muted); }
 .acc-form .colors { gap: 10px; }
 .acc-form .swatch { width: 34px; height: 34px; border: 0; box-shadow: none; position: relative; }
@@ -391,7 +388,6 @@ div.set-row { cursor: default; }
   display: grid; place-items: center; transition: background var(--fast) ease, color var(--fast) ease; }
 .q-x:hover { background: var(--hover); color: var(--fg); }
 .q-x svg, .fn-x svg { width: 14px; height: 14px; fill: currentColor; }
-mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3px; }
 #panel .feed-bar { margin: 10px 12px 4px; }
 #panel #feed-list { flex: 1; overflow-y: auto; margin: 0; padding: 4px 6px 12px; gap: 2px; scrollbar-width: thin; user-select: text; }
 #panel #feed-note { margin: 0 12px 10px; }
@@ -403,6 +399,9 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 .gs-row:hover { background: var(--hover); }
 .gs-row.selected { background: var(--accent-soft); }
 .gs-row.new { animation: rise 320ms var(--ease) both; }
+/* some thousands of rows: the ones off screen are not laid out or painted */
+.gs-row { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+#panel .feed-row { content-visibility: auto; contain-intrinsic-size: auto 60px; }
 .cav-wrap { position: relative; flex: none; width: 48px; height: 48px; }
 .cav { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: #fff; font-weight: 800; font-size: 16px; }
 .cav.img { background: var(--card); }
@@ -462,11 +461,6 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 .fn-help { display: flex; align-items: center; gap: 6px; }
 .fn-x { flex: none; margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; }
 .fn-x:hover { background: var(--hover); color: var(--fg); }
-/* a short window keeps only the actionable part of the hint (sleeping accounts) */
-@media (max-height: 720px) {
-  #panel #feed-note .fn-help { display: none; }
-  #panel #feed-note:has(.fn-help):not(:has(.fn-miss)) { display: none; }
-}
 .feed-empty .btn { margin-top: 10px; }
 /* labels on chats */
 .tags { display: inline-flex; gap: 4px; flex: none; max-width: 45%; overflow: hidden; }
@@ -512,14 +506,6 @@ mark { background: rgba(var(--accent-rgb), .3); color: inherit; border-radius: 3
 .bc-range i.bc-unit { font-size: 12px; }
 .bc-warn-ava { background: var(--card); border: 1px solid var(--line); }
 .bc-warn-ava svg { fill: var(--warn); }
-/* a 640 px high window: a smaller hero, and the start button stays in view while chats are picked */
-@media (max-height: 700px) {
-  .bc-form .af-ava { width: 52px; height: 52px; border-radius: 16px; margin-bottom: 10px; }
-  .bc-form .af-ava svg { width: 28px; height: 28px; }
-  .bc-form .af-hero h1 { font-size: 22px; }
-  .bc-lead-more { display: none; }
-  .bc-form #f-ok { position: sticky; bottom: 12px; z-index: 2; }
-}
 .bc-tips { font-size: var(--fs-sm); }
 .bc-tips ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
 .bc-tips li + li { margin-top: 4px; }
@@ -654,6 +640,7 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 #qs-list { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; scrollbar-width: thin; min-height: 0; }
 #qs-list li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; cursor: pointer; transition: background var(--fast) ease; }
 #qs-list li.sel { background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
+#qs-list li.sel mark { background: none; padding: 0; text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
 #qs-list li.none { color: var(--muted); cursor: default; justify-content: center; padding: 18px; }
 #qs-list li.sleep .ava { filter: saturate(.35) brightness(.9); }
 #qs-list .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -681,11 +668,18 @@ body[data-view="grid"] #tiles { flex: 1 1 auto; }
 body[data-view="grid"] #add { margin-top: 4px; margin-bottom: 8px; }
 body[data-view="grid"] #tiles .tile { width: var(--g); height: var(--g); padding: 0; border-radius: 50%; background: none; }
 body[data-view="grid"] #tiles .tile .ava { width: var(--g); height: var(--g); font-size: calc(var(--g) * .37); font-weight: 800; letter-spacing: -.02em; }
-body[data-view="grid"] #tiles .tile .lbl, body[data-view="grid"] #tiles .tile .moon, body[data-view="grid"] #tiles .tile .pin { display: none; }
+body[data-view="grid"] #tiles .tile .lbl, body[data-view="grid"] #tiles .tile .pin { display: none; }
 body[data-view="grid"] #tiles .tile:hover .ava { transform: scale(1.12); }
 body[data-view="grid"] #tiles .tile.active .ava { border-radius: 30%; box-shadow: 0 0 0 2px var(--rail), 0 0 0 4px var(--accent); }
-body[data-view="grid"] #tiles .tile .badge { top: -6px; right: -8px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; font-size: 9.5px; line-height: 12px; border-width: 2px; border-color: var(--rail); }
-body[data-view="grid"] #tiles .tile .dot { top: -2px; right: -2px; width: 10px; height: 10px; border-color: var(--rail); }
+/* marks sit on the circle at 45° (0.146 of the size in from the corner) and grow with it */
+body[data-view="grid"] #tiles .tile { --bs: clamp(16px, calc(var(--g) * .2), 22px); --ds: clamp(10px, calc(var(--g) * .16), 14px); --ms: clamp(14px, calc(var(--g) * .26), 20px); }
+body[data-view="grid"] #tiles .tile .badge { top: calc(var(--g) * .146 - var(--bs) / 2); right: calc(var(--g) * .146 - var(--bs) / 2); min-width: var(--bs); height: var(--bs); padding: 0 3px;
+  border-radius: calc(var(--bs) / 2); font-size: clamp(9.5px, calc(var(--g) * .11), 12px); line-height: 1; border-width: 2px; border-color: var(--rail); }
+body[data-view="grid"] #tiles .tile .dot { top: calc(var(--g) * .146 - var(--ds) / 2); right: calc(var(--g) * .146 - var(--ds) / 2); width: var(--ds); height: var(--ds); border-color: var(--rail); }
+/* a sleeping account: the moon on the lower right of its circle */
+body[data-view="grid"] #tiles .tile .moon { top: auto; left: auto; bottom: calc(var(--g) * .146 - var(--ms) / 2); right: calc(var(--g) * .146 - var(--ms) / 2); width: var(--ms); height: var(--ms); border-color: var(--rail); }
+body[data-view="grid"] #tiles .tile .moon svg { width: calc(var(--ms) * .55); height: calc(var(--ms) * .55); }
+body[data-view="grid"] #tiles .tile .warn-mark { top: calc(var(--g) * .146 - var(--ms) / 2); left: calc(var(--g) * .146 - var(--ms) / 2); width: var(--ms); height: var(--ms); border-color: var(--rail); }
 body[data-view="grid"] #indicator { display: none; }
 body[data-view="grid"] #tiles .tile.dragging { box-shadow: 0 6px 16px rgba(0, 0, 0, .4); }
 
@@ -704,6 +698,9 @@ body[data-view="list"] .tile.sleeping .lbl { color: var(--muted); }
 body[data-view="list"] .tile .badge { position: static; order: 3; border: 0; min-width: 22px; padding: 0 6px; }
 body[data-view="list"] .tile .dot { position: static; order: 3; border: 0; width: 10px; height: 10px; margin-right: 6px; }
 body[data-view="list"] .tile .moon { position: static; order: 2; border: 0; background: none; width: 14px; height: 14px; }
+body[data-view="list"] .tile .moon svg { width: 14px; height: 14px; }
+body[data-view="list"] .tile .warn-mark { position: static; order: 2; flex: none; }
+body[data-view="list"] .tool.upd, body[data-view="list"] .tool.upd:hover { background: var(--badge); }
 body[data-view="list"] .tile .pin { display: none; }
 body[data-view="list"] .tile:hover .ava { transform: none; }
 body[data-view="list"] #feed .lbl { font-weight: 700; }
@@ -736,14 +733,10 @@ body[data-view="list"] #gear::after { content: "Настройки"; }
 body[data-view="list"] #upd::after { content: "Обновить"; }
 body[data-view="list"] .tool.upd::after { position: static; inset: auto; border: 0; animation: none; }
 body[data-view="list"] #gear { margin-bottom: 0; }
-@media (max-height: 720px) {
-  body[data-view="list"] .tile { height: 38px; padding-top: 0; }
-  body[data-view="list"] .tile .lbl { display: block; }
-}
 
 /* the grid view's rail is resized by its right edge */
 #grip { display: none; }
-body[data-view="grid"] #grip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 3; touch-action: none; }
+body[data-view="grid"] #grip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 4px; cursor: ew-resize; z-index: 3; touch-action: none; }
 body[data-view="grid"] #grip::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity var(--fast) ease; }
 body[data-view="grid"] #grip:hover::after, body.resizing #grip::after { opacity: .7; }
 body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
@@ -753,3 +746,62 @@ body.resizing #tiles .tile .ava { transition: none; }
    so no light ring shows around photos (the colour stays for the initials) */
 .ava.img { background: none !important; overflow: hidden; }
 .ava.img img { border-radius: 0 !important; transform: scale(1.06); }
+
+/* ---------- errors with no sheet to show them in: a note at the bottom of what the rail shows now ---------- */
+#toast { position: fixed; z-index: 40; left: 6px; bottom: 6px; width: 64px; display: flex; align-items: flex-start; gap: 8px; padding: 8px; border-radius: 12px;
+  background: var(--card); border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line)); box-shadow: 0 10px 28px rgba(0, 0, 0, .35);
+  color: var(--fg); font-size: var(--fs-s); font-weight: 600; line-height: 1.4; cursor: pointer; text-align: left; }
+#toast.show { animation: rise 260ms var(--ease) both; }
+#toast .t-ic { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--danger-fill); color: #fff; font-weight: 900; font-size: 11px; }
+#toast .t-msg { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#toast .t-more { display: none; }
+/* the narrow rail: «Ошибка» under the mark, the click opens the whole text */
+body:not([data-view="list"]):not(.panel-open) #toast { flex-direction: column; align-items: center; gap: 2px; }
+body:not([data-view="list"]):not(.panel-open) #toast .t-msg { display: none; }
+body:not([data-view="list"]):not(.panel-open) #toast .t-more { display: block; font-size: 10.5px; color: var(--danger-text); }
+body[data-view="grid"] #toast { width: calc(var(--rw) - 12px); }
+body[data-view="list"] #toast { width: 256px; }
+body.panel-open #toast { left: 88px; width: 356px; }
+body.panel-open[data-view="list"] #toast { left: 284px; }
+body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
+/* over a sheet or Ctrl+K the window is wide */
+#overlay:not([hidden]) ~ #toast, #qs-wrap:not([hidden]) ~ #toast { left: 50%; bottom: 16px; width: min(420px, calc(100% - 24px)); transform: translateX(-50%);
+  flex-direction: row; align-items: flex-start; gap: 8px; }
+#overlay:not([hidden]) ~ #toast .t-msg, #qs-wrap:not([hidden]) ~ #toast .t-msg { display: -webkit-box; }
+#overlay:not([hidden]) ~ #toast .t-more, #qs-wrap:not([hidden]) ~ #toast .t-more { display: none; }
+.s-restart { flex: none; }
+
+/* ---------- short windows (1024 × 640 and the like) ---------- */
+@media (max-height: 720px) {
+  /* avatars only (the name stays in the tooltip and aria-label) and no search button (Ctrl+K still works),
+     so 7 accounts fit without scrolling */
+  .tile { height: 54px; padding-top: 6px; }
+  .lbl { display: none; }
+  body[data-view="classic"] #find { display: none; }
+  /* only the actionable part of the hint under «Все чаты» (sleeping accounts) */
+  #panel #feed-note .fn-help { display: none; }
+  #panel #feed-note:has(.fn-help):not(:has(.fn-miss)) { display: none; }
+  body[data-view="list"] .tile { height: 38px; padding-top: 0; }
+  body[data-view="list"] .tile .lbl { display: block; }
+  /* the list view's tools become one row of icons at the bottom: add on the left, update and settings on the right */
+  body[data-view="list"] #rail { padding-bottom: 56px; }
+  body[data-view="list"] .tool { position: absolute; bottom: 8px; width: 40px; height: 40px; margin: 0; padding: 0; justify-content: center; }
+  body[data-view="list"] .tool::after { content: none !important; }
+  body[data-view="list"] #add { left: 8px; }
+  body[data-view="list"] #gear { right: 8px; }
+  body[data-view="list"] #upd { right: 56px; }
+}
+@media (max-height: 700px) {
+  /* the whole first-start screen fits without scrolling */
+  .w-logo img { width: 76px; height: 76px; }
+  .welcome h1 { font-size: 32px; }
+  .w-sub { margin-bottom: 20px; }
+  .features { margin-bottom: 20px; }
+  #overlay.welcome-mode .sheet { padding: 24px 32px; }
+  /* broadcast: a smaller hero, and the start button stays in view while chats are picked */
+  .bc-form .af-ava { width: 52px; height: 52px; border-radius: 16px; margin-bottom: 10px; }
+  .bc-form .af-ava svg { width: 28px; height: 28px; }
+  .bc-form .af-hero h1 { font-size: 22px; }
+  .bc-lead-more { display: none; }
+  .bc-form #f-ok { position: sticky; bottom: 12px; z-index: 2; }
+}

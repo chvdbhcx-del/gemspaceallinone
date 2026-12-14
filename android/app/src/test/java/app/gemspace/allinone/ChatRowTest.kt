@@ -32,4 +32,19 @@ class ChatRowTest {
         assertEquals(80, r.name.length)
         assertEquals(3, r.unread)
     }
+
+    @Test
+    fun chatPicturesAreSmallDataUrlsOnly() {
+        val ok = "data:image/jpeg;base64," + "A".repeat(100)
+        assertEquals(ok, ChatRow.of(JSONObject().put("name", "Ирина").put("avatar", ok))!!.avatar)
+        assertEquals("", ChatRow.of(JSONObject().put("name", "Ирина").put("avatar", "https://cdn.gemspace.com/a.jpg"))!!.avatar)
+        val big = "data:image/jpeg;base64," + "A".repeat(ChatRow.AVATAR_MAX)
+        assertEquals("", ChatRow.of(JSONObject().put("name", "Ирина").put("avatar", big))!!.avatar)
+    }
+
+    @Test
+    fun timeIsWorkedOutOnArrival() {
+        assertEquals(0L, ChatRow("Ирина", "что-то", "", 0).at)
+        assertTrue(ChatRow("Ирина", "Вчера", "", 0).at > ChatRow("Ирина", "01.01.2025", "", 0).at)
+    }
 }

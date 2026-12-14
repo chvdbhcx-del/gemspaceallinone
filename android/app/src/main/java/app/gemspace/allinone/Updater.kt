@@ -2,6 +2,7 @@ package app.gemspace.allinone
 
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,8 +12,12 @@ import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -136,39 +141,75 @@ object Updater {
         val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val name = "Gemspace-${r.version}.apk"
         activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.resolve(name)?.delete()
-        val id = dm.enqueue(
-            DownloadManager.Request(Uri.parse(r.apk))
-                .setTitle("Hovi Space ${r.version}")
-                .setDescription("Обновление Hovi Space")
-                .setMimeType("application/vnd.android.package-archive")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, name)
-        )
+        val id = try {
+            dm.enqueue(
+                DownloadManager.Request(Uri.parse(r.apk))
+                    .setTitle("Hovi Space ${r.version}")
+                    .setDescription("Обновление Hovi Space")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                    .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, name)
+            )
+        } catch (e: Exception) {
+            // the download service is off or there is no storage: the APK opens in the browser instead
+            Toast.makeText(activity, "Не удалось начать загрузку, открываю ссылку в браузере", Toast.LENGTH_LONG).show()
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.apk)))
+            } catch (x: android.content.ActivityNotFoundException) { }
+            return
+        }
         Toast.makeText(activity, "Скачиваю Hovi Space ${r.version}…", Toast.LENGTH_SHORT).show()
         val app = activity.applicationContext
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
-                app.unregisterReceiver(this)
-                val uri = dm.getUriForDownloadedFile(id)
-                if (uri != null && !isOurUpdate(app, dm, id, name)) {
-                    Toast.makeText(app, "Скачанный файл не похож на обновление Hovi Space, установка отменена", Toast.LENGTH_LONG).show()
-                    return
-                }
+                // the broadcast also comes for a download that failed or was cancelled
+                val status = try {
+                    dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                        if (c.moveToFirst()) c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else null
+                    }
+                } catch (e: Exception) { null }
+                if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_PAUSED) return
+                try { app.unregisterReceiver(this) } catch (e: IllegalArgumentException) { }
+                val uri = if (status == DownloadManager.STATUS_SUCCESSFUL) dm.getUriForDownloadedFile(id) else null
                 if (uri == null) {
                     Toast.makeText(app, "Не удалось скачать обновление, попробуйте позже", Toast.LENGTH_LONG).show()
+                    return
+                }
+                if (!isOurUpdate(app, dm, id, name)) {
+                    Toast.makeText(app, "Скачанный файл не похож на обновление Hovi Space, установка отменена", Toast.LENGTH_LONG).show()
                     return
                 }
                 val install = Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Android does not let an app in the background open the installer: a notification does it then
+                val front = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+                if (!front) { installNotification(app, install, r.version); return }
                 try {
                     app.startActivity(install)
                 } catch (e: Exception) {
-                    Toast.makeText(app, "Откройте скачанный файл Hovi Space из уведомления, чтобы установить", Toast.LENGTH_LONG).show()
+                    installNotification(app, install, r.version)
                 }
             }
         }
         ContextCompat.registerReceiver(app, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    /** "Обновление скачано": a tap hands the APK to the system installer. */
+    private fun installNotification(ctx: Context, install: Intent, version: String) {
+        Notifier.ensureChannels(ctx)
+        val n = NotificationCompat.Builder(ctx, Notifier.CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("Hovi Space $version скачан")
+            .setContentText("Нажмите, чтобы установить")
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, Notifier.UPDATE_ID, install, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .build()
+        val nm = NotificationManagerCompat.from(ctx)
+        try {
+            if (nm.areNotificationsEnabled()) { nm.notify(Notifier.UPDATE_ID, n); return }
+        } catch (e: SecurityException) { }
+        Toast.makeText(ctx, "Обновление скачано: откройте Hovi Space и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
     }
 }

@@ -65,10 +65,12 @@
 
   // Sign-in report (Settings, "Отчёт о входе"): until the account is signed in, which requests the page
   // makes and how they end, so a sign-in that hangs here but not in a browser can be compared. Addresses
-  // without query (it may carry tokens), statuses and errors; no headers, no successful bodies, nothing
-  // after sign-in. It only watches: every call goes on exactly as without it.
+  // without query (it may carry tokens), statuses and errors; no headers, no bodies (of an error answer
+  // only its JSON code/error fields), long numbers masked, nothing after sign-in. It only watches: every
+  // call goes on exactly as without it.
   var diagOn = false;
   var diagBuf = [];
+  var diagTimer = 0;
   var t0 = Date.now();
   function bare(u) {
     try { var x = new URL(String(u), location.href); return x.origin + x.pathname; } catch (e) { return String(u).split('?')[0].slice(0, 200); }
@@ -77,9 +79,26 @@
   function keys(u) {
     try { var q = Array.from(new URL(String(u), location.href).searchParams.keys()); return q.length ? ' ?' + q.join(',') : ''; } catch (e) { return ''; }
   }
+  // free text (errors, stacks, close reasons): no query of any address in it, no long numbers (ids, phones, codes)
+  function scrub(t) {
+    return String(t).replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1').replace(/\d{6,}/g, '…');
+  }
+  // of an error answer only what says which error it is: the code/error fields of a JSON body
+  function why(body) {
+    var j;
+    try { j = JSON.parse(body); } catch (e) { return ''; }
+    if (!j || typeof j !== 'object') return '';
+    var out = [];
+    ['code', 'error'].forEach(function (k) {
+      var v = j[k];
+      if (v && typeof v === 'object') v = v.code;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out.push(k + ' ' + String(v).slice(0, 80));
+    });
+    return out.join(', ');
+  }
   function log(line) {
     if (!diagOn) return;
-    diagBuf.push('+' + ((Date.now() - t0) / 1000).toFixed(1) + 's ' + line);
+    diagBuf.push('+' + ((Date.now() - t0) / 1000).toFixed(1) + 's ' + scrub(line));
     if (diagBuf.length > 300) diagBuf.shift();
   }
   function diagFlush() {
@@ -101,7 +120,7 @@
           var u = bare((input && input.url) || input);
           p.then(function (r) {
             log('fetch ' + m + ' ' + u + ' -> ' + r.status);
-            if (r.status >= 400) r.clone().text().then(function (t) { log('  ответ: ' + t.slice(0, 300)); }, function () {});
+            if (r.status >= 400) r.clone().text().then(function (t) { var w = why(t); if (w) log('  ответ: ' + w); }, function () {});
           }, function (e) { log('fetch ' + m + ' ' + u + ' FAILED ' + e); });
         }
         return p;
@@ -116,7 +135,7 @@
         if (diagOn && x.__hovi) {
           x.addEventListener('loadend', function () {
             var t = '';
-            if (x.status >= 400 && (x.responseType === '' || x.responseType === 'text')) t = ' ' + String(x.responseText).slice(0, 300);
+            if (x.status >= 400 && (x.responseType === '' || x.responseType === 'text')) { t = why(x.responseText); if (t) t = ' (' + t + ')'; }
             log('xhr ' + x.__hovi + ' -> ' + x.status + t);
           });
         }
@@ -193,7 +212,7 @@
       return ce.apply(console, arguments);
     };
     var lastState = '';
-    setInterval(function () {
+    diagTimer = setInterval(function () {
       if (!diagOn) return;
       var keys = [];
       try { for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) {}
@@ -211,6 +230,7 @@
     log('signed in: chat list visible');
     diagFlush();
     diagOn = false;
+    clearInterval(diagTimer);
     function GsNotification(title, opts) {
       var self = this;
       this.title = String(title || '');

@@ -13,8 +13,12 @@
   if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
   var ROW = '[data-test="group-link"]';
-  var M = { statuses: [], notes: {}, status: {}, reminders: {}, templates: [] };
-  var known = {};
+  // maps by chat name have no prototype: a chat called "constructor" is just a name
+  function dict() { return Object.create(null); }
+  var M = { statuses: [], notes: dict(), status: dict(), reminders: dict(), templates: [] };
+  var known = dict();
+  var knownN = 0;
+  var metaVer = 0; // bumped on every change of M, for the cached open chat
   var lastRow = '';
 
   function text(el) {
@@ -32,20 +36,39 @@
     try { if (window.__gemspaceMeta) window.__gemspaceMeta(e); } catch (_) {}
   }
   function obj(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+  function map(v) {
+    var out = dict();
+    v = obj(v);
+    for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) out[k] = v[k];
+    return out;
+  }
 
   window.__hoviMeta = function (m) {
     m = obj(m);
     M = {
       statuses: Array.isArray(m.statuses) ? m.statuses : [],
-      notes: obj(m.notes),
-      status: obj(m.status),
-      reminders: obj(m.reminders),
+      notes: map(m.notes),
+      status: map(m.status),
+      reminders: map(m.reminders),
       templates: Array.isArray(m.templates) ? m.templates : [],
     };
+    metaVer++;
     soon();
   };
 
   function color(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#78909c'; }
+  // text on a coloured pill: dark on light colours (yellow, cyan), white on dark ones
+  function ink(c) {
+    var h = color(c).slice(1);
+    if (h.length < 6) h = h.replace(/./g, '$&$&');
+    var l = [0, 2, 4].map(function (i) {
+      var v = parseInt(h.substr(i, 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    var lum = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+    // the better contrast of white (1.05 / (lum + .05)) and #1f1f21 ((lum + .05) / .064)
+    return (lum + 0.05) * (lum + 0.05) > 1.05 * 0.064 ? '#1f1f21' : '#fff';
+  }
   function statusOf(chat) {
     var id = M.status[chat];
     for (var i = 0; id && i < M.statuses.length; i++) if (M.statuses[i].id === id) return M.statuses[i];
@@ -70,16 +93,19 @@
   function setNote(chat, note) {
     note = String(note || '').trim().slice(0, 1000);
     if (note) M.notes[chat] = note; else delete M.notes[chat];
+    metaVer++;
     edit({ chat: chat, note: note });
     soon();
   }
   function setStatus(chat, id) {
     if (id) M.status[chat] = id; else delete M.status[chat];
+    metaVer++;
     edit({ chat: chat, status: id || '' });
     soon();
   }
   function setReminder(chat, at) {
     if (at) M.reminders[chat] = at; else delete M.reminders[chat];
+    metaVer++;
     edit({ chat: chat, remind: at || 0 });
     soon();
   }
@@ -130,7 +156,7 @@
       '.hovi-sep{height:1px;margin:4px 16px;background:var(--base-120_08,#1c1b1e14)}',
       '.hovi-marks{display:inline-flex;align-items:center;gap:4px;margin-inline-start:6px;flex-shrink:0;color:var(--base-80,#65636b)}',
       '.hovi-marks svg{display:block}',
-      '.hovi-marks .due{color:var(--warning-40,#dc9b1c)}',
+      '.hovi-marks .due{color:var(--hovi-warn,#a15c00)}',
       '.hovi-pill{display:inline-block;max-width:120px;padding:0 7px;border-radius:9px;color:#fff;font:500 11px/18px var(--primary-font-family,Roboto,Arial,sans-serif);',
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hovi-head{display:inline-flex;align-items:center;gap:6px;margin-inline-end:8px;min-width:0}',
@@ -140,7 +166,7 @@
       '.hovi-hb span{overflow:hidden;text-overflow:ellipsis}',
       '.hovi-hb.ghost{color:var(--base-80,#65636b)}',
       '.hovi-hb.icon{width:32px;padding:0;justify-content:center}',
-      '.hovi-hb.due{border-color:var(--warning-40,#dc9b1c);color:var(--warning-50,#bd7e14)}',
+      '.hovi-hb.due{border-color:var(--hovi-warn,#a15c00);color:var(--hovi-warn,#a15c00)}',
       '.hovi-hb.set{color:var(--brand-secondary-40,#8c6df2)}',
       '.hovi-bg{position:fixed;inset:0;z-index:2147483001;background:#0006;display:flex;align-items:center;justify-content:center}',
       '.hovi-modal{box-sizing:border-box;width:min(460px,92vw);max-height:86vh;overflow:auto;padding:20px 24px;border-radius:12px;',
@@ -173,6 +199,21 @@
       '.hovi-toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:2147483002;max-width:80vw;padding:10px 16px;border-radius:8px;',
       'background:var(--addition-100,#27282a);color:#fff;font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif);box-shadow:var(--box-shadow-popover,0 10px 40px #0000001a)}',
       '.hovi-tpl{position:relative}',
+      // the dark theme: lighter warning, and dark fallbacks where Gem Space's own colours are missing
+      '@media (prefers-color-scheme:dark){:root{--hovi-warn:#f0a63a}',
+      '.hovi-pop,.hovi-modal{background:var(--base-10,#232326);color:var(--base-110,#ececee)}.hovi-pop{border-color:var(--base-30,#3a393d)}',
+      '.hovi-item:hover,.hovi-item.on,.hovi-row:hover{background:var(--base-17,#2c2c30)}',
+      '.hovi-modal textarea,.hovi-modal input:not([type=color]),.hovi-btn,.hovi-x.hovi-sure{background:var(--base-20,#323236);color:var(--base-110,#ececee)}',
+      '.hovi-btn:not(.primary):not(.danger):not(.link):hover,.hovi-x:not(:disabled):hover{background:var(--base-30,#3a393d)}',
+      '.hovi-hb{border-color:var(--base-30,#3a393d);color:var(--base-110,#ececee)}.hovi-hb:hover{background:var(--base-17,#2c2c30)}',
+      '.hovi-item .hovi-ic,.hovi-item .hovi-sub,.hovi-item .hovi-end,.hovi-marks,.hovi-hb.ghost,.hovi-modal .hovi-hint,.hovi-modal label,.hovi-row .hovi-grow small,.hovi-x,.hovi-empty{color:var(--base-80,#a9a8ad)}}',
+      // a finger: bigger targets (an invisible margin where the look must stay) and a visible press
+      '@media (pointer:coarse){.hovi-item{min-height:44px}.hovi-btn{height:44px}',
+      '.hovi-hb,.hovi-x{position:relative}.hovi-hb:after,.hovi-x:after{content:"";position:absolute;inset:-6px}',
+      '.hovi-item:active,.hovi-row:active,.hovi-hb:active,.hovi-x:active,.hovi-btn:active{background:var(--base-30,#e7e6e8)}',
+      '.hovi-btn.primary:active{background:var(--brand-primary-50,#cf4041)}}',
+      // a narrow window: the header's chips show only their icon or colour dot
+      '@media (max-width:600px){.hovi-hb{width:32px;padding:0;justify-content:center}.hovi-hb span:not(.hovi-dot){display:none}}',
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
@@ -232,6 +273,11 @@
     if (place === 'right') {
       x = r.right + 4; y = r.top - 8;
       if (x + w > W - 8) x = r.left - w - 4;
+      // no room on either side (a phone): the submenu opens below its item
+      if (x < 8 || W <= 600) {
+        x = r.left + 16; y = r.bottom + 4;
+        if (y + h > H - 8 && r.top - h - 4 >= 8) y = r.top - h - 4;
+      }
     } else if (place === 'up') {
       x = r.left; y = r.top - h - 8;
       if (y < 8) y = r.bottom + 8;
@@ -255,7 +301,12 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') closePop();
   }, true);
-  window.addEventListener('resize', closePop);
+  // only a change of width closes it: a phone's keyboard changes just the height
+  var lastW = window.innerWidth;
+  window.addEventListener('resize', function () {
+    if (window.innerWidth !== lastW) closePop();
+    lastW = window.innerWidth;
+  });
 
   function statusItems(chat) {
     var cur = M.status[chat] || '';
@@ -300,7 +351,7 @@
   function insert(body, chat) {
     if (!window.__gemspaceInsert) return;
     window.__gemspaceInsert(chat || '', body, Object.keys(known), function (ok, error) {
-      if (!ok) toast(error || 'Не удалось вставить шаблон');
+      if (!ok) toast(String(error || 'Не удалось вставить шаблон').replace(/^E_DUP: /, ''));
     });
   }
 
@@ -611,10 +662,19 @@
     try { document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch (e) {}
   }
 
+  var acCache = { el: null, key: '', v: '' };
   function activeChat() {
     var h = document.querySelector('[data-test="chat-header"]');
     var first = h && h.firstElementChild;
     if (!first) return '';
+    // the same header with the same text and the same data: the same chat
+    var key = text(first) + '|' + metaVer + '|' + knownN;
+    if (acCache.el === first && acCache.key === key) return acCache.v;
+    var v = findActive(first);
+    acCache = { el: first, key: key, v: v };
+    return v;
+  }
+  function findActive(first) {
     var leaves = [];
     var all = first.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
@@ -643,7 +703,7 @@
     var h = row.querySelector('h6');
     if (!h || !h.parentElement) return;
     var st = statusOf(chat), note = M.notes[chat], rem = M.reminders[chat];
-    var sig = [st ? st.id + st.name + st.color : '', note ? 1 : 0, rem ? (rem <= Date.now() ? 'due' : 'on') : ''].join('|');
+    var sig = [st ? st.id + st.name + st.color : '', note ? 1 : '', rem ? remindText(rem) : ''].join('|');
     var mine = h.parentElement.querySelector(':scope > .hovi-marks');
     if (sig === '||') { if (mine) mine.remove(); return; }
     if (mine && mine.getAttribute('data-sig') === sig) return;
@@ -654,7 +714,7 @@
       h.after(mine);
     }
     mine.setAttribute('data-sig', sig);
-    mine.innerHTML = (st ? '<span class="hovi-pill" style="background:' + color(st.color) + '"></span>' : '') +
+    mine.innerHTML = (st ? '<span class="hovi-pill" style="background:' + color(st.color) + ';color:' + ink(st.color) + '"></span>' : '') +
       (note ? '<span title="Есть заметка">' + svg('note', 14) + '</span>' : '') +
       (rem ? '<span class="' + (rem <= Date.now() ? 'due' : '') + '" title="Напоминание: ' + esc(remindText(rem)) + '">' + svg('bell', 14) + '</span>' : '');
     var pill = mine.querySelector('.hovi-pill');
@@ -715,8 +775,11 @@
     mine.setAttribute('data-hovi', '1');
     var b = document.createElement('button');
     b.type = 'button';
-    // Gem Space's attach button, with our icon: same size, colours and hover
-    b.className = String(fab.className || '').replace(/\bAnpm6rDOIv0sdeoyhwmu\b/, '');
+    // Gem Space's attach button, with our icon: same size, colours and hover (without the one class of the
+    // attach button itself, while it has others: if Gem Space renames it, nothing is stripped)
+    var cls = String(fab.className || '');
+    var stripped = cls.replace(/\bAnpm6rDOIv0sdeoyhwmu\b/, '').trim();
+    b.className = stripped || cls;
     var fsvg = fab.querySelector('svg');
     b.innerHTML = svg('bolt', 24, fsvg && fsvg.getAttribute('class'));
     b.title = 'Шаблоны ответов';
@@ -742,14 +805,17 @@
     if (pop && pop.source && !document.contains(pop.source)) closePop();
   }
 
+  var dirty = false;
   function paint() {
     timer = null;
+    // a hidden page (a background account) is painted when it shows again
+    if (document.hidden) { dirty = true; return; }
     try {
       var rows = document.querySelectorAll(ROW);
       for (var i = 0; i < rows.length; i++) {
         var n = nameOf(rows[i]);
         if (!n) continue;
-        known[n] = 1;
+        if (!known[n]) { known[n] = 1; knownN++; }
         rowMarks(rows[i], n);
       }
       menus();
@@ -779,11 +845,12 @@
         }
       }).observe(document.body, { childList: true, subtree: true });
     } catch (e) {}
-    // reminders turn due and "сегодня" becomes "завтра" without any change in the page
-    setInterval(function () {
-      document.querySelectorAll('.hovi-marks, .hovi-head').forEach(function (el) { el.removeAttribute('data-sig'); });
-      soon();
-    }, 30000);
+    // reminders turn due and "сегодня" becomes "завтра" without any change in the page (their text is in the
+    // signatures, so only what changed is redrawn)
+    setInterval(soon, 30000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && dirty) { dirty = false; soon(); }
+    });
     edit({ get: true });
     soon();
   }

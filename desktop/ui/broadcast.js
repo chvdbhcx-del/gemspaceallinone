@@ -67,8 +67,8 @@ function bcForm(body) {
       </div>
     </div>
     <div class="af-card set-card">
-      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, не меньше 20 сек</small></span>
-        <span class="bc-range"><input type="number" id="bc-min" min="20" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="20" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">сек</i></span></div>
+      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, от 20 с. Советуем от 30</small></span>
+        <span class="bc-range"><input type="number" id="bc-min" min="20" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="20" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">с</i></span></div>
       <div class="set-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Не больше в день</b><small>С одного аккаунта, и не больше ${BC_HOUR} в час${used ? `. Сегодня: ${used}` : ''}</small></span>
         <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
     </div>
@@ -183,8 +183,12 @@ async function runBroadcast() {
   let fails = 0, sent = 0;
   for (; run.i < run.items.length && !run.stop; run.i++) {
     const it = run.items[run.i];
-    // the rail's own windows (settings, account editor) cover the pages: wait until they are closed
-    while (overlayKind && !run.stop) await bcSleep(run, 500);
+    // the rail's own windows (settings, account editor, Ctrl+K) cover the pages: wait until they are closed
+    if ((overlayKind || qsOpen) && !run.stop) {
+      run.paused = true; renderBc();
+      while ((overlayKind || qsOpen) && !run.stop) await bcSleep(run, 500);
+      run.paused = false; renderBc();
+    }
     if (run.stop) break;
     if (((state.sent_today || {})[it.account] || 0) >= state.settings.bc_limit) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; renderBc(); continue; }
     // the account's hourly limit (Rust counts broadcasts and forwards together)
@@ -202,8 +206,14 @@ async function runBroadcast() {
       await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name) });
       it.status = 'ok'; fails = 0; sent++;
     } catch (e) {
-      it.status = 'err'; it.error = typeof e === 'string' ? e : (e && e.message) || String(e);
-      if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
+      const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
+      // two chats with this name (shared/chats.js E_DUP) or a page that did not load in time: this chat is
+      // skipped, it says nothing about the next ones
+      if (/E_DUP|Два чата с именем|не загрузилась/.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^\s*E_DUP\s*[:\-—]?\s*/, ''); }
+      else {
+        it.status = 'err'; it.error = msg;
+        if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
+      }
     }
     renderBc();
     if (run.stop || run.i === run.items.length - 1) break;
@@ -229,14 +239,17 @@ function renderBc() {
   if (!bc) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   if (!box.querySelector('.bc-head')) {
-    box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small></small></span>
+    box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small role="status"><span class="bc-line"></span><span class="bc-left" aria-hidden="true"></span></small></span>
       <button class="btn small" id="bc-stop"></button></div>
     <div class="bc-prog"></div><div class="bc-reason" hidden></div>
     <button class="bc-more" id="bc-more"></button><div class="bc-items" hidden></div>`;
     $('#bc-stop').onclick = () => {
       if (!bc) return;
       if (bc.done) { bc = null; renderBc(); return; }
-      bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами'; renderBc();
+      bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами';
+      // the waiting chats are skipped now; the one being sent finishes and is marked when it does
+      bc.items.forEach((x) => { if (x.status === 'wait') { x.status = 'skip'; x.error = 'Остановлено'; } });
+      renderBc();
     };
     $('#bc-more').onclick = () => { if (bc) { bc.open = !bc.open; renderBc(); } };
   }
@@ -249,8 +262,12 @@ function renderBc() {
   const line = bc.done
     ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
     : bc.stop ? `Останавливаю… отправлено ${ok} из ${total}`
-    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.note ? ` · ${bc.note}` : ''}${left ? ` · следующее через ${left >= 120 ? `${Math.ceil(left / 60)} мин` : `${left} с`}` : ' · отправляется…'}`;
-  box.querySelector('.bc-txt small').textContent = line;
+    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.paused ? ` · пауза: закройте ${qsOpen ? 'поиск' : 'окно'}, и рассылка продолжится`
+      : `${bc.note ? ` · ${bc.note}` : ''}${left ? '' : ' · отправляется…'}`}`;
+  // the countdown changes every second: it is left out of what a screen reader reads aloud
+  const ticking = !bc.done && !bc.stop && !bc.paused && left ? ` · следующее через ${left >= 120 ? `${Math.ceil(left / 60)} мин` : `${left} с`}` : '';
+  const ln = box.querySelector('.bc-line'); if (ln.textContent !== line) ln.textContent = line;
+  box.querySelector('.bc-left').textContent = ticking;
   const stop = $('#bc-stop');
   stop.textContent = bc.done ? 'Закрыть' : 'Стоп';
   stop.classList.toggle('danger', !bc.done);

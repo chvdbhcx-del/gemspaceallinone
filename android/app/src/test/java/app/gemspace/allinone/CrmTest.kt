@@ -74,7 +74,28 @@ class CrmTest {
         assertFalse(q.getJSONObject("notes").has("Ирина") || q.getJSONObject("reminders").has("Ирина") || q.getJSONObject("status").has("Ирина"))
         m.apply("a1", JSONObject("""{"templates":[{"id":"t1","title":"","text":"Здравствуйте, {имя}!"}],"statuses":[{"id":"s-x","name":"Новый","color":"#112233"}]}"""))
         assertEquals("Здравствуйте, {имя}!", m.templates.single().text)
-        assertEquals("Новый", m.statuses.single().name)
+        // a page adds or renames, it never deletes: the three default statuses stay
+        assertEquals(listOf("Открыт", "Ждёт клиента", "Готово", "Новый"), m.statuses.map { it.name })
+    }
+
+    @Test
+    fun pageListsMergeById() {
+        val m = ChatMeta().apply { statuses += ChatMeta.defaultStatuses() }
+        m.templates += Template("t1", "Привет", "Здравствуйте!")
+        m.templates += Template("t2", "Счёт", "Счёт отправил")
+        // an old page knows only t1 (renamed) and s-open (recoloured), and adds t3
+        m.apply("a1", JSONObject("""{"templates":[{"id":"t1","title":"Приветствие","text":"Добрый день!"},{"id":"t3","title":"","text":"Спасибо"}],
+            "statuses":[{"id":"s-open","name":"В работе","color":"#ff0000"}]}"""))
+        assertEquals(listOf("t1", "t2", "t3"), m.templates.map { it.id })
+        assertEquals("Добрый день!", m.templates[0].text)
+        assertEquals("Приветствие", m.templates[0].title)
+        assertEquals("Счёт отправил", m.templates[1].text)
+        assertEquals(listOf("В работе", "Ждёт клиента", "Готово"), m.statuses.map { it.name })
+        assertEquals(0xFFFF0000.toInt(), m.statuses[0].color)
+        // empty lists delete nothing
+        m.apply("a1", JSONObject("""{"templates":[],"statuses":[]}"""))
+        assertEquals(3, m.templates.size)
+        assertEquals(3, m.statuses.size)
     }
 
     @Test

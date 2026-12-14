@@ -104,7 +104,9 @@ class ChatMeta {
 
     /**
      * A change made in the page of [account] (shared/crm.js, bridge "meta"): the note, status or reminder of
-     * one of its chats ("" or 0 removes it), or the statuses or templates. The same as crm::MetaEdit on Windows.
+     * one of its chats ("" or 0 removes it), or the statuses or templates. Statuses and templates from a page
+     * are only added or renamed by id, never deleted: a page with an old list must not wipe the user's
+     * (deleting is for Hovi Space's own dialogs). The same as crm::MetaEdit on Windows.
      */
     fun apply(account: String, e: JSONObject) {
         val chat = e.optString("chat").trim()
@@ -115,18 +117,21 @@ class ChatMeta {
             if (e.has("remind")) e.optLong("remind").let { if (it <= 0) reminders.remove(key) else reminders[key] = it }
         }
         e.optJSONArray("statuses")?.let { a ->
-            statuses.clear()
             for (i in 0 until a.length()) {
                 val j = a.optJSONObject(i) ?: continue
                 val c = Backup.color(j.optString("color")) ?: continue
-                statuses += Label(j.optString("id"), j.optString("name"), c)
+                val mine = statuses.firstOrNull { it.id == j.optString("id") }
+                if (mine != null) { mine.name = j.optString("name").ifBlank { mine.name }; mine.color = c }
+                else statuses += Label(j.optString("id"), j.optString("name"), c)
             }
         }
         e.optJSONArray("templates")?.let { a ->
-            templates.clear()
             for (i in 0 until a.length()) {
                 val j = a.optJSONObject(i) ?: continue
-                templates += Template(j.optString("id"), j.optString("title"), j.optString("text"))
+                val mine = templates.firstOrNull { it.id == j.optString("id") }
+                if (mine != null) {
+                    if (j.optString("text").isNotBlank()) { mine.title = j.optString("title"); mine.text = j.optString("text") }
+                } else templates += Template(j.optString("id"), j.optString("title"), j.optString("text"))
             }
         }
         clean()

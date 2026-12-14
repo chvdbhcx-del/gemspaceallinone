@@ -8,7 +8,10 @@ use std::{
     future::Future,
     net::IpAddr,
     pin::Pin,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -36,6 +39,8 @@ pub fn masked(url: &Url) -> String {
 struct Relay {
     port: u16,
     upstream: Arc<Mutex<Url>>,
+    /// set by stop(): the server closes its port (within a second) and takes no more connections
+    stop: Arc<AtomicBool>,
 }
 
 fn relays() -> &'static Mutex<HashMap<String, Relay>> {
@@ -43,9 +48,9 @@ fn relays() -> &'static Mutex<HashMap<String, Relay>> {
     R.get_or_init(Default::default)
 }
 
-/// The local address the account's browser should use for `upstream`. One local server per account for the
-/// whole run, so the port stays the same while its browser lives; a new login, password or address takes effect
-/// for the next connections. `spawn` runs the server on the app's async runtime.
+/// The local address the account's browser should use for `upstream`. One local server per account until it is
+/// stopped (stop: the account was removed or its proxy changed), so the port stays the same while its browser
+/// lives; `spawn` runs the server on the app's async runtime.
 pub fn local_for(account: &str, upstream: &Url, spawn: impl FnOnce(Task)) -> std::io::Result<Url> {
     let mut map = relays().lock().unwrap();
     if let Some(r) = map.get(account) {
@@ -56,29 +61,41 @@ pub fn local_for(account: &str, upstream: &Url, spawn: impl FnOnce(Task)) -> std
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Mutex::new(upstream.clone()));
-    spawn(Box::pin(run(listener, shared.clone())));
-    map.insert(account.to_string(), Relay { port, upstream: shared });
+    let stop = Arc::new(AtomicBool::new(false));
+    spawn(Box::pin(run(listener, shared.clone(), stop.clone())));
+    map.insert(account.to_string(), Relay { port, upstream: shared, stop });
     Ok(local_url(port))
+}
+
+/// Stops the account's local server (the account was removed or its proxy changed): nothing reaches the old
+/// proxy through it any more. A later local_for starts a new one.
+pub fn stop(account: &str) {
+    if let Some(r) = relays().lock().unwrap().remove(account) {
+        r.stop.store(true, Ordering::Release);
+    }
 }
 
 fn local_url(port: u16) -> Url {
     Url::parse(&format!("socks5://127.0.0.1:{port}")).unwrap()
 }
 
-async fn run(listener: std::net::TcpListener, upstream: Arc<Mutex<Url>>) {
+async fn run(listener: std::net::TcpListener, upstream: Arc<Mutex<Url>>, stop: Arc<AtomicBool>) {
     let Ok(listener) = TcpListener::from_std(listener) else {
         eprintln!("gemspace: local proxy could not start");
         return;
     };
-    loop {
-        match listener.accept().await {
-            Ok((client, _)) => {
+    // the wait for a connection ends every second to see whether the server was stopped
+    while !stop.load(Ordering::Acquire) {
+        match timeout(Duration::from_secs(1), listener.accept()).await {
+            Err(_) => {}
+            Ok(Ok(_)) if stop.load(Ordering::Acquire) => return,
+            Ok(Ok((client, _))) => {
                 let up = upstream.lock().unwrap().clone();
                 tokio::spawn(async move {
                     let _ = serve(client, &up).await;
                 });
             }
-            Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            Ok(Err(_)) => tokio::time::sleep(Duration::from_millis(200)).await,
         }
     }
 }
@@ -531,6 +548,27 @@ mod tests {
             // the same account keeps its port
             let again = local_for("test-acc", &up, |_| panic!("started twice")).unwrap();
             assert_eq!(again, local);
+        });
+    }
+
+    /// A stopped server ends and gives up its port; the account's next local_for starts a new one.
+    #[test]
+    fn a_stopped_server_ends() {
+        rt().block_on(async {
+            let up = Url::parse("socks5://user:pw@127.0.0.1:9").unwrap();
+            let mut task = None;
+            local_for("stop-acc", &up, |t| task = Some(tokio::spawn(t))).unwrap();
+            stop("stop-acc");
+            assert!(!relays().lock().unwrap().contains_key("stop-acc"));
+            task.unwrap().await.unwrap();
+            let mut started = false;
+            local_for("stop-acc", &up, |t| {
+                started = true;
+                tokio::spawn(t);
+            })
+            .unwrap();
+            assert!(started);
+            stop("stop-acc");
         });
     }
 }

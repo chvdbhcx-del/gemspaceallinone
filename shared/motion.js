@@ -403,6 +403,11 @@
   var flushRemoved = guard(function () {
     var list = removed; removed = [];
     var byPar = new Map();
+    // counted first: several rows of one list gone at once (another chat opened, a list redrawn) get no ghosts
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].o || list[j].n.isConnected) continue;
+      byPar.set(list[j].par, (byPar.get(list[j].par) || 0) + 1);
+    }
     for (var i = 0; i < list.length; i++) {
       var it = list[i];
       if (it.n.isConnected) continue; // moved, not removed
@@ -411,9 +416,7 @@
         closeOverlay(it.o);
         continue;
       }
-      var c = byPar.get(it.par) || 0;
-      byPar.set(it.par, c + 1);
-      if (c >= 12) continue; // a whole list cleared at once (another chat opened): no ghosts
+      if (byPar.get(it.par) > 3) continue;
       removeItem(it.n, it.par);
     }
   });
@@ -452,6 +455,9 @@
       if (!off()) { refreshLive(); remember(e.target); }
       if (e.type === 'pointerdown') press(e);
     } else if (e.type === 'keydown' && !off()) {
+      // typing in a field changes no list: no layout work for every key
+      var t = e.target;
+      if (isEl(t) && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       refreshLive();
       if (document.activeElement && document.activeElement !== document.body) remember(document.activeElement);
     }

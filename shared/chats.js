@@ -26,7 +26,7 @@
   function read() {
     var rows = document.querySelectorAll(ROW);
     var out = [];
-    var seen = {};
+    var seen = Object.create(null);
     for (var i = 0; i < rows.length && out.length < MAX; i++) {
       var row = rows[i];
       var h = row.querySelector('h6');
@@ -55,8 +55,8 @@
         }
       }
       var img = row.querySelector('img');
-      var avatar = img && /^https:\/\//.test(img.src) ? img.src : '';
-      out.push({ name: name.slice(0, 80), time: time, preview: preview.slice(0, 160), unread: unread, avatar: avatar.slice(0, 500), place: placeOf(row) });
+      var avatar = img && /^(https|blob):/.test(img.src) ? chatAvatar(img.src) : '';
+      out.push({ name: name.slice(0, 80), time: time, preview: preview.slice(0, 160), unread: unread, avatar: avatar, place: placeOf(row) });
     }
     out.sort(function (a, b) { return a.place - b.place; });
     return out.map(function (c) { delete c.place; return c; });
@@ -69,23 +69,67 @@
   // initials. Nothing is reported while the button is not on the page.
   var lastAva = null;
   var avaBusy = false;
-  function shrink(src) {
-    return fetch(src, { mode: 'cors', credentials: 'omit' })
+  // a picture as a small square JPEG (n px, at most `max` characters), or '' when it cannot be loaded or drawn
+  function shrink(src, n, max) {
+    if (!window.fetch || !window.createImageBitmap) return Promise.resolve('');
+    var ac = window.AbortController ? new AbortController() : null;
+    var t = ac ? setTimeout(function () { ac.abort(); }, 15000) : 0;
+    return fetch(src, { mode: 'cors', credentials: 'omit', signal: ac ? ac.signal : undefined })
       .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.blob(); })
       .then(function (b) { return createImageBitmap(b); })
       .then(function (bmp) {
-        var n = 96;
         var c = document.createElement('canvas');
         c.width = c.height = n;
         var side = Math.min(bmp.width, bmp.height);
         var g = c.getContext('2d');
-        g.fillStyle = '#fff';
+        // a transparent picture gets a neutral grey behind it: white would glare in the dark theme
+        g.fillStyle = '#808080';
         g.fillRect(0, 0, n, n);
         g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, n, n);
-        var url = c.toDataURL('image/jpeg', 0.86);
-        return /^data:image\/jpeg;base64,/.test(url) ? url : src;
+        if (bmp.close) bmp.close();
+        var q = [0.86, 0.7, 0.5];
+        for (var i = 0; i < q.length; i++) {
+          var url = c.toDataURL('image/jpeg', q[i]);
+          if (!/^data:image\/jpeg;base64,/.test(url)) return '';
+          if (url.length <= max) return url;
+        }
+        return '';
       })
-      .catch(function () { return src; });
+      .catch(function () { return ''; })
+      .then(function (v) { clearTimeout(t); return v; });
+  }
+
+  // Chat pictures of the list, for "Все чаты": shrunk here to 64 px JPEGs, loaded through this page's own
+  // connection (its proxy), so Hovi Space never loads anything itself. Kept by address; a picture not ready
+  // yet (or one that cannot be loaded) goes as '' and the row shows its initials.
+  var AVA_MAX = 16000;
+  var avaCache = Object.create(null);
+  var avaOrder = [];
+  var avaQueue = [];
+  var avaRunning = 0;
+  function chatAvatar(src) {
+    if (Object.prototype.hasOwnProperty.call(avaCache, src)) return avaCache[src] || '';
+    avaCache[src] = null; // on its way
+    avaOrder.push(src);
+    if (avaOrder.length > 300) delete avaCache[avaOrder.shift()];
+    avaQueue.push(src);
+    avaNext();
+    return '';
+  }
+  function avaNext() {
+    while (avaRunning < 2 && avaQueue.length) {
+      var src = avaQueue.shift();
+      if (Object.prototype.hasOwnProperty.call(avaCache, src)) avaLoad(src); // else dropped from the cache meanwhile
+    }
+  }
+  function avaLoad(src) {
+    avaRunning++;
+    shrink(src, 64, AVA_MAX).then(function (v) {
+      avaRunning--;
+      if (Object.prototype.hasOwnProperty.call(avaCache, src)) avaCache[src] = v;
+      if (v) soon();
+      avaNext();
+    });
   }
   function myAvatar() {
     var btn = document.querySelector('[data-test="my-profile"]');
@@ -97,7 +141,8 @@
     if (!src && !btn.querySelector('[data-test="default-avatar"]')) return;
     if (!window.__gemspaceSendAvatar) return;
     avaBusy = true;
-    (src ? shrink(src) : Promise.resolve('')).then(function (v) {
+    // a server that does not allow the shrinking here: its https address is handed over instead
+    (src ? shrink(src, 96, 60000).then(function (v) { return v || src; }) : Promise.resolve('')).then(function (v) {
       avaBusy = false;
       lastAva = src;
       try { window.__gemspaceSendAvatar(String(v).slice(0, 60000)); } catch (e) {}
@@ -122,11 +167,19 @@
     try { if (window.__gemspaceSendChats) window.__gemspaceSendChats(list); } catch (e) {}
   }
   function soon() {
-    if (!timer) timer = setTimeout(flush, 1200);
+    // a hidden page (a background or sleeping account) reports less often
+    if (!timer) timer = setTimeout(flush, document.hidden ? 5000 : 1200);
+  }
+  // typing in the message field (or any editable field) does not change the chat list
+  function editing(n) {
+    var el = n && (n.nodeType === 1 ? n : n.parentElement);
+    return !!(el && el.closest && el.closest('textarea, input, [contenteditable]:not([contenteditable="false"])'));
   }
   function start() {
     try {
-      new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, characterData: true });
+      new MutationObserver(function (list) {
+        for (var i = 0; i < list.length; i++) if (!editing(list[i].target)) return soon();
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
     } catch (e) {}
     setInterval(soon, 15000);
     soon();
@@ -148,21 +201,32 @@
     root.classList.toggle('hovi-focus', !!on);
   };
 
+  function rowsNamed(name) {
+    var rows = document.querySelectorAll(ROW), out = [];
+    for (var i = 0; i < rows.length; i++) if (text(rows[i].querySelector('h6')) === name) out.push(rows[i]);
+    return out;
+  }
+  // two chats of the list with this exact name: which one is meant cannot be told, so nothing is typed
+  function dup(name) {
+    return rowsNamed(name).length > 1 ? 'E_DUP: Два чата с именем «' + name + '» — откройте нужный и вставьте вручную' : '';
+  }
+
   // Opens a chat by name: clicks its row, the same as the user would. If the row is scrolled out of
-  // the virtualized list, scrolls the list to the top first, where recent chats are.
+  // the virtualized list, scrolls the list to the top first, where recent chats are. A page still loading
+  // its chat list is waited for (up to 20 s).
   window.__gemspaceOpenChat = function (name) {
-    function find() {
-      var rows = document.querySelectorAll(ROW);
-      for (var i = 0; i < rows.length; i++) if (text(rows[i].querySelector('h6')) === name) return rows[i];
-      return null;
-    }
-    var row = find();
-    if (row) { row.click(); return; }
-    var any = document.querySelector(ROW);
-    for (var el = any; el; el = el.parentElement) {
-      if (el.scrollHeight > el.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(el).overflowY)) { el.scrollTop = 0; break; }
-    }
-    setTimeout(function () { var r = find(); if (r) r.click(); }, 400);
+    name = String(name || '');
+    var t0 = Date.now();
+    (function attempt() {
+      var any = document.querySelector(ROW);
+      if (!any) { if (Date.now() - t0 < 20000) setTimeout(attempt, 500); return; }
+      var row = rowsNamed(name)[0];
+      if (row) { row.click(); return; }
+      for (var el = any; el; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(el).overflowY)) { el.scrollTop = 0; break; }
+      }
+      setTimeout(function () { var r = rowsNamed(name)[0]; if (r) r.click(); }, 400);
+    })();
   };
   // Broadcast (рассылка), started only by the user: opens one chat of the list by its exact name, checks that
   // this chat is the one open, puts the text into the message field and sends it the way a person would
@@ -192,12 +256,16 @@
   function fieldText(el) {
     return String(el.tagName === 'TEXTAREA' ? el.value : (el.innerText || el.textContent || '')).replace(/[\s​]+/g, ' ').trim();
   }
-  // the open chat's title: a leaf with exactly this name, outside the chat list, in the upper part of the screen
+  // the open chat's title: a leaf with exactly this name in Gem Space's chat header; without that header,
+  // any such leaf outside the chat list in the upper part of the screen
   function headerShows(name) {
-    var all = document.querySelectorAll('h1, h2, h3, h4, h5, h6, span, div, p, b, strong');
+    var head = document.querySelector('[data-test="chat-header"]');
+    var all = (head || document).querySelectorAll('h1, h2, h3, h4, h5, h6, span, div, p, b, strong');
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      if (el.children.length > 1 || inList(el) || text(el) !== name || !visible(el)) continue;
+      if (el.children.length > 1 || text(el) !== name || !visible(el)) continue;
+      if (head) { if (!el.closest('[data-hovi]')) return true; continue; }
+      if (inList(el)) continue;
       if (el.getBoundingClientRect().top < window.innerHeight * 0.3) return true;
     }
     return false;
@@ -249,13 +317,11 @@
     (async function () {
       // an account woken up for this message shows its chat list only after a while
       if (!(await wait(function () { return document.querySelector(ROW); }, 20000))) return done(false, 'Список чатов не загрузился');
+      if (dup(name)) return done(false, dup(name));
       window.__gemspaceOpenChat(name);
-      var row = await wait(function () {
-        var rows = document.querySelectorAll(ROW);
-        for (var i = 0; i < rows.length; i++) if (text(rows[i].querySelector('h6')) === name) return rows[i];
-        return null;
-      }, 3000);
+      var row = await wait(function () { return rowsNamed(name)[0] || null; }, 3000);
       if (!row) return done(false, 'Чат не найден в списке');
+      if (dup(name)) return done(false, dup(name));
       if (!(await wait(function () { return headerShows(name); }, 8000))) return done(false, 'Не открылся нужный чат');
       var field = await wait(composer, 5000);
       if (!field) return done(false, 'Нет поля для сообщения (канал или закрытый чат?)');
@@ -318,8 +384,10 @@
     (async function () {
       if (name) {
         if (!(await wait(function () { return document.querySelector(ROW); }, 20000))) return done(false, 'Список чатов не загрузился');
+        if (dup(name)) return done(false, dup(name));
         window.__gemspaceOpenChat(name);
         if (!(await wait(function () { return headerShows(name); }, 8000))) return done(false, 'Не открылся нужный чат');
+        if (dup(name)) return done(false, dup(name));
       }
       var field = await wait(composer, name ? 5000 : 1500);
       if (!field) return done(false, 'Откройте чат, в который вставить шаблон');

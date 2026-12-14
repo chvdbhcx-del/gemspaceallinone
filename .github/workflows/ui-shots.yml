@@ -1,5 +1,7 @@
 # UI audit (docs/ui-audit): the real Android UI in demo mode on an emulator, dark and light. The PNGs go to
 # the branch ui-shots-android (one commit, replaced each run), so they can be looked at without artifacts.
+# Two jobs: `android` builds and runs the pull request's code with a read-only token and uploads the PNGs;
+# `publish` holds the write token, never checks out or runs that code, and pushes only the PNG files.
 name: UI shots
 
 on:
@@ -8,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ui-shots-${{ github.ref }}
@@ -19,6 +21,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +61,28 @@ jobs:
           for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
       - name: Screenshots
         run: bash .github/ui/android-shots.sh "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-shots
+          path: ${{ runner.temp }}/shots/*.png
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # one push to the branch at a time, whichever pull request it comes from
+    concurrency:
+      group: ui-shots-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-shots
+          path: ${{ runner.temp }}/shots
       - name: Publish to the ui-shots-android branch
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -64,7 +90,17 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           cd "$RUNNER_TEMP/shots"
+          # only plain PNG files with simple names go into the commit
+          find . -mindepth 1 \( ! -type f -o ! -name '*.png' \) -print -exec rm -rf {} + || true
+          for f in *.png; do
+            if [[ "$f" == *[!A-Za-z0-9._-]* ]]; then echo "unexpected name: $f"; rm -f -- "$f"; continue; fi
+            if [ "$(head -c 8 -- "$f" | od -An -tx1 | tr -d ' \n')" != 89504e470d0a1a0a ]; then echo "not a PNG: $f"; rm -f -- "$f"; fi
+          done
+          ls *.png > /dev/null
           git init -q -b ui-shots-android
-          git -c user.name=ui-shots -c user.email=ui-shots@users.noreply.github.com add -A
+          git -c user.name=ui-shots -c user.email=ui-shots@users.noreply.github.com add -- '*.png'
           git -c user.name=ui-shots -c user.email=ui-shots@users.noreply.github.com commit -qm "Android UI shots of $SHA"
-          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" HEAD:refs/heads/ui-shots-android
+          # the token goes in a header, never in the remote address or the git config on disk
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" push -f "https://github.com/${REPO}.git" HEAD:refs/heads/ui-shots-android

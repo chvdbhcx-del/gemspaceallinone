@@ -1,6 +1,8 @@
 package app.gemspace.allinone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StoreTest {
@@ -38,5 +40,62 @@ class StoreTest {
         assertEquals("ПО", Store.initials("Продажи Опт"))
         assertEquals("S", Store.initials("Sales"))
         assertEquals("?", Store.initials("  "))
+    }
+
+    @Test
+    fun brokenAccountLosesOnlyItself() {
+        val raw = """{"accounts":[{"id":"a1","name":"Продажи","color":-16776961,"pinned":true},{"id":"a2","name":"Сломан"},
+            {"id":"a3","name":"Опт","color":-65536,"avatar":"https://example.com/x.jpg"},{"id":"a1","name":"Дубль","color":1}],
+            "active":"a3","settings":{"maxAwake":"много","uiScale":125},"labels":[{"id":"l1","name":"Клиенты","color":5}]}"""
+        val s = Store(null)
+        assertFalse(s.load(raw))
+        assertEquals(listOf("a1", "a3"), s.accounts.map { it.id })
+        assertTrue(s.accounts[0].pinned)
+        // an https picture would be fetched past the page: it is dropped
+        assertEquals("", s.accounts[1].avatar)
+        assertEquals("a3", s.active)
+        assertEquals(125, s.settings.uiScale)
+        assertEquals(4, s.settings.maxAwake)
+        assertEquals("Клиенты", s.labels.single().name)
+    }
+
+    @Test
+    fun unreadableStateKeepsDefaults() {
+        val s = Store(null)
+        assertFalse(s.load("{not json"))
+        assertTrue(s.accounts.isEmpty())
+        assertEquals(3, s.meta.statuses.size)
+        val ok = Store(null)
+        assertTrue(ok.load("""{"accounts":[{"id":"a1","name":"Продажи","color":1}],"settings":{"maxAwake":6}}"""))
+        assertEquals(6, ok.settings.maxAwake)
+    }
+
+    @Test
+    fun accountAvatarsAreDataUrlsOnly() {
+        assertEquals("data:image/jpeg;base64,AAAA", cleanAvatar(" data:image/jpeg;base64,AAAA "))
+        assertEquals("", cleanAvatar("https://cdn.gemspace.com/a.jpg"))
+        assertEquals("", cleanAvatar("data:image/svg+xml;base64,AAAA"))
+        assertEquals("", cleanAvatar("data:image/png;base64,<script>"))
+    }
+
+    @Test
+    fun sleepVictimsKeepTheLimit() {
+        // least recently used first; "b" is the open one
+        val awake = listOf("a", "b", "c", "d", "e")
+        assertEquals(listOf("a", "c"), sleepVictims(awake, 3) { it == "b" })
+        assertEquals(emptyList<String>(), sleepVictims(awake, 5) { false })
+        // the kept ones count towards the limit, and are never chosen
+        assertEquals(listOf("c", "d", "e"), sleepVictims(awake, 2) { it == "a" || it == "b" })
+        assertEquals(listOf("a", "c", "d", "e"), sleepVictims(awake, 0) { it == "b" })
+    }
+
+    @Test
+    fun inkReadsOnItsFill() {
+        assertEquals(INK_DARK, inkOn(0xFFFFA726.toInt())) // orange
+        assertEquals(INK_DARK, inkOn(0xFF66BB6A.toInt())) // green
+        assertEquals(INK_WHITE, inkOn(0xFF7E57C2.toInt())) // violet
+        assertEquals(INK_WHITE, inkOn(0xFFD32F2F.toInt())) // accentFill
+        assertEquals(INK_WHITE, inkOn(0xFF000000.toInt()))
+        assertEquals(INK_DARK, inkOn(0xFFFFFFFF.toInt()))
     }
 }

@@ -199,6 +199,9 @@ pub fn due(reminders: &BTreeMap<String, i64>, told: &BTreeMap<String, i64>, now:
 
 /// A change made in Gem Space's own menus (shared/crm.js): the status, reminder or note of one chat of the
 /// page's account, or the statuses or templates. `get` is a page that has just loaded and asks for them.
+/// Statuses and templates from a page are only added or changed, never deleted (a page with an old copy
+/// must not take away what the rail added); the ban-risk warning is read only in the rail or a dialog of
+/// Hovi Space, so a page's `warned` is not taken (unknown fields are ignored).
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct MetaEdit {
@@ -211,8 +214,6 @@ pub struct MetaEdit {
     pub templates: Option<Vec<Template>>,
     /// one forwarded message went out (shared/forward.js): counts toward the account's daily and hourly limits
     pub sent: bool,
-    /// the user has read the ban-risk warning in the forward dialog
-    pub warned: bool,
     /// a forward is running in this page (true) or is over (false): the account must not be put to sleep
     pub busy: Option<bool>,
 }
@@ -244,8 +245,12 @@ impl ChatMeta {
                 }
             }
         }
-        if let Some(statuses) = &e.statuses {
-            self.statuses = statuses.clone();
+        // added or renamed by id, never deleted (see MetaEdit)
+        for s in e.statuses.iter().flatten() {
+            match self.statuses.iter_mut().find(|x| x.id == s.id) {
+                Some(x) => *x = s.clone(),
+                None => self.statuses.push(s.clone()),
+            }
         }
         self.clean()
     }
@@ -293,6 +298,18 @@ mod tests {
         let v = page_meta(&m, &[], "a1");
         assert!(v["notes"].get("Ирина").is_none() && v["reminders"].get("Ирина").is_none() && v["status"].get("Ирина").is_none());
         assert!(e(r#"{"get":true}"#).get);
+    }
+
+    #[test]
+    fn a_page_adds_and_renames_statuses_but_never_deletes_them() {
+        let m = ChatMeta { statuses: default_statuses(), ..Default::default() };
+        let e = |s: &str| -> MetaEdit { serde_json::from_str(s).unwrap() };
+        let m = m.apply("a1", &e(r##"{"statuses":[{"id":"s-open","name":"В работе","color":"#3aa0ff"},{"id":"s-vip","name":"VIP","color":"#00ff00"}]}"##));
+        assert_eq!(m.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["В работе", "Ждёт клиента", "Готово", "VIP"]);
+        let m = m.apply("a1", &e(r#"{"statuses":[]}"#));
+        assert_eq!(m.statuses.len(), 4);
+        // a page's "warned" is not a field of the edit: ignored
+        assert!(!e(r#"{"warned":true,"sent":true}"#).get);
     }
 
     #[test]
