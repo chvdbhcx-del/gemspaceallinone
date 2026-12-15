@@ -2375,14 +2375,12 @@ async fn acc_page(app: AppHandle, webview: Webview, path: String) {
     let st = app.state::<AppState>();
     let retry = {
         let mut live = st.live.lock().unwrap();
-        match live.leaving.get_mut(&id) {
-            Some(tries) if *tries == 0 && !live.relocating.contains(&id) => {
-                *tries = 1;
-                live.relocating.insert(id.clone());
-                true
-            }
-            _ => false,
+        let first = live.leaving.get(&id) == Some(&0) && !live.relocating.contains(&id);
+        if first {
+            live.leaving.insert(id.clone(), 1);
+            live.relocating.insert(id.clone());
         }
+        first
     };
     if retry {
         recopy_sign_in(&app, &id);
