@@ -226,6 +226,21 @@ fn sleepable(store: &Store, live: &Live, id: &str) -> bool {
     store.active.as_deref() != Some(id) && !store.accounts.iter().any(|a| a.id == id && a.pinned) && !keeps_awake(live, id)
 }
 
+/// The account's page went away (put to sleep, removed, reloaded, signed out by a reload) while broadcast
+/// messages of it waited for its answer: they are answered at once with GONE instead of after a minute of
+/// silence. The page may have handed a message to Gem Space just before, so broadcast_send counts it toward
+/// the limits; the rail skips the chat and, if it happens again, the account's other chats (broadcast.js).
+fn page_gone(live: &mut Live, id: &str) {
+    let tokens: Vec<String> = live.waiters.iter().filter(|(_, (a, _))| a == id).map(|(t, _)| t.clone()).collect();
+    for t in tokens {
+        if let Some((_, tx)) = live.waiters.remove(&t) {
+            let _ = tx.send((false, GONE.into()));
+        }
+    }
+}
+
+const GONE: &str = "GONE: Аккаунт закрылся или вышел во время отправки, сообщение могло уйти";
+
 /// Held while deciding to wake an account or put it to sleep and doing it (switching, the patrol, the memory
 /// guard, the sleep limit), so none of them closes an account another one has just opened. Taken before the
 /// store and live locks and never while holding them; never on the main thread (creating a webview waits for it).
@@ -614,6 +629,11 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
                 if finished && gem {
                     live.loaded.insert(id_load.clone());
                 } else if !finished {
+                    // a loaded page that starts again (reload, sign-out) drops what it was sending; a page just
+                    // woken for a broadcast message is not loaded yet, so its message still waits
+                    if live.loaded.contains(&id_load) {
+                        page_gone(&mut live, &id_load);
+                    }
                     // a new page: no forward runs in it yet, and its chat list is still to come
                     live.loaded.remove(&id_load);
                     live.chats_seen.remove(&id_load);
@@ -1134,6 +1154,7 @@ fn sleep(app: &AppHandle, id: &str) {
     live.busy.remove(id);
     live.chats_seen.remove(id);
     live.off_gem.remove(id);
+    page_gone(&mut live, id);
     // what it showed when it fell asleep: the patrol announces only what came after
     let n = live.unread.get(id).copied().unwrap_or(0);
     live.patrol_seen.insert(id.to_string(), (std::time::Instant::now(), n));
@@ -1483,11 +1504,15 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     if hour_wait_of(&app, &account) > 0 {
         return Err(format!("Не больше {} сообщений в час с аккаунта", store::BC_HOUR_MAX));
     }
-    let (mut reserved, rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
+    let (mut reserved, mut rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
     wake_hidden(&app, &account)?;
     // Gem Space's stores are filled once the page has shown its chat list
     wait_loaded(&app, &account, true).await?;
     let wv = loaded_page(&app, &account)?;
+    // the page went away and came back while it loaded: nothing was sent yet, the message waits anew
+    if rx.try_recv() != Err(tokio::sync::oneshot::error::TryRecvError::Empty) {
+        rx = reserved.renew();
+    }
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
     let (jn, jt) = (q(&name), q(&text));
     let jk = q(&reserved.token);
@@ -1507,10 +1532,13 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
         if covered {
             return Err("E_VIEW: этот аккаунт отправляет только на экране, закройте окно Hovi Space".into());
         }
-        let rx = reserved.renew();
+        let mut rx = reserved.renew();
         switch_to(&app, &account)?;
         wait_loaded(&app, &account, false).await?;
         let wv = loaded_page(&app, &account)?;
+        if rx.try_recv() != Err(tokio::sync::oneshot::error::TryRecvError::Empty) {
+            rx = reserved.renew();
+        }
         let panel = app.state::<AppState>().live.lock().unwrap().panel;
         let jk = q(&reserved.token);
         let _ = wv.eval(format!(
@@ -1529,8 +1557,9 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
             Ok(n)
         }
         Ok(Ok((false, error))) => {
-            // Gem Space did not confirm it in time: it may still have gone out, so it counts toward the limits
-            if error.starts_with("TIMEOUT") {
+            // Gem Space did not confirm it in time, or the page went away meanwhile: it may still have gone
+            // out, so it counts toward the limits
+            if error.starts_with("TIMEOUT") || error.starts_with("GONE") {
                 count_sent(&app, &account);
                 save(&app);
                 publish(&app);
@@ -2685,6 +2714,23 @@ mod tests {
             live.busy.insert("c".into(), long_ago);
             assert!(sleepable(&store, &live, "c"));
         }
+    }
+
+    #[test]
+    fn a_page_that_goes_away_answers_its_messages_at_once() {
+        let mut live = Live::default();
+        let (tx1, mut rx1) = tokio::sync::oneshot::channel();
+        let (tx2, mut rx2) = tokio::sync::oneshot::channel();
+        live.waiters.insert("t1".into(), ("a".into(), tx1));
+        live.waiters.insert("t2".into(), ("b".into(), tx2));
+        page_gone(&mut live, "a");
+        let (ok, error) = rx1.try_recv().expect("answered");
+        assert!(!ok && error.starts_with("GONE"), "{error}");
+        // not counted as a server refusal or a timeout by the rail: it skips the chat (broadcast.js)
+        assert!(!error.starts_with("E_") && !error.starts_with("TIMEOUT"));
+        // the other account's message still waits, and its account still may not sleep
+        assert_eq!(rx2.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty));
+        assert!(keeps_awake(&live, "b") && !keeps_awake(&live, "a"));
     }
 
     /// Every command is listed everywhere Tauri needs it (a missing one is silently denied, v0.1.106-0.1.119),

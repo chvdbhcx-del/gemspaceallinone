@@ -24,6 +24,9 @@ const RECORDER = `(() => {
   window.__emit = (n, payload) => (listeners[n] || []).forEach((cb) => cb({ payload }));
   t.core.invoke = (cmd, args) => {
     window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
+    // a step may answer some commands itself (window.__answer returns a promise, or nothing to pass on)
+    const own = window.__answer && window.__answer(cmd, args);
+    if (own) return own;
     if (cmd === 'set_settings') return orig('get_state').then((s) => { s.settings = args.settings; setTimeout(() => window.__push(), 0); return null; });
     return orig(cmd, args);
   };
@@ -132,6 +135,34 @@ async function main() {
     assert.ok(rr.length > 0, 'rail_resize not sent');
     const last = rr[rr.length - 1];
     assert.ok(last.done === true && last.width > g.x, 'last rail_resize is not the final one: ' + JSON.stringify(last));
+  });
+
+  await step('a broadcast goes on when one account signs out, sleeps or is removed', async () => {
+    const res = await p.evaluate(async () => {
+      const sent = [];
+      // a1 goes away while its first message is on the way (lib.rs GONE), then its chat list is gone;
+      // 'zz' was removed after the broadcast started; a2 sends fine
+      window.__answer = (cmd, args) => {
+        if (cmd === 'send_wait') return Promise.resolve(0);
+        if (cmd !== 'broadcast_send') return null;
+        sent.push(args.name);
+        if (args.name === 'X1') return Promise.reject('GONE: Аккаунт закрылся или вышел во время отправки, сообщение могло уйти');
+        if (args.name === 'X2') return Promise.reject('Этого чата нет в списке аккаунта');
+        return Promise.resolve(1);
+      };
+      state.settings.bc_pause_min = 0; state.settings.bc_pause_max = 0; state.settings.bc_limit = 150;
+      const item = (account, name) => ({ account, name, status: 'wait', error: '' });
+      bc = { items: [item('a1', 'X1'), item('a2', 'Y1'), item('a1', 'X2'), item('a1', 'X3'), item('zz', 'Z1'), item('a2', 'Y2')], text: 'Привет', i: 0, stop: false, done: false, open: true };
+      await runBroadcast();
+      window.__answer = null;
+      const r = { sent, stop: bc.stop, reason: bc.reason || '', st: bc.items.map((x) => x.name + ':' + x.status) };
+      bc = null; renderBc();
+      return r;
+    });
+    assert.ok(!res.stop, 'the broadcast stopped: ' + res.reason);
+    assert.deepStrictEqual(res.st, ['X1:skip', 'Y1:ok', 'X2:skip', 'X3:skip', 'Z1:skip', 'Y2:ok']);
+    // the signed-out account's third chat and the removed account's chat are not even tried
+    assert.deepStrictEqual(res.sent, ['X1', 'Y1', 'X2', 'Y2']);
   });
 
   const all = await p.evaluate(() => window.__calls.map((x) => x[0]));
