@@ -52,6 +52,19 @@ fun hourWait(times: List<Long>, now: Long, max: Int = BC_HOUR_MAX): Long {
     return (recent[recent.size - max] + 3_600_000L - now).coerceAtLeast(1)
 }
 
+/** The broadcast message's page went away while sending (put to sleep, removed, reloaded or signed out): it may
+ *  have gone out, so it counts toward the limits. The same words as Windows (lib.rs GONE). */
+const val BC_GONE = "GONE: Аккаунт закрылся или вышел во время отправки, сообщение могло уйти"
+/** From this many such answers of one account on, its other chats of the broadcast are skipped. */
+const val BC_DOWN_AFTER = 2
+
+/** The account, not the chat, is the trouble (signed out of Gem Space, removed, closed while sending, its page did
+ *  not load or answer): the chat is skipped and is not one of the "three errors in a row", so one account going
+ *  away does not stop the broadcast for the others. The same list as the Windows rail (broadcast.js). */
+fun bcAccountTrouble(error: String): Boolean =
+    error.startsWith("GONE") || listOf("Этого чата нет в списке аккаунта", "Чат не найден в списке", "Аккаунт не загружен",
+        "не на Gem Space", "не загрузилась", "Страница не ответила", "Аккаунт удалён").any { error.contains(it) }
+
 /** What a page may set as its account's picture: a JPEG/PNG/WebP data URL up to 60 KB, the same as on Windows
  *  (store.rs); anything else, an https address too (it would be fetched past the page), means no picture. */
 fun cleanAvatar(v: String): String {

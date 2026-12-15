@@ -1789,6 +1789,8 @@ class MainActivity : AppCompatActivity() {
         var sent = 0; var note = ""
         /** tokens the page did not answer in time, and their account: a late "sent" still counts against the limits */
         val late = HashMap<String, String>()
+        /** accounts whose chats failed for the account's own sake (bcAccountTrouble), and how often */
+        val down = HashMap<String, Int>()
     }
     private var bc: Bc? = null
     private val bcHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1989,6 +1991,7 @@ class MainActivity : AppCompatActivity() {
         if (run.stop || run.i >= run.items.size) { bcFinish(run); return }
         val it = run.items[run.i]
         if (store.find(it.account) == null) { bcSkip(run, it, "Аккаунт удалён"); return }
+        if ((run.down[it.account] ?: 0) >= BC_DOWN_AFTER) { bcSkip(run, it, "Аккаунт недоступен: вышел из Gem Space, удалён или закрыт"); return }
         if (chats[it.account]?.any { c -> c.name == it.name } != true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
         if (store.sentToday(it.account) >= store.settings.bcLimit) { bcSkip(run, it, "Дневной лимит аккаунта"); return }
         // the account's hourly limit, broadcasts and forwards together
@@ -2065,12 +2068,17 @@ class MainActivity : AppCompatActivity() {
         val dup = !ok && isDup(error)
         // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
         // the run stops at once, as the forward does (shared/forward.js)
-        val refused = !ok && !skip && !dup && Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(error)
+        // the account went away (signed out, removed, put to sleep...): skipped, the other accounts go on
+        val gone = !ok && !dup && bcAccountTrouble(error)
+        if (gone) run.down[account] = (run.down[account] ?: 0) + 1
+        val refused = !ok && !skip && !dup && !gone && Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(error)
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             countSent(account)
-        } else if (skip || dup) {
-            it.status = "skip"; it.error = (if (dup) dupText(error) else error).take(200)
+        } else if (skip || dup || gone) {
+            it.status = "skip"; it.error = (if (dup) dupText(error) else error.removePrefix("GONE: ")).take(200)
+            // it may have gone out before the page went away
+            if (error.startsWith("GONE")) countSent(account)
         } else if (refused) {
             it.status = "err"; it.error = error.replace(Regex("^[A-Z0-9_]+:\\s*"), "").take(200)
             if (error.startsWith("TIMEOUT")) countSent(account)
@@ -2083,7 +2091,7 @@ class MainActivity : AppCompatActivity() {
         if (run.stop || run.i >= run.items.size) { bcFinish(run); return }
         val s = store.settings
         // a page that did not answer may still have sent it: the usual pause then too
-        var ms = if (ok || (skip && run.late.containsKey(token))) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
+        var ms = if (ok || (skip && run.late.containsKey(token)) || error.startsWith("GONE")) ((s.bcPauseMin + Math.random() * (s.bcPauseMax - s.bcPauseMin)) * 1000).toLong() else 3000L
         // a longer break after every few messages, as a person would take
         if (ok && run.sent % BC_BREAK_EVERY == 0) {
             ms += ((BC_BREAK_MIN + Math.random() * (BC_BREAK_MAX - BC_BREAK_MIN)) * 1000).toLong()
@@ -2959,6 +2967,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                // a loaded page that starts again drops the broadcast message it was sending
+                if (id in pageReady) bcPageGone(id)
                 pageReady -= id
                 chatsSeen -= id
                 // a new page has no forward running (C4)
@@ -3206,7 +3216,16 @@ class MainActivity : AppCompatActivity() {
         onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
+    /** The page of the account whose broadcast message is in flight went away (put to sleep, removed, reloaded or
+     *  signed out): answered at once instead of after a minute of silence, as on Windows (lib.rs page_gone). */
+    private fun bcPageGone(id: String) {
+        val run = bc ?: return
+        if (run.done || run.token.isEmpty() || run.items.getOrNull(run.i)?.account != id) return
+        bcResult(id, run.token, false, BC_GONE)
+    }
+
     private fun sleep(id: String) {
+        bcPageGone(id)
         pageReady -= id
         chatsSeen -= id
         loadingPages -= id

@@ -23,6 +23,15 @@ const bcKey = (account, name) => account + '|' + name;
 const bcSplit = (key) => { const i = key.indexOf('|'); return { account: key.slice(0, i), name: key.slice(i + 1) }; };
 const bcRunning = () => !!(bc && !bc.done);
 
+// The account, not the chat, is the trouble: it was removed, signed out of Gem Space (its chat list is gone),
+// put to sleep, reloaded or closed while sending (lib.rs GONE), or its page did not load. Such a chat is
+// skipped and is not one of the "three errors in a row": one account going away must not stop the broadcast
+// for the others. From the second such answer of an account on, its other chats are skipped without trying.
+const BC_ACCOUNT_DOWN = /^GONE\b|Этого чата нет в списке аккаунта|Чат не найден в списке|нет такого аккаунта|Аккаунт не загружен|не на Gem Space|не загрузилась|Страница не ответила/;
+const BC_DOWN_AFTER = 2;
+const bcDownText = 'Аккаунт недоступен: вышел из Gem Space, удалён или закрыт';
+function bcAccountTrouble(msg) { return BC_ACCOUNT_DOWN.test(msg); }
+
 // every chat the account pages list now, newest first (the same rows as "Все чаты")
 function bcChats() {
   const rows = [];
@@ -181,6 +190,7 @@ const bcSleep = (run, ms) => new Promise((resolve) => {
 async function runBroadcast() {
   const run = bc;
   let fails = 0, sent = 0;
+  const down = new Map(); // account -> how many of its chats failed for the account's own sake (BC_ACCOUNT_DOWN)
   for (; run.i < run.items.length && !run.stop; run.i++) {
     const it = run.items[run.i];
     // a page that cannot send in the background shows its account and types (lib.rs "E_VIEW"): the rail's own
@@ -191,6 +201,8 @@ async function runBroadcast() {
       run.paused = false; renderBc();
     }
     if (run.stop) break;
+    if (!state.accounts.some((a) => a.id === it.account)) { it.status = 'skip'; it.error = 'Аккаунт удалён'; renderBc(); continue; }
+    if ((down.get(it.account) || 0) >= BC_DOWN_AFTER) { it.status = 'skip'; it.error = bcDownText; renderBc(); continue; }
     if (((state.sent_today || {})[it.account] || 0) >= state.settings.bc_limit) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; renderBc(); continue; }
     // the account's hourly limit (Rust counts broadcasts and forwards together)
     let wait = 0;
@@ -216,7 +228,12 @@ async function runBroadcast() {
       }
       // two chats with this name (shared/chats.js E_DUP) or a page that did not load in time: this chat is
       // skipped, it says nothing about the next ones
-      if (/E_DUP|Два чата с именем|не загрузилась/.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^\s*E_DUP\s*[:\-—]?\s*/, ''); }
+      if (/E_DUP|Два чата с именем/.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^\s*E_DUP\s*[:\-—]?\s*/, ''); }
+      // the account went away (signed out, removed, put to sleep...): skipped, the others go on
+      else if (bcAccountTrouble(msg)) {
+        it.status = 'skip'; it.error = msg.replace(/^GONE:\s*/, '');
+        down.set(it.account, (down.get(it.account) || 0) + 1);
+      }
       // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
       // stopped at once, as the forward does (shared/forward.js)
       else if (/^(E_[A-Z0-9_]+|TIMEOUT)\b/.test(msg)) {
@@ -230,7 +247,9 @@ async function runBroadcast() {
     renderBc();
     if (run.stop || run.i === run.items.length - 1) break;
     const min = state.settings.bc_pause_min, max = state.settings.bc_pause_max;
-    let ms = it.status === 'ok' ? (min + Math.random() * (max - min)) * 1000 : 3000;
+    // a message that may have gone out (the page went away or did not answer) gets the usual pause too
+    const mayHaveGone = it.status === 'ok' || /^(Аккаунт закрылся|Страница не ответила)/.test(it.error);
+    let ms = mayHaveGone ? (min + Math.random() * (max - min)) * 1000 : 3000;
     // a longer break after every few messages, as a person would take
     if (it.status === 'ok' && sent % BC_EVERY === 0) { ms += (BC_REST_MIN + Math.random() * (BC_REST_MAX - BC_REST_MIN)) * 1000; run.note = `перерыв после ${sent} сообщений`; }
     run.nextAt = Date.now() + ms;

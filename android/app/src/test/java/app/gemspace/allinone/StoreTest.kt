@@ -18,6 +18,17 @@ class StoreTest {
     }
 
     @Test
+    fun anAccountGoingAwaySkipsOnlyItsChats() {
+        // signed out (Gem Space's stores lost the chat), closed or reloaded while sending, page never loaded
+        listOf(BC_GONE, "Чат не найден в списке", "Страница аккаунта не загрузилась", "Страница не ответила", "Аккаунт не загружен")
+            .forEach { assertTrue(it, bcAccountTrouble(it)) }
+        // a server refusal or an unconfirmed message still stops the run; GONE is neither
+        listOf("E_MESSAGE_FILTER_TRIGGERED: спам", "TIMEOUT: Gem Space не подтвердил", "Нельзя писать в этот чат")
+            .forEach { assertFalse(it, bcAccountTrouble(it)) }
+        assertFalse(Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(BC_GONE))
+    }
+
+    @Test
     fun broadcastLimitsAreClamped() {
         val s = Settings(bcLimit = 1000, bcPauseMin = 5, bcPauseMax = 1)
         s.clampBroadcast()
