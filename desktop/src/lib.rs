@@ -135,6 +135,12 @@ pub(crate) struct Live {
     /// accounts just moved into the shared browser with a copy of their sign-in, until their page shows
     /// whether it is still signed in (acc_chats: yes, acc_page on the sign-in page: no)
     migrating: HashSet<String>,
+    /// accounts that left the shared browser for one of their own (a proxy was set), whose old profile there
+    /// is kept until their page shows them signed in (acc_chats), and how often their sign-in was copied again
+    /// after the page asked to sign in (acc_page, at most once)
+    leaving: HashMap<String, u8>,
+    /// accounts whose sign-in is being copied again: not opened meanwhile (create_account_webview)
+    relocating: HashSet<String>,
     /// sleeping accounts woken for a short visit by the patrol: account -> when, and whether its chat list came
     patrol: HashMap<String, (std::time::Instant, bool)>,
     /// when the patrol last visited each account (or it fell asleep), and the unread count it had then
@@ -556,6 +562,9 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
     // since the proxy is set for a whole browser
     if account.shared && !account.wants_shared() {
         return Err(tauri::Error::Io(std::io::Error::other("Перезапустите Hovi Space, чтобы аккаунт открылся со своим прокси")));
+    }
+    if app.state::<AppState>().live.lock().unwrap().relocating.contains(&account.id) {
+        return Err(tauri::Error::Io(std::io::Error::other("Вход аккаунта переносится, подождите несколько секунд")));
     }
     let dir = if account.shared { store::shared_dir(app)? } else { store::account_dir(app, &account.id)? };
     tauri_runtime_wry::set_webview_profile(&label_of(&account.id), account.shared.then(|| store::profile_name(&account.id)).as_deref());
@@ -2276,6 +2285,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
     let mut rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
     let pictures = take_avatars(&mut rows);
     let mut moved_ok = false;
+    let mut left_ok = false;
     let changed = {
         let st = app.state::<AppState>();
         let known = st.store.lock().unwrap().accounts.iter().any(|a| a.id == id);
@@ -2283,6 +2293,9 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
         live.chats_seen.insert(id.clone());
         if !rows.is_empty() && live.migrating.remove(&id) {
             moved_ok = true;
+        }
+        if !rows.is_empty() && live.leaving.remove(&id).is_some() {
+            left_ok = true;
         }
         if let Some(visit) = live.patrol.get_mut(&id) {
             visit.1 |= !rows.is_empty();
@@ -2302,6 +2315,20 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
             let mut store = st.store.lock().unwrap();
             if !store.legacy_cleanup.contains(&id) {
                 store.legacy_cleanup.push(id.clone());
+            }
+        }
+        save(&app);
+        let app2 = app.clone();
+        std::thread::spawn(move || store::purge_deleted(&app2));
+    }
+    if left_ok {
+        // its sign-in came along to its own browser (a proxy was set): the copy in the shared browser can go
+        diag(&app, &id, "own browser: still signed in, the shared browser's copy is deleted");
+        {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            if !store.profile_cleanup.contains(&id) {
+                store.profile_cleanup.push(id.clone());
             }
         }
         save(&app);
@@ -2346,6 +2373,21 @@ async fn acc_page(app: AppHandle, webview: Webview, path: String) {
         return;
     }
     let st = app.state::<AppState>();
+    let retry = {
+        let mut live = st.live.lock().unwrap();
+        match live.leaving.get_mut(&id) {
+            Some(tries) if *tries == 0 && !live.relocating.contains(&id) => {
+                *tries = 1;
+                live.relocating.insert(id.clone());
+                true
+            }
+            _ => false,
+        }
+    };
+    if retry {
+        recopy_sign_in(&app, &id);
+        return;
+    }
     if !st.live.lock().unwrap().migrating.remove(&id) {
         return;
     }
@@ -2370,6 +2412,39 @@ async fn acc_page(app: AppHandle, webview: Webview, path: String) {
     } else {
         publish(&app);
     }
+}
+
+/// An account that just left the shared browser for one of its own (a proxy was set) shows Gem Space's sign-in
+/// page: its copied sign-in may have been read before the last run's browser had written it all. Its page
+/// closes, its own browser ends, and the profile is copied once more from the shared browser, where it was
+/// kept; then the account opens again. The caller marked it in `relocating` (no page meanwhile).
+fn recopy_sign_in(app: &AppHandle, id: &str) {
+    diag(app, id, "own browser asks to sign in: the sign-in is copied once more");
+    {
+        let _life = lifecycle(app);
+        sleep(app, id);
+    }
+    publish(app);
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let released = store::own_browser_data(&app, &id).map(|d| store::wait_released(&d, std::time::Duration::from_secs(15)));
+        let line = match released {
+            Ok(true) => match store::copy_out(&app, &id) {
+                Ok(line) => format!("copied again ({line})"),
+                Err(e) => format!("could not copy again: {e}"),
+            },
+            _ => "could not copy again: its browser did not close".into(),
+        };
+        diag(&app, &id, &line);
+        let st = app.state::<AppState>();
+        st.live.lock().unwrap().relocating.remove(&id);
+        let active = st.store.lock().unwrap().active.clone();
+        if active.as_deref() == Some(id.as_str()) {
+            let _ = switch_to(&app, &id);
+        } else {
+            publish(&app);
+        }
+    });
 }
 
 /// Lines of the sign-in report from a page that is not signed in yet (inject.js).
@@ -2492,11 +2567,31 @@ pub fn run() {
                 diag(&handle, "app", "the state file could not be read: nothing is saved until the next start");
             }
             store::purge_deleted(&handle);
-            let (moved, moves) = store::prepare_profiles(&handle);
-            for (id, line) in moves {
-                diag(&handle, &id, &line);
+            let moves = store::prepare_profiles(&handle);
+            for (id, line) in &moves.log {
+                diag(&handle, id, line);
             }
-            handle.state::<AppState>().live.lock().unwrap().migrating.extend(moved);
+            {
+                // accounts with a proxy whose old profile in the shared browser is still kept: it goes once the
+                // page shows them signed in; only those that moved just now get their sign-in copied again
+                let ids: Vec<String> = handle
+                    .state::<AppState>()
+                    .store
+                    .lock()
+                    .unwrap()
+                    .accounts
+                    .iter()
+                    .filter(|a| !a.shared && store::has_shared_profile(&handle, &a.id))
+                    .map(|a| a.id.clone())
+                    .collect();
+                let st = handle.state::<AppState>();
+                let mut live = st.live.lock().unwrap();
+                live.migrating.extend(moves.into_shared);
+                for id in ids {
+                    let tries = if moves.out_of_shared.contains(&id) { 0 } else { 1 };
+                    live.leaving.insert(id, tries);
+                }
+            }
             update::start_checks(handle.clone());
             // reminders of chats: checked every 15 seconds while Hovi Space runs, and at once after a start
             let app_remind = handle.clone();

@@ -288,9 +288,9 @@
   if (signedIn) window.__gemspaceInstall();
   else startDiag();
 
-  // An account just moved to Hovi Space's shared browser carries a copy of its sign-in; if the page asks to
-  // sign in anyway, Hovi Space puts the account back into its own browser, where the sign-in still is. Only
-  // the address's path is told, and only while it is Gem Space's sign-in page.
+  // An account just moved between Hovi Space's shared browser and one of its own carries a copy of its
+  // sign-in; if the page asks to sign in anyway, Hovi Space copies it again or puts the account back where the
+  // sign-in still is. Only the address's path is told, and only while it is Gem Space's sign-in page.
   [8000, 20000, 40000].forEach(function (ms) {
     setTimeout(function () {
       if (/^\/login/.test(location.pathname)) invoke('acc_page', { path: location.pathname });
