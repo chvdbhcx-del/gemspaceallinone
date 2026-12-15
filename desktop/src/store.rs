@@ -295,16 +295,96 @@ fn carry_crypt_key(from_local_state: &std::path::Path, to_local_state: &std::pat
     Ok(true)
 }
 
-/// At start, before any account is loaded (so no browser holds their files): moves each account to where it
-/// belongs, see Account::wants_shared. Its sign-in goes along as a copy of its profile; the old folder stays
-/// until the account's page shows it is still signed in (lib.rs, acc_chats), and if the page asks to sign in
-/// instead (acc_page), the account goes back to its own browser, where everything still is. Returns the
-/// accounts that moved into the shared browser with a copied sign-in, and what happened, for the sign-in report.
-pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>) {
+/// Chromium holds a "lockfile" in its data folder (`EBWebView`) while its browser runs, and deletes it when the
+/// browser has ended. After a restart the browser of the last run may still be closing for a few seconds, and
+/// only then has it written the sign-in to disk: a profile copied before that misses it, and Gem Space asks to
+/// sign in again. Waits until no browser holds `data` (at most `max`); false when one still does.
+pub fn wait_released(data: &std::path::Path, max: std::time::Duration) -> bool {
+    let lock = data.join("lockfile");
+    let start = std::time::Instant::now();
+    loop {
+        if !lock.exists() || fs::OpenOptions::new().write(true).open(&lock).is_ok() {
+            return true;
+        }
+        if start.elapsed() >= max {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// Copies an account's profile from the shared browser into a browser of its own, with the shared browser's
+/// cookie key (carry_crypt_key). The profile in the shared browser stays: it is deleted only once the account's
+/// own browser shows it signed in (lib.rs, acc_chats). Returns the line for the sign-in report.
+pub fn copy_out(app: &AppHandle, id: &str) -> Result<String, String> {
+    let (own, shared) = match (own_profile_dir(app, id), profile_dir(app, id)) {
+        (Ok(o), Ok(s)) => (o, s),
+        _ => return Err("no data folder".into()),
+    };
+    let bytes = copy_profile(&shared, &own).map_err(|e| e.to_string())?;
+    // without the shared browser's key the copied cookies are unreadable: signed out
+    let key = match (shared.parent(), own.parent()) {
+        (Some(s), Some(o)) => carry_crypt_key(&s.join("Local State"), &o.join("Local State")),
+        _ => Ok(false),
+    };
+    let key = match key {
+        Ok(true) => "cookie key carried",
+        Ok(false) => "no cookie key to carry",
+        Err(_) => "cookie key not carried",
+    };
+    Ok(format!("{} KB copied, {key}", bytes / 1024))
+}
+
+/// Whether the account's old profile in the shared browser is still there (a move to its own browser that has
+/// not shown a signed-in page yet).
+pub fn has_shared_profile(app: &AppHandle, id: &str) -> bool {
+    profile_dir(app, id).is_ok_and(|d| d.exists())
+}
+
+/// The data folder (`EBWebView`) of an account's own browser.
+pub fn own_browser_data(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
+    Ok(account_dir(app, id)?.join("EBWebView"))
+}
+
+/// What prepare_profiles did: accounts that moved into the shared browser and those that left it (each with a
+/// copy of its sign-in, checked by its page), and lines for the sign-in report.
+#[derive(Default)]
+pub struct Moves {
+    pub into_shared: Vec<String>,
+    pub out_of_shared: Vec<String>,
+    pub log: Vec<(String, String)>,
+}
+
+/// At start, before any account is loaded: moves each account to where it belongs, see Account::wants_shared.
+/// Its sign-in goes along as a copy of its profile, made once the browser of the last run has closed
+/// (wait_released). The old folder stays until the account's page shows it is still signed in (lib.rs,
+/// acc_chats). Into the shared browser: if the page asks to sign in instead (acc_page), the account goes back
+/// to its own browser, where everything still is. Out of it (a proxy was set): the copy is made once more.
+pub fn prepare_profiles(app: &AppHandle) -> Moves {
     let state = app.state::<crate::AppState>();
+    let mut moves = Moves::default();
+    let pending: Vec<Account> = state.store.lock().unwrap().accounts.iter().filter(|a| a.wants_shared() != a.shared).cloned().collect();
+    if pending.is_empty() {
+        return moves;
+    }
+    // the browsers of the last run first close and write everything to disk (at most 20 seconds in all)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for a in &pending {
+        let dir = if a.shared { shared_dir(app).map(|d| d.join("EBWebView")) } else { own_browser_data(app, &a.id) };
+        if let Ok(d) = dir {
+            if !folders.contains(&d) {
+                folders.push(d);
+            }
+        }
+    }
+    for d in &folders {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if !wait_released(d, left) {
+            moves.log.push(("app".into(), format!("a browser of the last run still holds {}", d.display())));
+        }
+    }
     let mut store = state.store.lock().unwrap();
-    let mut moved = Vec::new();
-    let mut log = Vec::new();
     let mut changed = false;
     for i in 0..store.accounts.len() {
         let a = store.accounts[i].clone();
@@ -317,11 +397,11 @@ pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>)
             if own.exists() {
                 match copy_profile(&own, &shared) {
                     Ok(bytes) => {
-                        log.push((a.id.clone(), format!("moved to the shared browser ({} KB copied)", bytes / 1024)));
-                        moved.push(a.id.clone());
+                        moves.log.push((a.id.clone(), format!("moved to the shared browser ({} KB copied)", bytes / 1024)));
+                        moves.into_shared.push(a.id.clone());
                     }
                     Err(e) => {
-                        log.push((a.id.clone(), format!("could not move to the shared browser: {e}")));
+                        moves.log.push((a.id.clone(), format!("could not move to the shared browser: {e}")));
                         continue;
                     }
                 }
@@ -329,29 +409,17 @@ pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>)
             store.accounts[i].shared = true;
         } else {
             if shared.exists() {
-                match copy_profile(&shared, &own) {
-                    Ok(bytes) => {
-                        // without the shared browser's key the copied cookies are unreadable: signed out
-                        let key = match (shared.parent(), own.parent()) {
-                            (Some(s), Some(o)) => carry_crypt_key(&s.join("Local State"), &o.join("Local State")),
-                            _ => Ok(false),
-                        };
-                        let key = match key {
-                            Ok(true) => "cookie key carried",
-                            Ok(false) => "no cookie key to carry",
-                            Err(_) => "cookie key not carried",
-                        };
-                        log.push((a.id.clone(), format!("moved to its own browser ({} KB copied, {key})", bytes / 1024)));
+                match copy_out(app, &a.id) {
+                    Ok(line) => {
+                        moves.log.push((a.id.clone(), format!("moved to its own browser ({line})")));
+                        moves.out_of_shared.push(a.id.clone());
                     }
                     Err(e) => {
                         // the shared profile stays where it is; the account still opens there (without its proxy
                         // it would leave the user's own address, so lib.rs refuses to open it until it moves)
-                        log.push((a.id.clone(), format!("could not move to its own browser: {e}")));
+                        moves.log.push((a.id.clone(), format!("could not move to its own browser: {e}")));
                         continue;
                     }
-                }
-                if !store.profile_cleanup.contains(&a.id) {
-                    store.profile_cleanup.push(a.id.clone());
                 }
             }
             store.accounts[i].shared = false;
@@ -361,7 +429,7 @@ pub fn prepare_profiles(app: &AppHandle) -> (Vec<String>, Vec<(String, String)>)
     if changed {
         let _ = store.save(app);
     }
-    (moved, log)
+    moves
 }
 
 impl Store {
@@ -883,6 +951,18 @@ mod tests {
         assert!(a.wants_shared());
         a.own_browser = true;
         assert!(!a.wants_shared());
+    }
+
+    #[test]
+    fn a_closed_browser_releases_its_folder() {
+        let root = std::env::temp_dir().join(format!("hovi-lock-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        // no browser ran there, or it ended and its lockfile went with it
+        assert!(wait_released(&root, std::time::Duration::ZERO));
+        // a lockfile nobody holds (left behind by a crash) does not keep the move waiting
+        fs::write(root.join("lockfile"), b"").unwrap();
+        assert!(wait_released(&root, std::time::Duration::ZERO));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
