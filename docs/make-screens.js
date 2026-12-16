@@ -42,7 +42,11 @@ async function shot(browser, key, file, opts, page, before) {
     await p.fill('#f-proxy', 'socks5://185.10.20.30:1080'); await p.locator('#f-name').focus();
     await p.waitForTimeout(700);
   });
-  await shot(b, 'd3', 'desktop-menu', D, 'docs/demo/desktop.html?menu');
+  await shot(b, 'd3', 'desktop-menu', D, 'docs/demo/desktop.html?menu', async (p) => {
+    await p.waitForTimeout(300);
+    await p.frameLocator('#rail').locator('[data-id="a1"]').first().dispatchEvent('contextmenu'); // the rail builds the menu
+    await p.waitForSelector('#menu div');
+  });
   await shot(b, 'd4', 'desktop-notify', D, 'docs/demo/desktop.html?toast');
   await shot(b, 'd5', 'desktop-settings', D, rail, async (p) => { await p.click('#gear'); await p.waitForTimeout(500); await p.evaluate(() => { const o = document.querySelector('#overlay'); o.scrollTop = 260; }); });
   await shot(b, 'd6', 'desktop-feed', D, 'docs/demo/desktop.html?feed');
