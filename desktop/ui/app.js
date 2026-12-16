@@ -954,13 +954,15 @@ const SCALES = [80, 90, 100, 110, 125, 150];
 // how often sleeping accounts are checked: [value, button, hint, {every: minutes between checks of one account,
 // slots: accounts awake for a check at the same time, visit: seconds a check lasts at most}]
 const PACES = [
-  ['rare', 'Редко', 'Почти не нагружает компьютер', { every: 10, slots: 1, visit: 25 }],
-  ['normal', 'Обычно', 'Золотая середина: часто и без лишней нагрузки', { every: 4, slots: 2, visit: 30 }],
-  ['often', 'Часто', 'Быстрее всего, но занимает больше памяти', { every: 2, slots: 4, visit: 40 }],
-  ['custom', 'Свои', 'Свои значения', null],
+  ['auto', 'Авто', 'Подбирается по числу аккаунтов и свободной памяти'],
+  ['custom', 'Свои', 'Свои значения'],
 ];
-const pace = (s) => (PACES.some(([v]) => v === s.patrol_pace) ? s.patrol_pace : 'normal');
-const patrolOf = (s) => (pace(s) === 'custom' ? { every: s.patrol_every || 4, slots: s.patrol_slots || 2, visit: s.patrol_visit || 30 } : PACES.find(([v]) => v === pace(s))[3]);
+// «Авто»: about 15 s a check, a round of the sleeping accounts in ~4 minutes: one awake for a check per 16
+// sleeping accounts, 1 to 4 (the app takes one less while the computer's memory is busy)
+const autoPatrol = (asleep) => ({ every: 4, slots: Math.max(1, Math.min(4, Math.ceil(asleep / 16))), visit: 30 });
+const pace = (s) => (s.patrol_pace === 'custom' ? 'custom' : 'auto');
+const asleepCount = (s) => Math.max(0, state.accounts.length - (s.max_awake || 8));
+const patrolOf = (s) => (pace(s) === 'custom' ? { every: s.patrol_every || 4, slots: s.patrol_slots || 2, visit: s.patrol_visit || 30 } : autoPatrol(asleepCount(s)));
 const paceStep = (id, label, unit, v, min, max) => `<div class="pace-step"><span>${label}</span><span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="${id}" min="${min}" max="${max}" value="${v}"><button type="button" data-d="1" aria-label="Больше">+</button></span><i>${unit}</i></div>`;
 const VIEWS = [['classic', 'Обычный', 'Плитки с именами, поиск по Ctrl+K'], ['list', 'Список', 'Широкий список с поиском и группами'], ['grid', 'Сетка', 'Аватары в два ряда, помещается вдвое больше аккаунтов']];
 const VIEW_PATH = 'M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h8v8h-8zm2 2v4h4v-4z';
@@ -1422,13 +1424,13 @@ async function openOverlay(kind, a) {
     syncFind();
     // «Как часто проверять»: the preset's values, or the user's own under «Свои», and what they cost
     const paceVals = () => {
-      const v = ($('#s-pace .on') || {}).dataset?.v || 'normal';
-      if (v !== 'custom') return PACES.find(([x]) => x === v)[3];
+      const v = ($('#s-pace .on') || {}).dataset?.v || 'auto';
+      if (v !== 'custom') return autoPatrol(Math.max(0, state.accounts.length - clampMax()));
       const n = (id, lo, hi, d) => Math.max(lo, Math.min(hi, parseInt($(id).value, 10) || d));
       return { every: n('#s-pace-every', 1, 60, 4), slots: n('#s-pace-slots', 1, 8, 2), visit: n('#s-pace-visit', 10, 120, 30) };
     };
     const syncPace = () => {
-      const v = ($('#s-pace .on') || {}).dataset?.v || 'normal';
+      const v = ($('#s-pace .on') || {}).dataset?.v || 'auto';
       const p = paceVals();
       $('#s-pace-hint').textContent = PACES.find(([x]) => x === v)[2];
       $('#s-pace-custom').classList.toggle('open', v === 'custom');
@@ -1439,7 +1441,7 @@ async function openOverlay(kind, a) {
       const gb = (p.slots * 0.45).toFixed(1).replace('.', ',') + '\u00a0ГБ';
       const mins = (m) => (m < 1.5 ? 'раз в минуту' : `раз в\u00a0${Math.round(m)}\u00a0мин`);
       $('#s-pace-sum').innerHTML = asleep
-        ? `<b>${asleep} спящих</b> проверяются примерно ${mins(each)}. Проверка берёт до <b>${gb}</b> памяти и останавливается, когда память компьютера занята больше чем на\u00a075%.`
+        ? `<b>${asleep} спящих</b> проверяются примерно ${mins(each)}, по ${p.slots} ${p.slots === 1 ? 'аккаунту' : 'аккаунта'} за раз. Проверка берёт до <b>${gb}</b> памяти и останавливается, когда память компьютера занята больше чем на\u00a075%.`
         : `Сейчас все аккаунты загружены, проверять нечего. Проверка берёт до <b>${gb}</b> памяти.`;
     };
     $('#s-pace-custom').querySelectorAll('.pace-step').forEach((st) => {
