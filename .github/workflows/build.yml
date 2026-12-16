@@ -211,13 +211,16 @@ jobs:
           node-version: '22'
       - name: Playwright
         run: |
-          npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0 mobx@6.5.0
           npx --no-install playwright install --with-deps chromium
       - name: Rail UI
         run: node tests/ui/rail.spec.js
       - name: Page scripts
         if: success() || failure()
         run: node tests/ui/shared.spec.js
+      - name: Chat folders on a MobX model of Gem Space
+        if: success() || failure()
+        run: node tests/ui/folders.spec.js
       - name: Scale bench (60 accounts x 40 chats, report only)
         if: success() || failure()
         continue-on-error: true
