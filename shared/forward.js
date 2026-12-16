@@ -709,6 +709,136 @@
     p.text = body;
     return p;
   }
+  // ---------- group, channel or personal chat, by its name in the list (for «Покинуть группу» / «Удалить чат») ----------
+
+  function kindOf(g) {
+    if (get(g, 'isChannel')) return 'channel';
+    var type = String(get(g, 'type') || '');
+    if (type === 'group.private.single' || get(g, 'isBot') || get(g, 'isSavedMessages')) return 'p2p';
+    return /^group\./.test(type) ? 'group' : '';
+  }
+  function titleOf(g) { return String(get(g, 'title') || get(g, 'avatarTitle') || '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+  var kindTry = 0, kindTries = 0;
+  function stores() {
+    // the chat list asks every second or so: Gem Space's modules are searched at most every 20 s, 15 times
+    if (!ROOT && kindTries < 15 && Date.now() - kindTry > 20000) { kindTry = Date.now(); kindTries++; internals(true); }
+    return !!(ROOT && ROOT.GroupsStore && ROOT.GroupsStore.data);
+  }
+  // name -> kind of every chat Gem Space has loaded; two chats of one name with different kinds: not known
+  var kindCache = { at: 0, map: null };
+  window.__hoviChatKinds = function () {
+    if (!stores()) return null;
+    if (kindCache.map && Date.now() - kindCache.at < 3000) return kindCache.map;
+    var map = Object.create(null);
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'isFake')) return;
+        var n = titleOf(g), k = kindOf(g);
+        if (!n || !k) return;
+        map[n] = map[n] && map[n] !== k ? '?' : k;
+      });
+    } catch (e) {}
+    for (var n in map) if (map[n] === '?') delete map[n];
+    kindCache = { at: Date.now(), map: map };
+    return map;
+  };
+  window.__hoviChatKind = function (name) {
+    var m = window.__hoviChatKinds();
+    return (m && m[String(name || '')]) || '';
+  };
+
+  // ---------- «Покинуть группу» (leave, then the chat is deleted) and «Удалить чат», through Gem Space itself ----------
+  // Gem Space shows its own «Покинуть группу» only in some groups (not to the last member, for one) and never
+  // deletes the chat after it. Its services are found by what their methods are called (webpack names stay).
+  var DEL = /^(delete|remove|hide)(Group|Chat|Dialog|Conversation)$/;
+  var LEAVE = /^(leave|exit|quit)(Group|Chat|Channel)?$/;
+  function methods(re) {
+    var out = [];
+    if (!GD) return out;
+    Object.keys(GD).forEach(function (k) {
+      var svc = null;
+      try { svc = GD[k]; } catch (e) {}
+      if (!svc || typeof svc !== 'object') return;
+      var seen = Object.create(null);
+      for (var o = svc, d = 0; o && o !== Object.prototype && d < 4; o = Object.getPrototypeOf(o), d++) {
+        Object.getOwnPropertyNames(o).forEach(function (m) {
+          if (seen[m] || !re.test(m)) return;
+          seen[m] = 1;
+          var f = null;
+          try { f = svc[m]; } catch (e) {}
+          if (typeof f === 'function') out.push({ svc: svc, where: k + '.' + m, fn: f });
+        });
+      }
+    });
+    return out;
+  }
+  function membersOf(g) {
+    var keys = ['membersCount', 'participantsCount', 'usersCount', 'memberCount', 'membersAmount'];
+    for (var i = 0; i < keys.length; i++) { var v = Number(get(g, keys[i])); if (v >= 0 && isFinite(v) && get(g, keys[i]) != null) return v; }
+    return -1;
+  }
+  function codeOf(e) {
+    var c = e && (e.code || (e.error && (e.error.code || e.error.message)) || e.message);
+    return String(c || e || 'ошибка').slice(0, 160);
+  }
+  // calls each method found until one is accepted by Gem Space; the chat must then leave Gem Space's list
+  // (or show that this account is no longer in it)
+  async function tryAll(list, id, done) {
+    var last = '';
+    for (var i = 0; i < list.length; i++) {
+      try {
+        console.info('Hovi Space: ' + list[i].where);
+        await Promise.resolve(list[i].fn.call(list[i].svc, id));
+      } catch (e) { last = codeOf(e); console.warn('Hovi Space: ' + list[i].where + ' -> ' + last); continue; }
+      if (await until(function () { return done(); }, 6000)) return { ok: true };
+      last = 'Gem Space не подтвердил';
+    }
+    return { ok: false, error: last };
+  }
+  var goneBusy = false;
+  window.__hoviGone = function (name, kind, token) {
+    function answer(ok, error) {
+      try {
+        if (typeof token === 'function') token(ok, error || '');
+        else if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' });
+      } catch (e) {}
+    }
+    name = norm(name);
+    if (goneBusy) return answer(false, 'Подождите, предыдущий чат ещё удаляется');
+    if (!internals(true)) return answer(false, 'Gem Space изменился: выйти отсюда не получилось, сделайте это в меню ⋮ чата');
+    goneBusy = true;
+    (async function () {
+      var list = await until(function () { var l = groupsNamed(name); return l.length && !ROOT.GroupsStore.isLoading ? l : null; }, 15000);
+      if (!list) return answer(false, 'Чат «' + name + '» не найден в Gem Space');
+      if (list.length > 1) return answer(false, 'Два чата с именем «' + name + '»: откройте нужный и удалите в меню ⋮');
+      var g = list[0], id = get(g, 'id'), real = kindOf(g);
+      function gone() {
+        var x = null;
+        try { x = ROOT.GroupsStore.getGroupById(id); } catch (e) {}
+        return !x || get(x, 'isDeleted') || (groupsNamed(name).indexOf(x) < 0);
+      }
+      function out() {
+        var x = null;
+        try { x = ROOT.GroupsStore.getGroupById(id); } catch (e) {}
+        return !x || get(x, 'withoutMe') || get(x, 'isDeleted') || gone();
+      }
+      var dels = methods(DEL), leaves = methods(LEAVE);
+      console.info('Hovi Space: delete ' + dels.map(function (m) { return m.where; }).join(', ') + ' | leave ' + leaves.map(function (m) { return m.where; }).join(', '));
+      var r = { ok: true };
+      if (real !== 'p2p') {
+        r = leaves.length ? await tryAll(leaves, id, out) : { ok: false, error: 'нет выхода из группы' };
+        // the last one in the group (Gem Space hides «Покинуть группу» then): deleting the group touches nobody else
+        if (!r.ok && membersOf(g) >= 0 && membersOf(g) <= 1) r = { ok: true };
+        if (!r.ok) return answer(false, 'Gem Space не дал покинуть «' + name + '»: ' + r.error);
+      }
+      if (!gone()) {
+        r = dels.length ? await tryAll(dels, id, gone) : { ok: false, error: 'нет удаления чата' };
+        if (!r.ok) return answer(false, real === 'p2p' ? 'Gem Space не дал удалить чат: ' + r.error : 'Вы вышли из группы, но чат остался в списке: ' + r.error);
+      }
+      answer(true, '');
+    })().catch(function (e) { answer(false, codeOf(e)); }).then(function () { goneBusy = false; });
+  };
+
   var bgBusy = false;
   window.__hoviSendBg = function (name, body, token) {
     function answer(ok, error) {

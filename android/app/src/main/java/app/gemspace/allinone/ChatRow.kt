@@ -4,7 +4,9 @@ import org.json.JSONObject
 import java.util.Calendar
 
 /** One row of an account's chat list as its page shows it (shared/chats.js). */
-data class ChatRow(val name: String, val time: String, val preview: String, val unread: Int, val avatar: String = "") {
+data class ChatRow(val name: String, val time: String, val preview: String, val unread: Int, val avatar: String = "",
+                   /** "group", "channel" or "p2p" from Gem Space's own chat store (shared/forward.js), "" when not known */
+                   val kind: String = "") {
     /** rough time of the last message ([timeOf]), worked out once when the row arrives, to merge accounts in order */
     val at: Long = timeOf(time)
 
@@ -16,7 +18,8 @@ data class ChatRow(val name: String, val time: String, val preview: String, val 
             val name = o.optString("name").trim().take(80)
             if (name.isEmpty()) return null
             return ChatRow(name, o.optString("time").take(16), o.optString("preview").take(160), o.optInt("unread").coerceIn(0, 99999),
-                o.optString("avatar").takeIf { it.startsWith("data:image/") && it.length <= AVATAR_MAX } ?: "")
+                o.optString("avatar").takeIf { it.startsWith("data:image/") && it.length <= AVATAR_MAX } ?: "",
+                o.optString("kind").takeIf { it == "group" || it == "channel" || it == "p2p" } ?: "")
         }
 
         private val CLOCK = Regex("^(\\d{1,2}):(\\d{2})$")

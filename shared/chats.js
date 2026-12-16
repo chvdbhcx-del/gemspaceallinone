@@ -27,6 +27,9 @@
     var rows = document.querySelectorAll(ROW);
     var out = [];
     var seen = Object.create(null);
+    // group, channel or personal chat, from Gem Space's own chat store (shared/forward.js), for the menu of "Все чаты"
+    var kinds = null;
+    try { kinds = window.__hoviChatKinds ? window.__hoviChatKinds() : null; } catch (e) {}
     for (var i = 0; i < rows.length && out.length < MAX; i++) {
       var row = rows[i];
       var h = row.querySelector('h6');
@@ -56,7 +59,9 @@
       }
       var img = row.querySelector('img');
       var avatar = img && /^(https|blob):/.test(img.src) ? chatAvatar(img.src) : '';
-      out.push({ name: name.slice(0, 80), time: time, preview: preview.slice(0, 160), unread: unread, avatar: avatar, place: placeOf(row) });
+      var c = { name: name.slice(0, 80), time: time, preview: preview.slice(0, 160), unread: unread, avatar: avatar, place: placeOf(row) };
+      if (kinds && kinds[c.name]) c.kind = kinds[c.name];
+      out.push(c);
     }
     out.sort(function (a, b) { return a.place - b.place; });
     return out.map(function (c) { delete c.place; return c; });

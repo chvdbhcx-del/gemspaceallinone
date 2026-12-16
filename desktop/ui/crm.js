@@ -95,6 +95,9 @@ async function chatMenu(account, name) {
   const labelItems = (state.labels || []).map((l) => ({ id: 'l-' + l.id, text: l.name, checked: has.includes(l.id), action: () => toggleLabel(key, l.id) }));
   if (labelItems.length) labelItems.push({ item: 'Separator' });
   labelItems.push({ id: 'new-label', text: 'Новая метка…', action: () => openOverlay('label', { key }) });
+  const kind = (((state.chats || {})[account] || []).find((c) => c.name === name) || {}).kind || '';
+  // not known (the page has not told yet): both, and the page checks which one it is
+  const gone = (kind ? [kind] : ['group', 'p2p']).map((k) => ({ id: 'gone-' + k, text: GONE[k].item, action: () => leaveChat(account, name, k) }));
   const menu = await Menu.new({ items: [
     { id: 'tpl', text: 'Ответить шаблоном', items: tpl },
     { item: 'Separator' },
@@ -102,8 +105,28 @@ async function chatMenu(account, name) {
     { id: 'rm', text: at ? `Напомнить (${remindText(at)})` : 'Напомнить', items: remindItems },
     { id: 'note', text: noteOf(key) ? 'Изменить заметку…' : 'Заметка…', action: () => openOverlay('note', { key, account, name }) },
     { id: 'lb', text: has.length ? `Метки (${has.length})` : 'Метки', items: labelItems },
+    { item: 'Separator' },
+    ...gone,
   ] });
   await menu.popup();
+}
+
+// «Покинуть группу» / «Удалить чат»: asked once more here, then done by the account's page through Gem Space
+// itself (lib.rs chat_leave, shared/forward.js __hoviGone); a left group is deleted from the list at once
+const LEAVE_PATH = 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z';
+const TRASH_PATH = 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM8 9h8v10H8zm7.5-5-1-1h-5l-1 1H5v2h14V4z';
+const GONE = {
+  group: { item: 'Покинуть группу…', title: 'Покинуть группу?', ok: 'Покинуть', icon: LEAVE_PATH,
+    text: 'Вы выйдете из группы, и она сразу удалится из списка чатов этого аккаунта. Вернуться можно будет только по новому приглашению.' },
+  channel: { item: 'Покинуть канал…', title: 'Покинуть канал?', ok: 'Покинуть', icon: LEAVE_PATH,
+    text: 'Вы отпишетесь от канала, и он сразу удалится из списка чатов этого аккаунта.' },
+  p2p: { item: 'Удалить чат…', title: 'Удалить чат?', ok: 'Удалить', icon: TRASH_PATH,
+    text: 'Переписка удалится из списка чатов этого аккаунта.' },
+};
+function leaveChat(account, name, kind) {
+  const g = GONE[kind];
+  openOverlay('confirm', { icon: g.icon, title: `${g.title.slice(0, -1)} «${name}»?`, text: g.text, ok: g.ok,
+    act: () => invoke('chat_leave', { account, name, kind }) });
 }
 
 async function statusMenu(id) {

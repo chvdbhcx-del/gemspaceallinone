@@ -1469,15 +1469,69 @@ class MainActivity : AppCompatActivity() {
             // the first label by name ("Метки: Ждут оплату +1"), not a bare count
             if (labelNames.isNotEmpty()) "Метки: " + labelNames[0] + (if (labelNames.size > 1) " +${labelNames.size - 1}" else "") else "Метки",
         )
-        AlertDialog.Builder(this).setTitle(name).setItems(items) { _, i ->
+        // «Покинуть группу» / «Удалить чат»; a chat whose kind the page has not told yet gets both
+        val kind = chats[a.id]?.firstOrNull { it.name == name }?.kind.orEmpty()
+        val gone = if (kind.isNotEmpty()) listOf(kind) else listOf("group", "p2p")
+        val all = items + gone.map { GONE.getValue(it).item }
+        AlertDialog.Builder(this).setTitle(name).setItems(all) { _, i ->
             when (i) {
                 0 -> pickTemplate(a.id, name)
                 1 -> statusDialog(key)
                 2 -> remindDialog(key, name)
                 3 -> noteDialog(key, name, a)
-                else -> chatLabelsDialog(a, name)
+                4 -> chatLabelsDialog(a, name)
+                else -> leaveChat(a, name, gone[i - items.size])
             }
         }.setNegativeButton("Отмена", null).show()
+    }
+
+    private class Gone(val item: String, val title: String, val ok: String, val text: String)
+    private val GONE = mapOf(
+        "group" to Gone("Покинуть группу", "Покинуть группу", "Покинуть",
+            "Вы выйдете из группы, и она сразу удалится из списка чатов этого аккаунта. Вернуться можно будет только по новому приглашению."),
+        "channel" to Gone("Покинуть канал", "Покинуть канал", "Покинуть",
+            "Вы отпишетесь от канала, и он сразу удалится из списка чатов этого аккаунта."),
+        "p2p" to Gone("Удалить чат", "Удалить чат", "Удалить", "Переписка удалится из списка чатов этого аккаунта."),
+    )
+    private var goneToken = ""
+
+    /** Asked once more, then the account's page leaves the group (if it is one) and deletes the chat through
+     *  Gem Space itself (shared/forward.js, __hoviGone). The answer comes through the bridge ("sent"). */
+    private fun leaveChat(a: Account, name: String, kind: String) {
+        val g = GONE.getValue(kind)
+        AlertDialog.Builder(this).setTitle("${g.title} «$name»?").setMessage(g.text)
+            .setPositiveButton(g.ok) { _, _ ->
+                if (store.find(a.id) == null) return@setPositiveButton
+                switchTo(a.id)
+                var waited = 0
+                bcHandler.post(object : Runnable {
+                    override fun run() {
+                        if (isDestroyed) return
+                        val wv = views[a.id] ?: return
+                        if (a.id !in pageReady) {
+                            if (waited < 30_000) { waited += 500; bcHandler.postDelayed(this, 500) }
+                            else Toast.makeText(this@MainActivity, "Страница аккаунта не загрузилась", Toast.LENGTH_LONG).show()
+                            return
+                        }
+                        val token = store.newId()
+                        goneToken = token
+                        val q = { v: String -> JSONObject.quote(v) }
+                        wv.evaluateJavascript(
+                            "if (window.__hoviGone) window.__hoviGone(${q(name)}, ${q(kind)}, ${q(token)}); " +
+                                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'Страница ещё не загрузилась' });", null)
+                    }
+                })
+            }
+            .setNegativeButton("Отмена", null)
+            .show().getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(ContextCompat.getColor(this, R.color.danger))
+    }
+
+    /** The page's answer for «Покинуть группу» / «Удалить чат» (bridge "sent"); false when the token is not its. */
+    private fun goneResult(token: String, ok: Boolean, error: String): Boolean {
+        if (goneToken.isEmpty() || token != goneToken) return false
+        goneToken = ""
+        Toast.makeText(this, if (ok) "Готово: чат удалён из списка" else error.ifEmpty { "Не получилось" }, Toast.LENGTH_LONG).show()
+        return true
     }
 
     private fun statusDialog(key: String) {
@@ -3087,6 +3141,7 @@ class MainActivity : AppCompatActivity() {
             // the page's code for two chats of that name (C5) may come apart from its words
             val err = o.optString("error").let { if (o.optString("code") == "E_DUP" && !isDup(it)) "E_DUP: $it" else it }
             if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
+            if (goneResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
             bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
             return
         }
