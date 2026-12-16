@@ -2570,9 +2570,9 @@ pub fn run() {
                 diag(&handle, id, line);
             }
             {
-                // accounts with a proxy whose old profile in the shared browser is still kept: it goes once the
-                // page shows them signed in; only those that moved just now get their sign-in copied again
-                let ids: Vec<String> = handle
+                // accounts outside the shared browser whose old profile there is still kept: it goes once the
+                // page shows them signed in
+                let ids: Vec<(String, bool)> = handle
                     .state::<AppState>()
                     .store
                     .lock()
@@ -2580,13 +2580,17 @@ pub fn run() {
                     .accounts
                     .iter()
                     .filter(|a| !a.shared && store::has_shared_profile(&handle, &a.id))
-                    .map(|a| a.id.clone())
+                    .map(|a| (a.id.clone(), a.own_browser))
                     .collect();
                 let st = handle.state::<AppState>();
                 let mut live = st.live.lock().unwrap();
                 live.migrating.extend(moves.into_shared);
-                for id in ids {
-                    let tries = if moves.out_of_shared.contains(&id) { 0 } else { 1 };
+                // up to v0.1.127 the move looked for the profile under the wrong folder name and copied nothing,
+                // so an account given a proxy then may still have its sign-in only in the shared browser: it is
+                // copied again if its own browser asks to sign in. Not for an account whose move into the shared
+                // browser failed (own_browser): its own browser is where its sign-in is.
+                for (id, own_browser) in ids {
+                    let tries = if own_browser && !moves.out_of_shared.contains(&id) { 1 } else { 0 };
                     live.leaving.insert(id, tries);
                 }
             }
