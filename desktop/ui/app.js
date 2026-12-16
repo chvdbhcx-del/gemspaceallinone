@@ -809,40 +809,49 @@ function personalHint() {
   return n && n < state.accounts.length ? `${base}. Сейчас включено у ${n} из ${state.accounts.length}` : base;
 }
 
-// Icons of the account menu: Windows draws the native menu, so each icon is the rail's own SVG path drawn into a
-// small PNG here (16 px at the screen's scale, in Gem Space's menu icon colour for the system theme), kept once made.
-// The icons are the Material ones Gem Space's own menus use (Закрепить чат, Удалить чат...).
-const MENU_PENCIL_PATH = 'M3 17.3V21h3.7L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z';
-const MENU_PIN_PATH = 'M16 9V4h1V2H7v2h1v5l-2 2v2h5.2v7h1.6v-7H18v-2z';
-const MENU_PERSON_PATH = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z';
-const MENU_UP_PATH = 'M12 4 5 11l1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11z';
-const MENU_DOWN_PATH = 'M12 20l7-7-1.4-1.4-4.6 4.6V4h-2v12.2l-4.6-4.6L5 13z';
-const MENU_TRASH_PATH = 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z';
+// Icons of the account menu: Windows draws the native menu, so each icon is drawn here into a small PNG (16 px
+// at the screen's scale, in Gem Space's menu icon colour for the system theme), kept once made. They are Gem Space's
+// own outline icons from its web bundle (2026-12-16: edit 37302, pin 46460, person 90963, people 1562, arrow 88111,
+// trash 1787); reload and sleep, which Gem Space has none of, are drawn in the same 2 px outline.
+const MENU_ICONS = {
+  edit: '<path fill-rule="evenodd" d="M11 21a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2h-9a1 1 0 0 1-1-1M18 4.879c-.297 0-.583.118-.793.328L4.903 17.511l-.529 2.115 2.115-.529L18.793 6.793A1.123 1.123 0 0 0 18 4.879m-2.207-1.086a3.121 3.121 0 0 1 4.414 4.414l-12.5 12.5a1 1 0 0 1-.464.263l-4 1a1 1 0 0 1-1.213-1.213l1-4a1 1 0 0 1 .263-.464z"/>',
+  reload: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.34-5.66"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 4v4.5h-4.5"/>',
+  sleep: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/>',
+  pin: '<path fill-rule="evenodd" d="M21.678 10.778a1 1 0 0 1-1.415 0L14.9 16.142v2.207a1.5 1.5 0 0 1-.439 1.06l-.914.915a1.5 1.5 0 0 1-2.121 0l-3.182-3.182-3.536 3.536a1 1 0 0 1-1.414-1.414l3.535-3.536-3.182-3.182a1.5 1.5 0 0 1 0-2.121l.915-.915a1.5 1.5 0 0 1 1.06-.439h2.207l5.364-5.364a1 1 0 0 1 1.415-1.414l7.07 7.071a1 1 0 0 1 0 1.414m-13.021.293 5.95-5.95 4.242 4.243-5.95 5.95v2.828l-.414.414-7.07-7.07.413-.415z"/>',
+  person: '<path fill-rule="evenodd" d="M4.016 19.432c.125-2.203.98-4.022 2.347-5.315C7.84 12.722 9.845 12 12 12a9 9 0 0 1 1.194.076c1.695.218 3.244.907 4.443 2.04C19.12 15.52 20 17.542 20 20a1 1 0 1 1-2 0c0-1.96-.689-3.439-1.737-4.43a5 5 0 0 0-.417-.355C14.828 14.436 13.498 14 12 14c-1.712 0-3.205.57-4.263 1.57a5 5 0 0 0-.375.394C6.527 16.94 6 18.284 6 20a1 1 0 1 1-2 0 10 10 0 0 1 .016-.568M16.7 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M12.2 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/>',
+  people: '<path fill-rule="evenodd" d="M7.5 12C3.4 12 0 15.4 0 19.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-4.1-3.4-7.5-7.5-7.5m0-1C5 11 3 9 3 6.5S5 2 7.5 2 12 4 12 6.5 10 11 7.5 11m0-7C6.1 4 5 5.1 5 6.5S6.1 9 7.5 9 10 7.9 10 6.5 8.9 4 7.5 4m10 8c-1.9 0-3.5-1.6-3.5-3.5S15.6 5 17.5 5 21 6.6 21 8.5 19.4 12 17.5 12m0-5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5S19 9.3 19 8.5 18.3 7 17.5 7m.4 6c2.9 0 5.4 2 5.9 4.8 0 1.024-.8 1.2-.8 1.2s-1.234.198-1.5-1c-.4-1.8-1.7-3-3.6-3-.326 0-.72.1-1.07.218-.526.177-1.131-.02-1.38-.518-.248-.497-.048-1.106.474-1.297.588-.215 1.301-.403 1.976-.403"/>',
+  up: '<g transform="rotate(90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
+  down: '<g transform="rotate(-90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
+  trash: '<path fill-rule="evenodd" d="M6 6a1 1 0 0 1 1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 1 1 2 0v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V7a1 1 0 0 1 1-1"/><path fill-rule="evenodd" d="M3 6a1 1 0 0 1 1-1h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M11 3a1 1 0 0 0-1 1v1a1 1 0 0 1-2 0V4a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v1a1 1 0 1 1-2 0V4a1 1 0 0 0-1-1z"/>',
+};
 const menuIcons = new Map();
-function menuIcon(path, danger) {
+function menuIcon(name, danger) {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   // Gem Space's own menu colours (its --base-80 icons, --danger-40 for deleting)
   const color = danger ? '#e34646' : dark ? '#b5b3ba' : '#65636b';
   const px = Math.max(16, Math.min(48, Math.round(16 * (window.devicePixelRatio || 1))));
-  const key = `${path}|${color}|${px}`;
+  const key = `${name}|${color}|${px}`;
   if (!menuIcons.has(key)) {
     menuIcons.set(key, new Promise((resolve) => {
       try {
-        const c = document.createElement('canvas');
-        c.width = c.height = px;
-        const g = c.getContext('2d');
-        g.scale(px / 24, px / 24);
-        g.fillStyle = color;
-        g.fill(new Path2D(path));
-        c.toBlob((b) => (b ? b.arrayBuffer().then((x) => resolve(Array.from(new Uint8Array(x)))) : resolve(null)), 'image/png');
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${px}" height="${px}" color="${color}" fill="${color}">${MENU_ICONS[name]}</svg>`;
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = c.height = px;
+          c.getContext('2d').drawImage(img, 0, 0, px, px);
+          c.toBlob((b) => (b ? b.arrayBuffer().then((x) => resolve(Array.from(new Uint8Array(x)))) : resolve(null)), 'image/png');
+        };
+        img.onerror = () => resolve(null);
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
       } catch (e) { resolve(null); }
     }));
   }
   return menuIcons.get(key);
 }
 // a menu item with its icon (none when it could not be drawn); a switch shows its state as a tick on the right
-async function iconItem(o, path, danger) {
-  const icon = await menuIcon(path, danger);
+async function iconItem(o, name, danger) {
+  const icon = await menuIcon(name, danger);
   const text = o.on === undefined ? o.text : o.on ? `${o.text}\t✓` : o.text;
   const item = { id: o.id, text, action: o.action };
   return icon ? { ...item, icon } : item;
@@ -851,33 +860,33 @@ async function iconItem(o, path, danger) {
 async function accountMenu(a, i) {
   const sep = { item: 'Separator' };
   const rows = [
-    [{ id: 'edit', text: 'Изменить…', action: () => openOverlay('edit', a) }, MENU_PENCIL_PATH],
-    [{ id: 'reload', text: 'Перезагрузить', action: () => invoke('reload_account', { id: a.id }).catch(alertErr) }, REFRESH_PATH],
+    [{ id: 'edit', text: 'Изменить…', action: () => openOverlay('edit', a) }, 'edit'],
+    [{ id: 'reload', text: 'Перезагрузить', action: () => invoke('reload_account', { id: a.id }).catch(alertErr) }, 'reload'],
   ];
   if (a.awake && a.id !== state.active) {
-    rows.push([{ id: 'sleep', text: 'Усыпить сейчас', action: () => invoke('sleep_account', { id: a.id }).catch(alertErr) }, MOON_PATH]);
+    rows.push([{ id: 'sleep', text: 'Усыпить сейчас', action: () => invoke('sleep_account', { id: a.id }).catch(alertErr) }, 'sleep']);
   }
   rows.push([{
     id: 'pin', text: 'Не усыплять', on: !!a.pinned,
     action: () => invoke('update_account', { id: a.id, name: a.name, color: a.color, proxy: a.proxy, pinned: !a.pinned }).catch(alertErr),
-  }, MENU_PIN_PATH]);
+  }, 'pin']);
   // «Только личные сообщения»: the red dot, count and notifications of this account leave out groups and channels
   const allPersonal = state.accounts.every((x) => x.personal_only);
   rows.push(sep, [{
     id: 'personal', text: 'Только личные сообщения', on: !!a.personal_only,
     action: () => invoke('set_personal_only', { id: a.id, on: !a.personal_only }).catch(alertErr),
-  }, MENU_PERSON_PATH]);
+  }, 'person']);
   if (state.accounts.length > 1) {
     rows.push([{
       id: 'personal-all', text: allPersonal ? 'Группы и каналы снова у всех аккаунтов' : 'Только личные у всех аккаунтов',
       action: () => invoke('set_personal_only', { id: null, on: !allPersonal }).catch(alertErr),
-    }, CHATS_PATH]);
+    }, 'people']);
   }
   rows.push(sep);
-  if (i > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) }, MENU_UP_PATH]);
-  if (i < state.accounts.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) }, MENU_DOWN_PATH]);
-  rows.push([{ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) }, MENU_TRASH_PATH, true]);
-  if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) }, REFRESH_PATH]);
+  if (i > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) }, 'up']);
+  if (i < state.accounts.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) }, 'down']);
+  rows.push([{ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) }, 'trash', true]);
+  if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) }, 'reload']);
   const items = await Promise.all(rows.map((r) => (r === sep ? sep : iconItem(r[0], r[1], r[2]))));
   const menu = await Menu.new({ items });
   await menu.popup();
