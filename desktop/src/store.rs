@@ -229,9 +229,23 @@ pub fn profile_name(id: &str) -> String {
     format!("acc-{id}")
 }
 
-/// The account's profile folder in the shared browser (WebView2 keeps profile X in <data>/EBWebView/X).
+/// The account's profile folder in the shared browser. WebView2 keeps profile X in <data>/EBWebView/WV2Profile_X
+/// (seen with WebView2 159; the report's "unexpected folder" lines); older runtimes kept it in <data>/EBWebView/X.
+/// The folder that exists wins, else the current runtime's name.
 pub fn profile_dir(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
-    Ok(shared_dir(app)?.join("EBWebView").join(profile_name(id)))
+    let [new, old] = profile_dirs(app, id)?;
+    Ok(if !new.exists() && old.exists() { old } else { new })
+}
+
+/// Both names the account's profile folder in the shared browser may have, see profile_dir.
+fn profile_dirs(app: &AppHandle, id: &str) -> tauri::Result<[PathBuf; 2]> {
+    let base = shared_dir(app)?.join("EBWebView");
+    Ok([base.join(profile_folder(id)), base.join(profile_name(id))])
+}
+
+/// The folder name WebView2 gives the account's profile in the shared browser.
+fn profile_folder(id: &str) -> String {
+    format!("WV2Profile_{}", profile_name(id))
 }
 
 /// The profile of an account's own browser.
@@ -664,10 +678,15 @@ pub fn purge_deleted(app: &AppHandle) {
         Err(_) => true,
     };
     // what was deleted now leaves its list; entries added meanwhile stay
+    // a profile in the shared browser under either of its names (profile_dirs)
+    let gone_profile = |id: &str| match profile_dirs(app, id) {
+        Ok([a, b]) => gone(Ok(a)) & gone(Ok(b)),
+        Err(_) => true,
+    };
     let done_pending: Vec<String> =
-        pending.into_iter().filter(|id| !valid(id) || gone(account_dir(app, id)) & gone(profile_dir(app, id))).collect();
+        pending.into_iter().filter(|id| !valid(id) || gone(account_dir(app, id)) & gone_profile(id)).collect();
     let done_legacy: Vec<String> = legacy.into_iter().filter(|id| !valid(id) || gone(account_dir(app, id))).collect();
-    let done_profiles: Vec<String> = profiles.into_iter().filter(|id| !valid(id) || gone(profile_dir(app, id))).collect();
+    let done_profiles: Vec<String> = profiles.into_iter().filter(|id| !valid(id) || gone_profile(id)).collect();
     let mut store = state.store.lock().unwrap();
     store.pending_delete.retain(|id| !done_pending.contains(id));
     store.legacy_cleanup.retain(|id| !done_legacy.contains(id));
@@ -951,6 +970,11 @@ mod tests {
         assert!(a.wants_shared());
         a.own_browser = true;
         assert!(!a.wants_shared());
+    }
+
+    #[test]
+    fn the_shared_profile_folder_is_named_as_webview2_names_it() {
+        assert_eq!(profile_folder("mx5yrhwe-7"), "WV2Profile_acc-mx5yrhwe-7");
     }
 
     #[test]
