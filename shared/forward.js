@@ -748,52 +748,19 @@
   };
 
   // ---------- «Покинуть группу» (leave, then the chat is deleted) and «Удалить чат», through Gem Space itself ----------
-  // Gem Space shows its own «Покинуть группу» only in some groups (not to the last member, for one) and never
-  // deletes the chat after it. Its services are found by what their methods are called (webpack names stay).
-  var DEL = /^(delete|remove|hide)(Group|Chat|Dialog|Conversation)$/;
-  var LEAVE = /^(leave|exit|quit)(Group|Chat|Channel)?$/;
-  function methods(re) {
-    var out = [];
-    if (!GD) return out;
-    Object.keys(GD).forEach(function (k) {
-      var svc = null;
-      try { svc = GD[k]; } catch (e) {}
-      if (!svc || typeof svc !== 'object') return;
-      var seen = Object.create(null);
-      for (var o = svc, d = 0; o && o !== Object.prototype && d < 4; o = Object.getPrototypeOf(o), d++) {
-        Object.getOwnPropertyNames(o).forEach(function (m) {
-          if (seen[m] || !re.test(m)) return;
-          seen[m] = 1;
-          var f = null;
-          try { f = svc[m]; } catch (e) {}
-          if (typeof f === 'function') out.push({ svc: svc, where: k + '.' + m, fn: f });
-        });
-      }
-    });
-    return out;
+  // Gem Space's own menu (bundle, 2026-12-16): «Покинуть группу» = group.leaveGroup({groupId}), shown only when
+  // !withoutMe && !isOwner && isChatGroup && usersCount > 1; «Удалить группу» = group.deleteGroup({groupId}) for the
+  // owner (deletes it for everyone); «Удалить чат» of a personal chat = group.leaveGroup. Both answer {error}.
+  // After leaving an open group Gem Space keeps it in the list as a guest: group.removeGroupLocally takes it out.
+  function groupApi() {
+    var g = GD && GD.group;
+    return g && typeof g.leaveGroup === 'function' && typeof g.deleteGroup === 'function' ? g : null;
   }
-  function membersOf(g) {
-    var keys = ['membersCount', 'participantsCount', 'usersCount', 'memberCount', 'membersAmount'];
-    for (var i = 0; i < keys.length; i++) { var v = Number(get(g, keys[i])); if (v >= 0 && isFinite(v) && get(g, keys[i]) != null) return v; }
-    return -1;
-  }
-  function codeOf(e) {
-    var c = e && (e.code || (e.error && (e.error.code || e.error.message)) || e.message);
-    return String(c || e || 'ошибка').slice(0, 160);
-  }
-  // calls each method found until one is accepted by Gem Space; the chat must then leave Gem Space's list
-  // (or show that this account is no longer in it)
-  async function tryAll(list, id, done) {
-    var last = '';
-    for (var i = 0; i < list.length; i++) {
-      try {
-        console.info('Hovi Space: ' + list[i].where);
-        await Promise.resolve(list[i].fn.call(list[i].svc, id));
-      } catch (e) { last = codeOf(e); console.warn('Hovi Space: ' + list[i].where + ' -> ' + last); continue; }
-      if (await until(function () { return done(); }, 6000)) return { ok: true };
-      last = 'Gem Space не подтвердил';
-    }
-    return { ok: false, error: last };
+  async function call(fn, id) {
+    try {
+      var r = await Promise.resolve(fn({ groupId: id }));
+      return r && r.error ? String(r.error).slice(0, 160) : '';
+    } catch (e) { return String((e && (e.code || e.message)) || e || 'ошибка').slice(0, 160); }
   }
   var goneBusy = false;
   window.__hoviGone = function (name, kind, token) {
@@ -805,38 +772,38 @@
     }
     name = norm(name);
     if (goneBusy) return answer(false, 'Подождите, предыдущий чат ещё удаляется');
-    if (!internals(true)) return answer(false, 'Gem Space изменился: выйти отсюда не получилось, сделайте это в меню ⋮ чата');
+    if (!internals(true) || !groupApi()) return answer(false, 'Gem Space изменился: сделайте это в меню ⋮ чата');
     goneBusy = true;
     (async function () {
       var list = await until(function () { var l = groupsNamed(name); return l.length && !ROOT.GroupsStore.isLoading ? l : null; }, 15000);
       if (!list) return answer(false, 'Чат «' + name + '» не найден в Gem Space');
       if (list.length > 1) return answer(false, 'Два чата с именем «' + name + '»: откройте нужный и удалите в меню ⋮');
-      var g = list[0], id = get(g, 'id'), real = kindOf(g);
-      function gone() {
-        var x = null;
-        try { x = ROOT.GroupsStore.getGroupById(id); } catch (e) {}
-        return !x || get(x, 'isDeleted') || (groupsNamed(name).indexOf(x) < 0);
+      var api = groupApi(), g = list[0], id = get(g, 'id'), real = kindOf(g);
+      var owner = !!get(g, 'isOwner'), users = Number(get(g, 'usersCount'));
+      var alone = isFinite(users) && users <= 1;
+      function present() { try { return !!ROOT.GroupsStore.getGroupById(id); } catch (e) { return false; } }
+      var err = '';
+      if (real === 'p2p') {
+        err = await call(api.leaveGroup, id);
+        if (err) return answer(false, 'Gem Space не дал удалить чат: ' + err);
+      } else if (owner && alone) {
+        // the owner and nobody else in it: deleting the group touches nobody
+        err = await call(api.deleteGroup, id);
+        if (err) return answer(false, 'Gem Space не дал удалить «' + name + '»: ' + err);
+      } else if (owner) {
+        // deleting would remove it for every member: never done from here
+        return answer(false, 'Вы владелец «' + name + '»' + (isFinite(users) ? ' (участников: ' + users + ')' : '') +
+          '. Владелец не может просто выйти: передайте права другому участнику в Gem Space или удалите группу там');
+      } else {
+        err = await call(api.leaveGroup, id);
+        if (err) return answer(false, 'Gem Space не дал покинуть «' + name + '»: ' + err);
       }
-      function out() {
-        var x = null;
-        try { x = ROOT.GroupsStore.getGroupById(id); } catch (e) {}
-        return !x || get(x, 'withoutMe') || get(x, 'isDeleted') || gone();
-      }
-      var dels = methods(DEL), leaves = methods(LEAVE);
-      console.info('Hovi Space: delete ' + dels.map(function (m) { return m.where; }).join(', ') + ' | leave ' + leaves.map(function (m) { return m.where; }).join(', '));
-      var r = { ok: true };
-      if (real !== 'p2p') {
-        r = leaves.length ? await tryAll(leaves, id, out) : { ok: false, error: 'нет выхода из группы' };
-        // the last one in the group (Gem Space hides «Покинуть группу» then): deleting the group touches nobody else
-        if (!r.ok && membersOf(g) >= 0 && membersOf(g) <= 1) r = { ok: true };
-        if (!r.ok) return answer(false, 'Gem Space не дал покинуть «' + name + '»: ' + r.error);
-      }
-      if (!gone()) {
-        r = dels.length ? await tryAll(dels, id, gone) : { ok: false, error: 'нет удаления чата' };
-        if (!r.ok) return answer(false, real === 'p2p' ? 'Gem Space не дал удалить чат: ' + r.error : 'Вы вышли из группы, но чат остался в списке: ' + r.error);
+      // an open group or channel stays in Gem Space's list as a guest: it is taken out of the list too
+      if (present() && typeof api.removeGroupLocally === 'function') {
+        try { api.removeGroupLocally({ groupId: id }); } catch (e) {}
       }
       answer(true, '');
-    })().catch(function (e) { answer(false, codeOf(e)); }).then(function () { goneBusy = false; });
+    })().catch(function (e) { answer(false, String((e && e.message) || e)); }).then(function () { goneBusy = false; });
   };
 
   var bgBusy = false;

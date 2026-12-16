@@ -44,24 +44,25 @@ function fakeGemSpace() {
   window.__gs = { sent: [], clicks: 0, gone: [] };
   const groups = new Map([
     ['g1', { id: 'g1', title: 'Ирина Морозова', canSendMessages: true, type: 'group.private.single' }],
-    ['g2', { id: 'g2', title: 'Кафе «Терраса»', canSendMessages: true, type: 'group.open', membersCount: 5 }],
+    ['g2', { id: 'g2', title: 'Кафе «Терраса»', canSendMessages: true, type: 'group.open', isOpen: true, usersCount: 5 }],
     ['g3', { id: 'g3', title: 'Бухгалтерия', canSendMessages: true, type: 'group.private' }],
     ['g4', { id: 'g4', title: 'Бухгалтерия', canSendMessages: true, type: 'group.private' }],
     ['g5', { id: 'g5', title: 'Лиза', canSendMessages: true, type: 'group.private.single' }],
-    ['g6', { id: 'g6', title: 'Одна я', canSendMessages: true, type: 'group.private', membersCount: 1 }],
-    ['g7', { id: 'g7', title: 'Чужая', canSendMessages: true, type: 'group.private', membersCount: 9 }],
+    ['g6', { id: 'g6', title: 'Одна я', canSendMessages: true, type: 'group.private', isOwner: true, usersCount: 1 }],
+    ['g7', { id: 'g7', title: 'Чужая', canSendMessages: true, type: 'group.private', isOwner: true, usersCount: 9 }],
   ]);
-  // leaving and deleting, as methods of a service class (found on its prototype); the last member and a
-  // group whose owner may not leave are refused by the "server"
-  class Groups {
-    leaveGroup(id) {
-      window.__gs.gone.push('leave ' + id);
-      if (id === 'g6' || id === 'g7') return Promise.reject({ code: 'E_CANT_LEAVE' });
-      groups.get(id).withoutMe = true;
-      return Promise.resolve();
-    }
-    deleteGroup(id) { window.__gs.gone.push('delete ' + id); groups.delete(id); return Promise.resolve(); }
-  }
+  // GD.group as in Gem Space's bundle: {groupId} in, {error} out; leaving an open group keeps it as a guest
+  const groupSvc = {
+    leaveGroup({ groupId }) {
+      window.__gs.gone.push('leave ' + groupId);
+      const g = groups.get(groupId);
+      if (g.isOwner) return Promise.resolve({ error: 'E_OWNER' });
+      if (g.isOpen) g.withoutMe = true; else groups.delete(groupId);
+      return Promise.resolve({ error: null });
+    },
+    deleteGroup({ groupId }) { window.__gs.gone.push('delete ' + groupId); groups.delete(groupId); return Promise.resolve({ error: null }); },
+    removeGroupLocally({ groupId }) { window.__gs.gone.push('local ' + groupId); groups.delete(groupId); },
+  };
   const GD = {
     messaging: {
       createNewMessages(groupId, msgs) {
@@ -77,7 +78,7 @@ function fakeGemSpace() {
       canSendMessage() { return { result: true }; },
     },
     app: { openPopup() { return { close() {} }; } },
-    groups: new Groups(),
+    group: groupSvc,
   };
   const stores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
   const mods = { 101: { default: GD }, 102: { default: stores } };
@@ -192,13 +193,13 @@ async function main() {
   assert.deepStrictEqual(await gone('Кафе «Терраса»', 'group', 'l1'), { token: 'l1', ok: true, error: '' }, 'leave a group');
   assert.deepStrictEqual(await gone('Одна я', 'group', 'l2'), { token: 'l2', ok: true, error: '' }, 'the last member: the group is deleted');
   const owner = await gone('Чужая', 'group', 'l3');
-  assert.ok(!owner.ok && /E_CANT_LEAVE/.test(owner.error), 'a group that may not be left is never deleted for everyone: ' + owner.error);
+  assert.ok(!owner.ok && /владелец/.test(owner.error), 'the owner of a group with members: nothing deleted for everyone: ' + owner.error);
   assert.deepStrictEqual(await gone('Лиза', 'p2p', 'l4'), { token: 'l4', ok: true, error: '' }, 'delete a personal chat');
   const two = await gone('Бухгалтерия', 'group', 'l5');
   assert.ok(!two.ok && /Два чата/.test(two.error), 'two chats with one name: ' + two.error);
   assert.deepStrictEqual(await b.evaluate(() => window.__gs.gone),
-    ['leave g2', 'delete g2', 'leave g6', 'delete g6', 'leave g7', 'delete g5'], 'what was asked of Gem Space');
-  console.log('ok  leave group then delete it, last member, refused leave, personal chat, two names');
+    ['leave g2', 'local g2', 'delete g6', 'leave g5'], 'what was asked of Gem Space');
+  console.log('ok  leave an open group and take it out of the list, owner alone, owner with members, personal chat, two names');
 
   // ---- without Gem Space's services: E_NOBG, and __gemspaceSend opens the chat and types as before ----
   const v = await ctx.newPage();
