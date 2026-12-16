@@ -56,6 +56,21 @@ svg { fill: currentColor; }
 .input { display:flex; align-items:center; gap:10px; padding:12px 18px 16px; background:var(--bg); flex:none; }
 .field { flex:1; height:54px; border-radius:27px; background:var(--pill); display:flex; align-items:center; padding:0 10px 0 22px; color:var(--muted); font-size:16px; }
 .demo { position:fixed; right:14px; bottom:84px; font-size:11px; color:#6d6c72; letter-spacing:.04em; }
+/* Hovi Space's folder tabs (shared/folders.js, dark colors) */
+.hovi-folders { position:relative; display:flex; gap:2px; padding:0 10px; border-bottom:1px solid #2a292d; font:600 15px/20px "Inter","Roboto",sans-serif; margin-bottom:4px; }
+.hovi-ft { position:relative; display:flex; align-items:center; gap:7px; padding:9px 12px 11px; color:#a9a8ad; }
+.hovi-ft.on { color:var(--acc); }
+.hovi-fn { min-width:20px; height:20px; padding:0 6px; border-radius:10px; background:#8e8d93; color:#fff; font:700 12px/20px "Inter","Roboto",sans-serif; text-align:center; }
+.hovi-ft.on .hovi-fn { background:var(--acc); }
+.hovi-fbar { position:absolute; left:12px; right:12px; bottom:-1px; height:3px; border-radius:3px 3px 0 0; background:var(--acc); }
+.item.hover { background:#1c1b1e; }
+/* Gem Space's chat menu with Hovi Space's items (shared/crm.js) */
+.gmenu { position:fixed; left:330px; top:168px; width:330px; padding:6px 0; border-radius:14px; background:#1f1f21; box-shadow:0 10px 32px rgba(0,0,0,.55); font-size:15.5px; }
+.gmenu .mi { display:flex; align-items:center; gap:18px; padding:11px 20px; color:#ececee; }
+.gmenu .mi svg { width:22px; height:22px; fill:#c9c8cd; flex:none; }
+.gmenu .mi span { flex:1; } .gmenu .mi b { color:#8e8d93; font-weight:400; font-size:20px; line-height:1; }
+.gmenu .mi.red { color:#ff5a5a; } .gmenu .mi.red svg { fill:#ff5a5a; }
+.gmenu hr { border:0; border-top:1px solid #2e2d31; margin:6px 0; }
 /* «Все чаты» open next to the page: the page's own navigation and list are hidden */
 .focus .nav, .focus .list { display:none; }
 /* phone: only the open chat, like the mobile web layout */

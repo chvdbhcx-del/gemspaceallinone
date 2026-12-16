@@ -3,14 +3,16 @@
 <!-- Demo window: the real rail UI (desktop/ui, demo-state.js feeds it) next to a made-up chat.
      ?menu  = the account's right-click menu (in the app it is the native Windows menu, here a replica)
      ?toast = a Windows notification with the account's name, as the app shows it
-     ?chats / ?feed = the all-chats column next to the rail, on its «Все чаты» / «Лента» tab -->
+     ?chats / ?feed = the all-chats column next to the rail, on its «Все чаты» / «Лента» tab
+     ?view=list / ?view=grid = the rail's «Список» / «Сетка» views (Настройки → Окно)
+     ?folders / ?leave = the Gem Space page with the «Все / Личные» tabs / a group's menu with «Покинуть группу» -->
 <style>
 @font-face { font-family: "Nunito"; src: url("../../desktop/ui/fonts/Nunito.woff2") format("woff2"); font-weight: 200 1000; }
 html,body{margin:0;height:100%;overflow:hidden;background:#0e1621;font-family:"Segoe UI Variable","Segoe UI","Nunito",system-ui,sans-serif}
 .w{display:flex;height:100%}iframe{border:0;height:100%}
-.menu{position:fixed;left:64px;top:118px;width:228px;padding:4px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
+.menu{position:fixed;left:64px;top:176px;width:272px;padding:4px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
   box-shadow:0 8px 24px rgba(0,0,0,.45);color:#fff;font-size:14px;display:none}
-.menu div{padding:7px 12px;border-radius:4px}.menu div.h{background:#3a3a3a}.menu hr{border:0;border-top:1px solid #3d3d3d;margin:4px 2px}
+.menu div{padding:7px 12px 7px 30px;border-radius:4px;position:relative}.menu div.c::before{content:"✓";position:absolute;left:10px;font-size:13px}.menu div.h{background:#3a3a3a}.menu hr{border:0;border-top:1px solid #3d3d3d;margin:4px 2px}
 .toast{position:fixed;right:14px;bottom:14px;width:364px;padding:14px 16px 16px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
   box-shadow:0 8px 28px rgba(0,0,0,.5);color:#fff;display:none}
 .toast .app{display:flex;align-items:center;gap:8px;font-size:12px;color:#c9c9c9;margin-bottom:12px}.toast .app img{width:16px;height:16px}
@@ -18,12 +20,16 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0e1621;font-family:"S
 .toast .row{display:flex;gap:12px}.toast .ava{width:48px;height:48px;border-radius:50%;background:#26a69a;display:grid;place-items:center;font:800 16px Nunito,sans-serif;flex:none}
 </style></head>
 <body><div class="w"><iframe id="rail" src="../../desktop/ui/index.html" style="width:76px"></iframe><iframe src="chat.html" style="flex:1"></iframe></div>
-<div class="menu" id="menu"><div>Изменить…</div><div class="h">Перезагрузить</div><div>Усыпить сейчас</div><div>Не усыплять</div><div>Выше</div><div>Ниже</div><div>Удалить аккаунт…</div></div>
+<div class="menu" id="menu"><div>Изменить…</div><div>Перезагрузить</div><div>Усыпить сейчас</div><div>Не усыплять</div><hr><div class="h c">Только личные сообщения</div><div>Только личные у всех аккаунтов</div><hr><div>Выше</div><div>Ниже</div><div>Удалить аккаунт…</div></div>
 <div class="toast" id="toast"><div class="app"><img src="../../desktop/icons/32x32.png" alt=""><span>Hovi Space</span>✕</div>
   <div><b>Поддержка · Денис Карпов</b><p>Добрый вечер! Когда будет возврат по заказу 2231?</p></div></div>
 <script>
 if (location.search.includes('menu')) document.getElementById('menu').style.display = 'block';
 const tab = /[?&](chats|feed)/.exec(location.search);
 if (tab) { const r = document.getElementById('rail'); r.style.width = '456px'; r.src = '../../desktop/ui/index.html?' + tab[1]; r.nextElementSibling.src = 'chat.html?focus'; }
+const view = /[?&]view=(list|grid)/.exec(location.search);
+if (view) { const r = document.getElementById('rail'); r.style.width = view[1] === 'list' ? '272px' : '76px'; r.src = '../../desktop/ui/index.html?view=' + view[1] + (view[1] === 'grid' ? '&many' : ''); }
+const page = /[?&](folders|leave)/.exec(location.search);
+if (page) document.getElementById('rail').nextElementSibling.src = 'chat.html?' + page[1];
 if (location.search.includes('toast')) document.getElementById('toast').style.display = 'block';
 </script></body></html>

@@ -1,7 +1,7 @@
 // README screenshots in demo mode, the way Hivogram's are made: the real rail UI (desktop/ui) fed with
 // made-up accounts (docs/demo/demo-state.js), a made-up chat where the app shows web.gemspace.com,
 // and a replica of the Android account strip. One dark theme; desktop 1440×900 @2x, phone 390×844 @3x.
-//   node docs/make-screens.js [d1,d2,d3,d4,d5,d6,d7,d8,d9,a1,a2,a3,a4,a5,a6,a7,a8]      (Playwright with Chromium)
+//   node docs/make-screens.js [d1,…,d14,a1,a2,a3,a4,a5,a6,a7,a8]      (Playwright with Chromium)
 //   python3 docs/make-grids.py                                   (Pillow) builds the captioned grids
 const fs = require('fs');
 const path = require('path');
@@ -57,6 +57,17 @@ async function shot(browser, key, file, opts, page, before) {
     await p.frameLocator('#rail').locator('#tpl').evaluate(() => openOverlay('templates'));
   });
   await shot(b, 'd7', 'desktop-welcome', D, rail + '?empty');
+  await shot(b, 'd10', 'desktop-folders', D, 'docs/demo/desktop.html?folders');
+  await shot(b, 'd11', 'desktop-leave', D, 'docs/demo/desktop.html?leave');
+  await shot(b, 'd12', 'desktop-list', D, 'docs/demo/desktop.html?view=list');
+  await shot(b, 'd13', 'desktop-grid', D, 'docs/demo/desktop.html?view=grid');
+  await shot(b, 'd14', 'desktop-proxy', D, rail + '?noserver', async (p) => {
+    await p.click('#add'); await p.waitForTimeout(400);
+    await p.fill('#f-name', 'Розница'); await p.click('.swatch[data-c="#ffa726"]');
+    await p.click('.af-more summary'); await p.waitForTimeout(300);
+    await p.fill('#f-proxy', 'socks5://185.10.20.30:1080');
+    await p.click('#f-ok'); await p.waitForTimeout(900);
+  });
   await shot(b, 'a1', 'android-main', P, 'docs/demo/phone.html');
   await shot(b, 'a2', 'android-add', P, 'docs/demo/phone.html?dialog');
   await shot(b, 'a3', 'android-menu', P, 'docs/demo/phone.html?menu');

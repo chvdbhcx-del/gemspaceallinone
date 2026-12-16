@@ -71,6 +71,22 @@
     ],
     version: '0.1.0',
   };
+  var view = /[?&]view=(list|grid)/.exec(location.search);
+  if (view) state.settings.rail_view = view[1];
+  // ?many: 34 accounts, for the «Сетка» view that fits about that many without scrolling
+  if (/[?&]many/.test(location.search)) {
+    var more = [['Валентина', '#ec407a'], ['Алексей М.', '#3aa0ff'], ['Александр', '#7e57c2'], ['Mark O.', '#26a69a'], ['Мариночка', '#ef5350'], ['Алтайская', '#ffa726'],
+      ['Aleksandra', '#5c6bc0'], ['Константин', '#66bb6a'], ['Дмитрий', '#8d6e63'], ['Екатерина', '#ab47bc'], ['Игорь Б.', '#29b6f6'], ['Ольга В.', '#ff7043'],
+      ['Павел', '#5c6bc0'], ['Светлана', '#26a69a'], ['Татьяна', '#ec407a'], ['Юлия', '#ffa726'], ['Роман', '#3aa0ff'], ['Ксения', '#ab47bc'], ['Никита', '#66bb6a'],
+      ['Елена П.', '#8d6e63'], ['Сергей', '#29b6f6'], ['Виктория', '#ec407a'], ['Артём', '#7e57c2'], ['Наталья', '#26a69a'], ['Олег', '#ff7043'], ['Мария С.', '#5c6bc0'], ['Bot Market', '#ef5350']];
+    var pics = state.accounts.filter(function (x) { return x.avatar; }).map(function (x) { return x.avatar; });
+    var unread = { 1: 3, 4: 1, 9: 7, 13: 2, 17: 5, 22: 1 };
+    more.forEach(function (m, i) {
+      state.accounts.push({ id: 'm' + i, name: m[0], color: m[1], proxy: null, pinned: false, unread: unread[i] || 0, attention: i === 11,
+        awake: i < 10 || !!unread[i], avatar: i % 4 === 0 ? pics[(i / 4) % pics.length] : '' });
+    });
+  }
+  if (/[?&]personal/.test(location.search)) state.accounts[0].personal_only = true;
   if (/[?&]empty/.test(location.search)) { state.accounts = []; state.active = null; state.feed = []; state.chats = {}; state.total_unread = 0; }
   const tab = /[?&](chats|feed)/.exec(location.search);
   if (tab) {
@@ -82,6 +98,8 @@
     core: {
       invoke: function (cmd, args) {
         if (cmd === 'get_state') return Promise.resolve(state);
+        // ?noserver: the proxy opens Gem Space's page but not its server (desktop/src/relay.rs Fail::NoServer)
+        if (cmd === 'check_proxy' && /[?&]noserver/.test(location.search)) return new Promise(function (ok, no) { setTimeout(function () { no('Прокси открывает страницу Gem Space, но не пускает к его серверу gemim.gemspace.com: вход будет, а после входа страница останется пустой. Нужен другой прокси'); }, 300); });
         // the demo's broadcast "sends" after a moment; a chat named Павел fails, to show an error row
         if (cmd === 'broadcast_send') return new Promise(function (ok, no) { setTimeout(function () { args.name === 'Павел' ? no('В поле уже есть черновик, чат пропущен') : ok(1); }, 600); });
         return Promise.resolve(null);
