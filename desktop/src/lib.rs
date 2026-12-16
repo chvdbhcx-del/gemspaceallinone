@@ -88,6 +88,8 @@ const INJECT_JS: &str = concat!(
     "\n} catch (e) { console.error('Hovi Space: crm.js', e); }\ntry {\n",
     include_str!("../../shared/forward.js"),
     "\n} catch (e) { console.error('Hovi Space: forward.js', e); }\ntry {\n",
+    include_str!("../../shared/folders.js"),
+    "\n} catch (e) { console.error('Hovi Space: folders.js', e); }\ntry {\n",
     include_str!("../../shared/motion.js"),
     "\n} catch (e) { console.error('Hovi Space: motion.js', e); }\n"
 );

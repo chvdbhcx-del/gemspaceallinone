@@ -137,9 +137,10 @@ class MainActivity : AppCompatActivity() {
     private val multiProfile by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
     private val injectJs by lazy {
         // inject.js reroutes notifications; chats.js (shared with Windows) reads the chat list for "Все чаты";
-        // crm.js puts statuses, reminders, notes and templates into Gem Space's own menus
+        // crm.js puts statuses, reminders, notes and templates into Gem Space's own menus;
+        // folders.js adds the «Все / Личные» tabs above Gem Space's chat list
         // each file in its own try, so one that fails does not stop the others
-        listOf("inject.js", "chats.js", "crm.js", "forward.js", "motion.js").joinToString("\n") { f ->
+        listOf("inject.js", "chats.js", "crm.js", "forward.js", "folders.js", "motion.js").joinToString("\n") { f ->
             "try {\n" + assets.open(f).bufferedReader().use { it.readText() } + "\n} catch (e) { console.error('Hovi Space $f', e); }"
         }
     }
