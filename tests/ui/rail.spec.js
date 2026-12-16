@@ -78,6 +78,20 @@ async function main() {
     assert.deepStrictEqual(views, ['list', 'grid', 'classic']);
   });
 
+  await step('settings: «Только личные сообщения» for all accounts', async () => {
+    await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'set_personal_only' ? Promise.resolve(null) : null); });
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-personal', { state: 'attached' });
+    await p.locator('#s-personal').evaluate((el) => el.closest('label').scrollIntoView({ block: 'center' }));
+    if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-personal.png') });
+    await p.locator('#s-personal').evaluate((el) => el.closest('label').click());
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === 'set_personal_only'));
+    assert.deepStrictEqual((await calls('set_personal_only')).pop(), { id: null, on: true });
+    await p.click('#f-ok');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    await p.evaluate(() => { window.__answer = null; });
+  });
+
   await step('«Все чаты» opens with rows and closes', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');

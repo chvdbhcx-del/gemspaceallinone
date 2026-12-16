@@ -95,6 +95,9 @@ const INJECT_JS: &str = concat!(
 #[derive(Default)]
 pub(crate) struct Live {
     unread: HashMap<String, u32>,
+    /// unread messages of personal chats only (shared/forward.js __hoviPersonalUnread), for accounts set to
+    /// «Только личные сообщения»; none while the page has not told it
+    personal: HashMap<String, u32>,
     /// accounts that got a notification since they were last opened
     attention: HashSet<String>,
     /// loaded (awake) accounts, least recently used first
@@ -399,7 +402,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         .accounts
         .iter()
         .map(|a| {
-            let unread = live.unread.get(&a.id).copied().unwrap_or(0);
+            let unread = counted(&live, &a.id, a.personal_only);
             total += unread;
             AccountView {
                 account: a.clone(),
@@ -539,6 +542,17 @@ fn memory_target(wv: &Webview, low: bool) {
             }
         }
     });
+}
+
+/// The number on an account's tile (and in the window title): everything unread, or for an account set to
+/// «Только личные сообщения» only its personal chats, once its page has counted them (until then everything).
+fn counted(live: &Live, id: &str, personal_only: bool) -> u32 {
+    let all = live.unread.get(id).copied().unwrap_or(0);
+    if personal_only { live.personal.get(id).copied().unwrap_or(all) } else { all }
+}
+
+fn personal_only(app: &AppHandle, id: &str) -> bool {
+    app.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id && a.personal_only)
 }
 
 /// Number of unread chats from the page title: "(3) Gem Space", "3 · Gem Space" or "3 Gem Space".
@@ -981,7 +995,7 @@ fn patrol(app: &AppHandle) {
             let mut live = st.live.lock().unwrap();
             // None: opened or put to sleep meanwhile
             live.patrol.remove(&id).map(|_| {
-                let after = live.unread.get(&id).copied().unwrap_or(0);
+                let after = counted(&live, &id, store.accounts.iter().any(|a| a.id == id && a.personal_only));
                 let before = live.patrol_seen.insert(id.clone(), (now, after)).map(|(_, n)| n);
                 if chats {
                     live.patrol_empty.remove(&id);
@@ -1068,9 +1082,10 @@ fn patrol(app: &AppHandle) {
             Ok(_) => created = true,
             Err(e) => {
                 diag(app, &id, &format!("patrol: could not wake ({e})"));
+                let only = personal_only(app, &id);
                 let mut live = st.live.lock().unwrap();
                 live.patrol.remove(&id);
-                let n = live.unread.get(&id).copied().unwrap_or(0);
+                let n = counted(&live, &id, only);
                 live.patrol_seen.insert(id.clone(), (now, n));
             }
         }
@@ -1158,6 +1173,7 @@ fn sleep(app: &AppHandle, id: &str) {
     if let Some(wv) = app.get_webview(&label_of(id)) {
         let _ = wv.close();
     }
+    let only = personal_only(app, id);
     let st = app.state::<AppState>();
     let mut live = st.live.lock().unwrap();
     live.lru.retain(|x| x != id);
@@ -1171,7 +1187,7 @@ fn sleep(app: &AppHandle, id: &str) {
     live.off_gem.remove(id);
     page_gone(&mut live, id);
     // what it showed when it fell asleep: the patrol announces only what came after
-    let n = live.unread.get(id).copied().unwrap_or(0);
+    let n = counted(&live, id, only);
     live.patrol_seen.insert(id.to_string(), (std::time::Instant::now(), n));
 }
 
@@ -1272,12 +1288,35 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
         let mut account = Account::new(id.clone(), name, color, proxy, false);
         // a new account has no data yet: without a proxy it starts in the shared browser right away
         account.shared = account.wants_shared();
+        // every account counts personal chats only («для всех аккаунтов»): so does a new one
+        account.personal_only = !store.accounts.is_empty() && store.accounts.iter().all(|a| a.personal_only);
         store.accounts.push(account);
         id
     };
     save(&app);
     switch_to(&app, &id)?;
     Ok(id)
+}
+
+/// «Только личные сообщения» on or off for one account, or for all of them (`id` none): their red dot, count
+/// and notifications then count personal chats only.
+#[tauri::command]
+async fn set_personal_only(app: AppHandle, id: Option<String>, on: bool) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let mut found = false;
+        for a in store.accounts.iter_mut().filter(|a| id.as_deref().is_none_or(|x| x == a.id)) {
+            a.personal_only = on;
+            found = true;
+        }
+        if !found {
+            return Err("нет такого аккаунта".into());
+        }
+    }
+    save(&app);
+    publish(&app);
+    Ok(())
 }
 
 /// Checks a proxy before it is saved: opens a connection through it to Gem Space. Returns the time it took in
@@ -1383,6 +1422,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.sent_at.remove(&id);
         let mut live = st.live.lock().unwrap();
         live.unread.remove(&id);
+        live.personal.remove(&id);
         live.attention.remove(&id);
         live.feed.clear(Some(&id));
         live.chats.remove(&id);
@@ -2273,7 +2313,7 @@ fn handle_hotkey(app: &AppHandle, key: &str) {
 // ---------- commands of the account webviews (https://web.gemspace.com, see capabilities/accounts.json) ----------
 
 #[tauri::command]
-async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: String, nid: Option<String>) {
+async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: String, nid: Option<String>, kind: Option<String>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
     let (account, settings, active) = {
         let st = app.state::<AppState>();
@@ -2281,6 +2321,10 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
         (store.accounts.iter().find(|a| a.id == id).cloned(), store.settings.clone(), store.active.clone())
     };
     let Some(account) = account else { return };
+    // «Только личные сообщения»: a message in a group or channel neither notifies nor enters the feed
+    if account.personal_only && matches!(kind.as_deref(), Some("group") | Some("channel")) {
+        return;
+    }
     let added = {
         let st = app.state::<AppState>();
         let mut live = st.live.lock().unwrap();
@@ -2313,7 +2357,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
 
 /// The chat list an account's page shows (read only, see shared/chats.js).
 #[tauri::command]
-async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
+async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, personal: Option<u32>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
     let mut rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
     let pictures = take_avatars(&mut rows);
@@ -2333,12 +2377,15 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>) {
         if let Some(visit) = live.patrol.get_mut(&id) {
             visit.1 |= !rows.is_empty();
         }
-        known && live.chats.get(&id) != Some(&rows) && {
+        // the page's count of unread personal chats («Только личные сообщения»); kept while it says nothing new
+        let counted_new = known && personal.is_some_and(|n| live.personal.insert(id.clone(), n) != Some(n));
+        let rows_new = known && live.chats.get(&id) != Some(&rows) && {
             live.avatars.extend(pictures);
             live.chats.insert(id.clone(), rows);
             prune_avatars(&mut live);
             true
-        }
+        };
+        counted_new || rows_new
     };
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
@@ -2553,6 +2600,7 @@ pub fn run() {
             get_state,
             add_account,
             update_account,
+            set_personal_only,
             check_proxy,
             remove_account,
             move_account,
@@ -2931,6 +2979,18 @@ mod tests {
         let mut pages = scripts(&root.join("../shared"));
         pages.push(root.join("src/inject.js"));
         check(pages, &accounts, "accounts.json");
+    }
+
+    #[test]
+    fn personal_only_counts() {
+        let mut live = Live::default();
+        assert_eq!(counted(&live, "a", true), 0);
+        live.unread.insert("a".into(), 7);
+        // the page has not counted its personal chats yet: everything
+        assert_eq!(counted(&live, "a", true), 7);
+        live.personal.insert("a".into(), 2);
+        assert_eq!(counted(&live, "a", true), 2);
+        assert_eq!(counted(&live, "a", false), 7);
     }
 
     #[test]

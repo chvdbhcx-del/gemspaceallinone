@@ -746,6 +746,26 @@
     var m = window.__hoviChatKinds();
     return (m && m[String(name || '')]) || '';
   };
+  // the kind of the chat with this id (a notification names its chat by id: options.data.group)
+  window.__hoviChatKindById = function (id) {
+    if (!id || !stores()) return '';
+    try { var g = ROOT.GroupsStore.getGroupById(String(id)); return g && !get(g, 'isFake') ? kindOf(g) : ''; } catch (e) { return ''; }
+  };
+  // «Только личные сообщения» (an account's red dot counts personal chats only): unread messages of personal
+  // chats, counted as Gem Space counts its own (bundle 2026-12-16, GroupsStore: muted chats skipped, a chat's
+  // numberOfUnread, or 1 for a chat marked unread). null while Gem Space's chat store is not found.
+  window.__hoviPersonalUnread = function () {
+    if (!stores() || ROOT.GroupsStore.isLoading) return null;
+    var n = 0;
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'isFake') || get(g, 'muted') || kindOf(g) !== 'p2p') return;
+        var c = Number(get(g, 'numberOfUnread')) || 0;
+        n += c > 0 ? c : get(g, 'unread') ? 1 : 0;
+      });
+    } catch (e) { return null; }
+    return n;
+  };
 
   // ---------- «Покинуть группу» (leave, then the chat is deleted) and «Удалить чат», through Gem Space itself ----------
   // Gem Space's own menu (bundle, 2026-12-16): «Покинуть группу» = group.leaveGroup({groupId}), shown only when

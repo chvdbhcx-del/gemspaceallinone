@@ -43,11 +43,11 @@ const perm = (cmd) => 'allow-' + cmd.replace(/_/g, '-');
 function fakeGemSpace() {
   window.__gs = { sent: [], clicks: 0, gone: [] };
   const groups = new Map([
-    ['g1', { id: 'g1', title: 'Ирина Морозова', canSendMessages: true, type: 'group.private.single' }],
-    ['g2', { id: 'g2', title: 'Кафе «Терраса»', canSendMessages: true, type: 'group.open', isOpen: true, usersCount: 5 }],
+    ['g1', { id: 'g1', title: 'Ирина Морозова', canSendMessages: true, type: 'group.private.single', numberOfUnread: 3 }],
+    ['g2', { id: 'g2', title: 'Кафе «Терраса»', canSendMessages: true, type: 'group.open', isOpen: true, usersCount: 5, numberOfUnread: 10 }],
     ['g3', { id: 'g3', title: 'Бухгалтерия', canSendMessages: true, type: 'group.private' }],
     ['g4', { id: 'g4', title: 'Бухгалтерия', canSendMessages: true, type: 'group.private' }],
-    ['g5', { id: 'g5', title: 'Лиза', canSendMessages: true, type: 'group.private.single' }],
+    ['g5', { id: 'g5', title: 'Лиза', canSendMessages: true, type: 'group.private.single', unread: true }],
     ['g6', { id: 'g6', title: 'Одна я', canSendMessages: true, type: 'group.private', isOwner: true, usersCount: 1 }],
     ['g7', { id: 'g7', title: 'Чужая', canSendMessages: true, type: 'group.private', isOwner: true, usersCount: 9 }],
   ]);
@@ -189,6 +189,11 @@ async function main() {
     return Object.fromEntries(l.map((c) => [c.name, c.kind || '']));
   });
   assert.deepStrictEqual(kinds, { 'Ирина Морозова': 'p2p', 'Кафе «Терраса»': 'group', 'Лиза': 'p2p', 'Бухгалтерия': 'group' }, 'chat kinds in acc_chats');
+  // «Только личные сообщения»: unread of personal chats only (3 in Ирина, Лиза marked unread; the group's 10 left out)
+  const personal = await b.evaluate(() => window.__calls.filter((x) => x[0] === 'acc_chats').pop()[1].personal);
+  assert.strictEqual(personal, 4, 'acc_chats carries the unread count of personal chats');
+  assert.deepStrictEqual(await b.evaluate(() => [window.__hoviChatKindById('g1'), window.__hoviChatKindById('g2'), window.__hoviChatKindById('nope')]), ['p2p', 'group', ''], 'kind by chat id');
+  console.log('ok  personal unread count and kind by id');
   const gone = (name, kind, token) => b.evaluate(([n, k, t]) => window.__hoviGone(n, k, t), [name, kind, token]).then(() => answer(b, token));
   assert.deepStrictEqual(await gone('Кафе «Терраса»', 'group', 'l1'), { token: 'l1', ok: true, error: '' }, 'leave a group');
   assert.deepStrictEqual(await gone('Одна я', 'group', 'l2'), { token: 'l2', ok: true, error: '' }, 'the last member: the group is deleted');

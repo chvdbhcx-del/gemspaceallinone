@@ -34,6 +34,10 @@ pub struct Account {
     /// none shows the initials. Kept so a sleeping account still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// «Только личные сообщения»: its red dot, count and notifications are for personal chats only, groups and
+    /// channels are left out (right-click menu of its tile)
+    #[serde(default)]
+    pub personal_only: bool,
 }
 
 /// A JPEG/PNG/WebP picture as a base64 data URL of at most `max` characters (nothing that could leave the
@@ -55,7 +59,7 @@ impl Account {
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
@@ -606,6 +610,7 @@ impl Store {
                     proxy_changed.push(mine.id.clone());
                 }
                 mine.pinned = a.pinned;
+                mine.personal_only = a.personal_only;
                 updated += 1;
             } else {
                 let id = if safe_id(&a.id) && !self.pending_delete.contains(&a.id) { a.id.clone() } else { new_id() };
@@ -616,6 +621,7 @@ impl Store {
                 // as in add_account: a new account has no data yet, so without a proxy it starts in the shared
                 // browser instead of a browser of its own each (dozens of browsers until the next start)
                 account.shared = account.wants_shared();
+                account.personal_only = a.personal_only;
                 self.accounts.push(account);
                 added += 1;
             }

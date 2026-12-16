@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-personal-only"
+description = "Enables the set_personal_only command without any pre-configured scope."
+commands.allow = ["set_personal_only"]
+
+[[permission]]
+identifier = "deny-set-personal-only"
+description = "Denies the set_personal_only command without any pre-configured scope."
+commands.deny = ["set_personal_only"]

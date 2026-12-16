@@ -13,9 +13,23 @@
       if (t && t.invoke) return t.invoke(cmd, args).catch(function () {});
     } catch (e) {}
   }
+  // group, channel or personal chat a notification is about (options.data: {group: id, groupType}), so an
+  // account set to «Только личные сообщения» skips groups and channels; '' when not known
+  function kindOf(opts) {
+    var d = opts && opts.data;
+    if (!d || typeof d !== 'object') return '';
+    var k = '';
+    try { if (window.__hoviChatKindById) k = window.__hoviChatKindById(d.group); } catch (e) {}
+    if (k) return k;
+    var t = String(d.groupType || '').toLowerCase();
+    if (/channel/.test(t)) return 'channel';
+    if (/^my|single|p2p|personal|saved/.test(t)) return 'p2p';
+    if (/group|open|closed|private/.test(t)) return 'group';
+    return '';
+  }
   function notify(title, opts, nid) {
     opts = opts || {};
-    invoke('acc_notify', { title: String(title || ''), body: String(opts.body || ''), nid: nid || null });
+    invoke('acc_notify', { title: String(title || ''), body: String(opts.body || ''), nid: nid || null, kind: kindOf(opts) });
   }
 
   // The page's recent notifications by id, so a row of Hovi Space's feed can "click" one: that runs the
@@ -298,7 +312,9 @@
   });
 
   // the chat list read by shared/chats.js goes to the rail's "Все чаты"
-  window.__gemspaceSendChats = function (chats) { invoke('acc_chats', { chats: chats }); };
+  window.__gemspaceSendChats = function (chats, personal) {
+    invoke('acc_chats', { chats: chats, personal: typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : null });
+  };
   // the account's own picture for its rail tile (shared/chats.js): a small JPEG, its https address, or '' for none
   window.__gemspaceSendAvatar = function (v) { invoke('acc_avatar', { avatar: String(v || '') }); };
   // the result of one message of a broadcast the user started (shared/chats.js, __gemspaceSend)
