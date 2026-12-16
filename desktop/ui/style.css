@@ -105,12 +105,13 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 #indicator { position: absolute; left: 0; top: 0; z-index: 1; width: 4px; height: 28px; border-radius: 0 4px 4px 0; background: var(--accent);
   transition: transform var(--mid) var(--ease), opacity var(--fast) ease; opacity: 0; pointer-events: none; }
 /* marks sit on the avatar's corners, the same place on every tile */
-.badge { position: absolute; top: 1px; right: 4px; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: var(--badge);
+/* a badge's centre is the same point on every tile, whatever its width: 14 px from the right, 11 px from the top (the dot too) */
+.badge { position: absolute; top: 1px; right: 14px; translate: 50% 0; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: var(--badge);
   color: #fff; font-size: 11px; font-weight: 800; line-height: 16px; display: grid; place-items: center; border: 2px solid var(--tile-bg);
   font-variant-numeric: tabular-nums; padding-top: 1px; padding-bottom: 0; }
 /* Nunito's digits sit about 1 px above the middle of their line: the top padding brings them to the badge's centre */
 .badge.pop { animation: pop 320ms var(--ease); }
-.dot { position: absolute; top: 4px; right: 10px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+.dot { position: absolute; top: 5px; right: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
   border: 2px solid var(--tile-bg); animation: pop 320ms var(--ease); }
 .moon, .pin { position: absolute; top: 31px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
   background: var(--card); border: 2px solid var(--tile-bg); color: var(--muted); font-size: 10px; line-height: 1; }
@@ -674,7 +675,7 @@ body[data-view="grid"] #tiles .tile:hover .ava { transform: scale(1.12); }
 body[data-view="grid"] #tiles .tile.active .ava { border-radius: 30%; box-shadow: 0 0 0 2px var(--rail), 0 0 0 4px var(--accent); }
 /* marks sit on the circle at 45° (0.146 of the size in from the corner) and grow with it */
 body[data-view="grid"] #tiles .tile { --bs: clamp(16px, calc(var(--g) * .2), 22px); --ds: clamp(10px, calc(var(--g) * .16), 14px); --ms: clamp(14px, calc(var(--g) * .26), 20px); }
-body[data-view="grid"] #tiles .tile .badge { top: calc(var(--g) * .146 - var(--bs) / 2); right: calc(var(--g) * .146 - var(--bs) / 2); min-width: var(--bs); height: var(--bs); padding: 2px 3px 0;
+body[data-view="grid"] #tiles .tile .badge { top: calc(var(--g) * .146 - var(--bs) / 2); right: calc(var(--g) * .146); min-width: var(--bs); height: var(--bs); padding: 2px 3px 0;
   border-radius: calc(var(--bs) / 2); font-size: clamp(9.5px, calc(var(--g) * .11), 12px); line-height: 1; border-width: 2px; border-color: var(--rail); }
 body[data-view="grid"] #tiles .tile .dot { top: calc(var(--g) * .146 - var(--ds) / 2); right: calc(var(--g) * .146 - var(--ds) / 2); width: var(--ds); height: var(--ds); border-color: var(--rail); }
 /* a sleeping account: the moon on the lower right of its circle */
@@ -696,7 +697,7 @@ body[data-view="list"] .tile.active .ava { border-radius: 10px; }
 body[data-view="list"] .tile .lbl { display: block; flex: 1; min-width: 0; max-width: none; text-align: left; font-size: 14px; font-weight: 600; color: var(--fg); }
 body[data-view="list"] .tile.active .lbl { font-weight: 800; }
 body[data-view="list"] .tile.sleeping .lbl { color: var(--muted); }
-body[data-view="list"] .tile .badge { position: static; order: 3; border: 0; min-width: 22px; padding: 2px 6px 0; }
+body[data-view="list"] .tile .badge { position: static; translate: none; order: 3; border: 0; min-width: 22px; padding: 2px 6px 0; }
 body[data-view="list"] .tile .dot { position: static; order: 3; border: 0; width: 10px; height: 10px; margin-right: 6px; }
 body[data-view="list"] .tile .moon { position: static; order: 2; border: 0; background: none; width: 14px; height: 14px; }
 body[data-view="list"] .tile .moon svg { width: 14px; height: 14px; }
