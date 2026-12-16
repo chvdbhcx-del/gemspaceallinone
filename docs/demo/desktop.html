@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Hovi Space demo</title>
 <!-- Demo window: the real rail UI (desktop/ui, demo-state.js feeds it) next to a made-up chat.
-     ?menu  = the account's right-click menu (in the app it is the native Windows menu, here a replica)
+     ?menu  = the account's right-click menu: the rail builds it (accountMenu, icons included) and this page draws
+              a replica of the native Windows menu from those items
      ?toast = a Windows notification with the account's name, as the app shows it
      ?chats / ?feed = the all-chats column next to the rail, on its «Все чаты» / «Лента» tab
      ?view=list / ?view=grid = the rail's «Список» / «Сетка» views (Настройки → Окно)
@@ -10,9 +11,10 @@
 @font-face { font-family: "Nunito"; src: url("../../desktop/ui/fonts/Nunito.woff2") format("woff2"); font-weight: 200 1000; }
 html,body{margin:0;height:100%;overflow:hidden;background:#0e1621;font-family:"Segoe UI Variable","Segoe UI","Nunito",system-ui,sans-serif}
 .w{display:flex;height:100%}iframe{border:0;height:100%}
-.menu{position:fixed;left:64px;top:176px;width:272px;padding:4px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
+.menu{position:fixed;left:64px;top:176px;min-width:240px;padding:4px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
   box-shadow:0 8px 24px rgba(0,0,0,.45);color:#fff;font-size:14px;display:none}
-.menu div{padding:7px 12px 7px 30px;border-radius:4px;position:relative}.menu div.c::before{content:"✓";position:absolute;left:10px;font-size:13px}.menu div.h{background:#3a3a3a}.menu hr{border:0;border-top:1px solid #3d3d3d;margin:4px 2px}
+.menu div{display:flex;align-items:center;gap:12px;padding:7px 12px;border-radius:4px}.menu div.h{background:#3a3a3a}.menu img{width:16px;height:16px;flex:none}
+.menu span{flex:1}.menu i{font-style:normal;font-size:13px;margin-left:24px}.menu div.h{background:#3a3a3a}.menu hr{border:0;border-top:1px solid #3d3d3d;margin:4px 2px}
 .toast{position:fixed;right:14px;bottom:14px;width:364px;padding:14px 16px 16px;border-radius:8px;background:#2c2c2c;border:1px solid #3d3d3d;
   box-shadow:0 8px 28px rgba(0,0,0,.5);color:#fff;display:none}
 .toast .app{display:flex;align-items:center;gap:8px;font-size:12px;color:#c9c9c9;margin-bottom:12px}.toast .app img{width:16px;height:16px}
@@ -20,11 +22,28 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0e1621;font-family:"S
 .toast .row{display:flex;gap:12px}.toast .ava{width:48px;height:48px;border-radius:50%;background:#26a69a;display:grid;place-items:center;font:800 16px Nunito,sans-serif;flex:none}
 </style></head>
 <body><div class="w"><iframe id="rail" src="../../desktop/ui/index.html" style="width:76px"></iframe><iframe src="chat.html" style="flex:1"></iframe></div>
-<div class="menu" id="menu"><div>Изменить…</div><div>Перезагрузить</div><div>Усыпить сейчас</div><div>Не усыплять</div><hr><div class="h c">Только личные сообщения</div><div>Только личные у всех аккаунтов</div><hr><div>Выше</div><div>Ниже</div><div>Удалить аккаунт…</div></div>
+<div class="menu" id="menu"></div>
 <div class="toast" id="toast"><div class="app"><img src="../../desktop/icons/32x32.png" alt=""><span>Hovi Space</span>✕</div>
   <div><b>Поддержка · Денис Карпов</b><p>Добрый вечер! Когда будет возврат по заказу 2231?</p></div></div>
 <script>
-if (location.search.includes('menu')) document.getElementById('menu').style.display = 'block';
+if (location.search.includes('menu')) {
+  const rail = document.getElementById('rail');
+  rail.src = '../../desktop/ui/index.html?menu';
+  addEventListener('message', (e) => {
+    const items = e.data && e.data.hoviMenu;
+    if (!items) return;
+    const m = document.getElementById('menu');
+    m.innerHTML = items.map((it) => it.sep ? '<hr>' : `<div class="${it.text === 'Только личные сообщения' ? 'h' : ''}">${it.icon ? `<img src="${it.icon}" alt="">` : ''}<span></span><i>${it.tick}</i></div>`).join('');
+    let k = 0;
+    m.querySelectorAll('span').forEach((sp) => { while (items[k].sep) k++; sp.textContent = items[k++].text; });
+    m.style.display = 'block';
+  });
+  // the rail draws its tiles, then a right click on the first account asks for its menu
+  rail.addEventListener('load', () => setTimeout(() => {
+    const t = rail.contentDocument && rail.contentDocument.querySelector('.tile[data-id="a1"], [data-id="a1"]');
+    if (t) t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  }, 300));
+}
 const tab = /[?&](chats|feed)/.exec(location.search);
 if (tab) { const r = document.getElementById('rail'); r.style.width = '456px'; r.src = '../../desktop/ui/index.html?' + tab[1]; r.nextElementSibling.src = 'chat.html?focus'; }
 const view = /[?&]view=(list|grid)/.exec(location.search);

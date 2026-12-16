@@ -86,7 +86,7 @@
         awake: i < 10 || !!unread[i], avatar: i % 4 === 0 ? pics[(i / 4) % pics.length] : '' });
     });
   }
-  if (/[?&]personal/.test(location.search)) state.accounts[0].personal_only = true;
+  if (/[?&](personal|menu)/.test(location.search)) state.accounts[0].personal_only = true;
   if (/[?&]empty/.test(location.search)) { state.accounts = []; state.active = null; state.feed = []; state.chats = {}; state.total_unread = 0; }
   const tab = /[?&](chats|feed)/.exec(location.search);
   if (tab) {
@@ -106,6 +106,15 @@
       },
     },
     event: { listen: function (n, cb) { listeners.push(cb); return Promise.resolve(function () {}); } },
-    menu: { Menu: { new: function () { return Promise.resolve({ popup: function () {} }); } } },
+    // the native menu the rail asks for is handed to the demo window (desktop.html ?menu), which draws a replica of it
+    menu: { Menu: { new: function (o) {
+      var items = ((o && o.items) || []).map(function (it) {
+        if (it.item === 'Separator') return { sep: true };
+        var icon = it.icon ? 'data:image/png;base64,' + btoa(String.fromCharCode.apply(null, it.icon)) : '';
+        var parts = String(it.text).split('\t');
+        return { text: parts[0], tick: parts[1] || '', icon: icon, danger: it.id === 'remove' };
+      });
+      return Promise.resolve({ popup: function () { try { parent.postMessage({ hoviMenu: items }, '*'); } catch (e) {} } });
+    } } },
   };
 })();
