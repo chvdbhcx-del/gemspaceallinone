@@ -809,38 +809,74 @@ function personalHint() {
   return n && n < state.accounts.length ? `${base}. Сейчас включено у ${n} из ${state.accounts.length}` : base;
 }
 
+// Icons of the account menu: Windows draws the native menu, so each icon is the rail's own SVG path drawn into a
+// small PNG here (16 px at the screen's scale, in the menu's text colour for the system theme), kept once made.
+const MENU_PENCIL_PATH = 'M3 17.3V21h3.7L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z';
+const MENU_PIN_PATH = 'M16 3v2h-1v5l3 3v2h-5v6l-1 1-1-1v-6H6v-2l3-3V5H8V3z';
+const MENU_PERSON_PATH = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z';
+const MENU_UP_PATH = 'M12 4 5 11l1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11z';
+const MENU_DOWN_PATH = 'M12 20l7-7-1.4-1.4-4.6 4.6V4h-2v12.2l-4.6-4.6L5 13z';
+const MENU_TRASH_PATH = 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z';
+const menuIcons = new Map();
+function menuIcon(path, danger) {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const color = danger ? (dark ? '#ff6b6b' : '#d13438') : dark ? '#e8e8e8' : '#3b3b3b';
+  const px = Math.max(16, Math.min(48, Math.round(16 * (window.devicePixelRatio || 1))));
+  const key = `${path}|${color}|${px}`;
+  if (!menuIcons.has(key)) {
+    menuIcons.set(key, new Promise((resolve) => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = c.height = px;
+        const g = c.getContext('2d');
+        g.scale(px / 24, px / 24);
+        g.fillStyle = color;
+        g.fill(new Path2D(path));
+        c.toBlob((b) => (b ? b.arrayBuffer().then((x) => resolve(Array.from(new Uint8Array(x)))) : resolve(null)), 'image/png');
+      } catch (e) { resolve(null); }
+    }));
+  }
+  return menuIcons.get(key);
+}
+// a menu item with its icon (none when it could not be drawn); a switch shows its state as a tick on the right
+async function iconItem(o, path, danger) {
+  const icon = await menuIcon(path, danger);
+  const text = o.on === undefined ? o.text : o.on ? `${o.text}\t✓` : o.text;
+  const item = { id: o.id, text, action: o.action };
+  return icon ? { ...item, icon } : item;
+}
+
 async function accountMenu(a, i) {
-  const items = [
-    { id: 'edit', text: 'Изменить…', action: () => openOverlay('edit', a) },
-    { id: 'reload', text: 'Перезагрузить', action: () => invoke('reload_account', { id: a.id }).catch(alertErr) },
+  const sep = { item: 'Separator' };
+  const rows = [
+    [{ id: 'edit', text: 'Изменить…', action: () => openOverlay('edit', a) }, MENU_PENCIL_PATH],
+    [{ id: 'reload', text: 'Перезагрузить', action: () => invoke('reload_account', { id: a.id }).catch(alertErr) }, REFRESH_PATH],
   ];
   if (a.awake && a.id !== state.active) {
-    items.push({ id: 'sleep', text: 'Усыпить сейчас', action: () => invoke('sleep_account', { id: a.id }).catch(alertErr) });
+    rows.push([{ id: 'sleep', text: 'Усыпить сейчас', action: () => invoke('sleep_account', { id: a.id }).catch(alertErr) }, MOON_PATH]);
   }
-  items.push({
-    id: 'pin', text: 'Не усыплять', checked: !!a.pinned,
+  rows.push([{
+    id: 'pin', text: 'Не усыплять', on: !!a.pinned,
     action: () => invoke('update_account', { id: a.id, name: a.name, color: a.color, proxy: a.proxy, pinned: !a.pinned }).catch(alertErr),
-  });
+  }, MENU_PIN_PATH]);
   // «Только личные сообщения»: the red dot, count and notifications of this account leave out groups and channels
   const allPersonal = state.accounts.every((x) => x.personal_only);
-  items.push(
-    { item: 'Separator' },
-    {
-      id: 'personal', text: 'Только личные сообщения', checked: !!a.personal_only,
-      action: () => invoke('set_personal_only', { id: a.id, on: !a.personal_only }).catch(alertErr),
-    },
-  );
+  rows.push(sep, [{
+    id: 'personal', text: 'Только личные сообщения', on: !!a.personal_only,
+    action: () => invoke('set_personal_only', { id: a.id, on: !a.personal_only }).catch(alertErr),
+  }, MENU_PERSON_PATH]);
   if (state.accounts.length > 1) {
-    items.push({
+    rows.push([{
       id: 'personal-all', text: allPersonal ? 'Группы и каналы снова у всех аккаунтов' : 'Только личные у всех аккаунтов',
       action: () => invoke('set_personal_only', { id: null, on: !allPersonal }).catch(alertErr),
-    });
+    }, CHATS_PATH]);
   }
-  items.push({ item: 'Separator' });
-  if (i > 0) items.push({ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) });
-  if (i < state.accounts.length - 1) items.push({ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) });
-  items.push({ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) });
-  if (a.restart_needed) items.push({ item: 'Separator' }, { id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) });
+  rows.push(sep);
+  if (i > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) }, MENU_UP_PATH]);
+  if (i < state.accounts.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) }, MENU_DOWN_PATH]);
+  rows.push([{ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) }, MENU_TRASH_PATH, true]);
+  if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) }, REFRESH_PATH]);
+  const items = await Promise.all(rows.map((r) => (r === sep ? sep : iconItem(r[0], r[1], r[2]))));
   const menu = await Menu.new({ items });
   await menu.popup();
 }

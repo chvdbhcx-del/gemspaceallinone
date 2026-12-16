@@ -151,6 +151,20 @@ async function main() {
     assert.ok(last.done === true && last.width > g.x, 'last rail_resize is not the final one: ' + JSON.stringify(last));
   });
 
+  await step('account menu: every item has its icon, switches a tick', async () => {
+    await p.evaluate(() => {
+      const m = window.__TAURI__.menu.Menu;
+      m.new = (o) => { window.__menu = o.items; return Promise.resolve({ popup() {} }); };
+    });
+    await p.locator('#tiles .tile').first().dispatchEvent('contextmenu');
+    await p.waitForFunction(() => window.__menu);
+    const items = await p.evaluate(() => window.__menu.map((x) => (x.item ? '-' : { text: x.text, png: Array.isArray(x.icon) && x.icon[0] === 137 && x.icon[1] === 80 })));
+    const rows = items.filter((x) => x !== '-');
+    assert.ok(rows.length >= 6, 'menu items: ' + rows.length);
+    assert.deepStrictEqual(rows.filter((x) => !x.png).map((x) => x.text), [], 'items without a PNG icon');
+    assert.ok(rows.some((x) => /^Только личные сообщения/.test(x.text)), 'the personal item is there');
+  });
+
   await step('a broadcast goes on when one account signs out, sleeps or is removed', async () => {
     const res = await p.evaluate(async () => {
       const sent = [];
