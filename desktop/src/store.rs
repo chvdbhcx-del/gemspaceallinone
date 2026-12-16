@@ -76,6 +76,14 @@ pub struct Settings {
     pub max_awake: usize,
     /// sleeping accounts are woken in turns for a short while, for their counters (lib.rs, patrol)
     pub patrol: bool,
+    /// how often the patrol checks: "auto" (by the number of sleeping accounts, see patrol_plan) or "custom"
+    /// (the three values below)
+    pub patrol_pace: String,
+    /// custom pace: minutes between two checks of one account, accounts awake for a check at the same time,
+    /// seconds a check lasts at most
+    pub patrol_every: u32,
+    pub patrol_slots: u32,
+    pub patrol_visit: u32,
     pub notifications: bool,
     /// show the message text in notifications
     pub notify_preview: bool,
@@ -122,7 +130,37 @@ pub fn hour_wait(times: &[i64], now: i64, max: usize) -> i64 {
     (recent[recent.len() - max.max(1)] + HOUR - now).max(1)
 }
 
+/// What the patrol does: accounts awake for a check at the same time, how long a check lasts at most, and
+/// the pause before an account is checked again.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct PatrolPlan {
+    pub slots: usize,
+    pub visit_secs: u64,
+    pub again_secs: u64,
+}
+
+/// From this much of the computer's memory in use the automatic pace wakes one account less.
+pub const PATROL_BUSY: u32 = 65;
+
 impl Settings {
+    /// The patrol's pace for `asleep` sleeping accounts with `memory` percent of the computer's memory in use.
+    /// «Авто»: a check takes about 15 s and a round should take about 4 minutes, so one account awake per 16
+    /// sleeping ones, 1 to 4, one less while memory is busy (the rail's settings show the same numbers).
+    pub fn patrol_plan(&self, asleep: usize, memory: Option<u32>) -> PatrolPlan {
+        if self.patrol_pace == "custom" {
+            return PatrolPlan {
+                slots: self.patrol_slots.clamp(1, 8) as usize,
+                visit_secs: self.patrol_visit.clamp(10, 120) as u64,
+                again_secs: self.patrol_every.clamp(1, 60) as u64 * 60,
+            };
+        }
+        let mut slots = asleep.div_ceil(16).clamp(1, 4);
+        if memory.is_some_and(|m| m >= PATROL_BUSY) {
+            slots = (slots - 1).max(1);
+        }
+        PatrolPlan { slots, visit_secs: 30, again_secs: 240 }
+    }
+
     /// Keeps the broadcast limits sane whatever the rail or a backup file says.
     pub fn clamp(&mut self) {
         self.max_awake = self.max_awake.clamp(1, 60);
@@ -131,6 +169,12 @@ impl Settings {
         self.bc_pause_min = self.bc_pause_min.clamp(BC_PAUSE_FLOOR, 600);
         self.bc_pause_max = self.bc_pause_max.clamp(self.bc_pause_min, 900);
         self.grid_width = self.grid_width.clamp(GRID_WIDTH.0, GRID_WIDTH.1);
+        if self.patrol_pace != "custom" {
+            self.patrol_pace = "auto".into();
+        }
+        self.patrol_every = self.patrol_every.clamp(1, 60);
+        self.patrol_slots = self.patrol_slots.clamp(1, 8);
+        self.patrol_visit = self.patrol_visit.clamp(10, 120);
         if !RAIL_VIEWS.contains(&self.rail_view.as_str()) {
             self.rail_view = RAIL_VIEWS[0].into();
         }
@@ -143,6 +187,10 @@ impl Default for Settings {
             sleep_enabled: true,
             max_awake: 8,
             patrol: true,
+            patrol_pace: "auto".into(),
+            patrol_every: 4,
+            patrol_slots: 2,
+            patrol_visit: 30,
             notifications: true,
             notify_preview: true,
             close_to_tray: true,
@@ -1014,5 +1062,25 @@ mod tests {
         assert!(to.join("Cookies").exists() && to.join("Service Worker").exists());
         assert!(!to.join("Cache").exists() && !to.join("Service Worker").join("CacheStorage").exists() && !to.join("stale").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn patrol_plan_auto_follows_the_sleeping_accounts() {
+        let s = Settings::default();
+        assert_eq!(s.patrol_plan(5, None), PatrolPlan { slots: 1, visit_secs: 30, again_secs: 240 });
+        assert_eq!(s.patrol_plan(30, Some(50)).slots, 2); // 38 accounts, 8 loaded
+        assert_eq!(s.patrol_plan(40, None).slots, 3);
+        assert_eq!(s.patrol_plan(200, None).slots, 4);
+        assert_eq!(s.patrol_plan(30, Some(PATROL_BUSY)).slots, 1); // busy memory: one less
+        assert_eq!(s.patrol_plan(5, Some(90)).slots, 1);
+    }
+
+    #[test]
+    fn patrol_plan_custom_and_clamped() {
+        let mut s = Settings { patrol_pace: "custom".into(), patrol_every: 0, patrol_slots: 99, patrol_visit: 5, ..Settings::default() };
+        assert_eq!(s.patrol_plan(30, Some(90)), PatrolPlan { slots: 8, visit_secs: 10, again_secs: 60 });
+        s.patrol_pace = "weird".into();
+        s.clamp();
+        assert_eq!((s.patrol_pace.as_str(), s.patrol_every, s.patrol_slots, s.patrol_visit), ("auto", 1, 8, 10));
     }
 }
