@@ -266,6 +266,9 @@ struct ChatRow {
     unread: u32,
     #[serde(default)]
     avatar: String,
+    /// "group", "channel" or "p2p" as Gem Space's own chat store says (shared/forward.js), "" when not known
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
 }
 
 impl ChatRow {
@@ -277,6 +280,9 @@ impl ChatRow {
         self.preview = self.preview.chars().take(160).collect();
         if !store::is_data_image(&self.avatar, 16_000) {
             self.avatar.clear();
+        }
+        if !matches!(self.kind.as_str(), "group" | "channel" | "p2p") {
+            self.kind.clear();
         }
         self
     }
@@ -1937,6 +1943,33 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
     }
 }
 
+/// «Покинуть группу» / «Удалить чат» from the menu of "Все чаты", after the rail asked once more: the account is
+/// shown and its page leaves the group (if it is one) and deletes the chat through Gem Space itself
+/// (shared/forward.js, `__hoviGone`). Only a chat the account's page lists.
+#[tauri::command]
+async fn chat_leave(app: AppHandle, account: String, name: String, kind: String) -> Result<(), String> {
+    if !matches!(kind.as_str(), "group" | "channel" | "p2p") {
+        return Err("Неизвестный вид чата".into());
+    }
+    let (reserved, rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё занят: дождитесь конца рассылки или пересылки")?;
+    switch_to(&app, &account)?;
+    wait_loaded(&app, &account, true).await?;
+    let wv = loaded_page(&app, &account)?;
+    let j = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
+    let (jn, jk, jt) = (j(&name), j(&kind), j(&reserved.token));
+    let _ = wv.eval(format!(
+        "if (window.__hoviGone) window.__hoviGone({jn}, {jk}, {jt}); \
+         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jt}, ok: false, error: 'Страница ещё не загрузилась' }});"
+    ));
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    drop(reserved);
+    match answer {
+        Ok(Ok((true, _))) => Ok(()),
+        Ok(Ok((false, error))) => Err(if error.is_empty() { "Не получилось".into() } else { error.chars().take(200).collect() }),
+        _ => Err("Страница не ответила".into()),
+    }
+}
+
 /// Announces reminders that came due with a system notification (even with message notifications off: the
 /// user set them), once for each time they were set for. The rail shows them as due until they are moved,
 /// removed, or their chat is opened from "Все чаты".
@@ -2554,6 +2587,7 @@ pub fn run() {
             set_chat_meta,
             set_templates,
             template_insert,
+            chat_leave,
             restart_app
         ])
         .setup(|app| {
@@ -2757,7 +2791,7 @@ mod tests {
 
     #[test]
     fn chat_avatars_are_small_pictures_only() {
-        let row = |avatar: &str| ChatRow { name: "Ирина".into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into() };
+        let row = |avatar: &str| ChatRow { name: "Ирина".into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into(), kind: String::new() };
         let ok = "data:image/jpeg;base64,/9j/4AAQ+==";
         assert_eq!(row(ok).clean().avatar, ok);
         assert_eq!(row("https://cdn.gemspace.com/a.jpg").clean().avatar, "");
@@ -2769,7 +2803,7 @@ mod tests {
 
     #[test]
     fn chat_pictures_go_to_the_rail_once_by_key() {
-        let row = |name: &str, avatar: &str| ChatRow { name: name.into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into() };
+        let row = |name: &str, avatar: &str| ChatRow { name: name.into(), time: String::new(), preview: String::new(), unread: 0, avatar: avatar.into(), kind: String::new() };
         let pic = "data:image/jpeg;base64,/9j/4AAQ+==";
         let key = avatar_key(pic);
         assert!(key.starts_with("h:") && key.len() == 18, "{key}");

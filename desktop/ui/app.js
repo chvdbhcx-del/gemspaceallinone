@@ -1138,11 +1138,17 @@ async function openOverlay(kind, a) {
     body.innerHTML = `<div class="acc-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(a.icon || INFO_PATH)}</span><h1>${esc(a.title)}</h1>${a.text ? `<p>${esc(a.text)}</p>` : ''}</div>
       <div class="err"></div>
-      <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
+      <button class="btn danger-fill big wide" id="f-ok">${esc(a.ok || 'Удалить')}</button>
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
     $('#f-ok').onclick = async () => {
       $('#f-ok').disabled = true;
-      await a.act();
+      try { await a.act(); } catch (e) {
+        // the reason stays in the sheet (a chat Gem Space did not let go of, a busy account...)
+        const msg = String(typeof e === 'string' ? e : (e && e.message) || e).trim();
+        body.querySelector('.err').textContent = /[.!?…]$/.test(msg) ? msg : msg + '.';
+        $('#f-ok').disabled = false;
+        return;
+      }
       closeOverlay();
     };
   } else if (kind === 'add') {

@@ -37,6 +37,7 @@ fn main() {
         "set_chat_meta",
         "set_templates",
         "template_insert",
+        "chat_leave",
         "set_search",
         "rail_resize",
         "restart_app",

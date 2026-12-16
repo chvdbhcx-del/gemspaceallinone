@@ -129,6 +129,8 @@
     check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
     clock: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20m0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16m0 2a1 1 0 0 1 1 1v4.6l3.2 1.9a1 1 0 1 1-1 1.72l-3.7-2.2A1 1 0 0 1 11 12V7a1 1 0 0 1 1-1',
     edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z',
+    leave: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z',
+    trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM8 9h8v10H8zm7.5-5-1-1h-5l-1 1H5v2h14V4z',
   };
   function svg(name, size, cls) {
     size = size || 24;
@@ -182,6 +184,9 @@
       '.hovi-btn:hover{background:var(--base-30,#e7e6e8)}',
       '.hovi-btn.primary{background:var(--brand-primary-40,#ff4d4d);color:#fff}',
       '.hovi-btn.primary:hover{background:var(--brand-primary-50,#cf4041)}',
+      '.hovi-btn.primary.hot{background:var(--danger-40,#e34646)}',
+      '.hovi-btn.primary.hot:hover{filter:brightness(.92)}',
+      '.hovi-btn:disabled{opacity:.6;cursor:default}',
       '.hovi-btn.danger{margin-inline-end:auto;background:none;color:var(--danger-40,#e34646)}',
       '.hovi-btn.link{background:none;color:var(--brand-secondary-40,#8c6df2);padding:0 4px}',
       '.hovi-list{margin:0 -8px}',
@@ -586,7 +591,7 @@
 
   // ---------- Gem Space's own menus: our items at their end, made like their own items ----------
 
-  function nativeItem(tpl, icon, title, arrow, onClick) {
+  function nativeItem(tpl, icon, title, arrow, onClick, danger) {
     var b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('data-hovi', '1');
@@ -608,12 +613,72 @@
       b.innerHTML = '<span class="hovi-ic">' + svg(icon) + '</span><span class="hovi-tt"></span>' + (arrow ? '<span class="hovi-end">' + svg('chevron', 20) + '</span>' : '');
       b.querySelector('.hovi-tt').textContent = title;
     }
+    if (danger) {
+      b.style.color = 'var(--danger-40,#e34646)';
+      var ds = b.querySelectorAll('svg, span');
+      for (var k = 0; k < ds.length; k++) ds[k].style.color = 'var(--danger-40,#e34646)';
+    }
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function (e) {
       e.stopPropagation();
       onClick(b, e);
     });
     return b;
+  }
+
+  // ---------- leaving a group and deleting a chat (done by shared/forward.js through Gem Space itself) ----------
+
+  // Gem Space's own "Покинуть группу" of a menu, if it has one: ours replaces it there, as ours also deletes the chat
+  function nativeLeave(box) {
+    var items = box.querySelectorAll('[data-test^="menu-item-"]');
+    for (var i = 0; i < items.length; i++) {
+      var id = items[i].getAttribute('data-test'), t = text(items[i]).toLowerCase();
+      if (/leave|exit|quit/i.test(id) || /^(покинуть|выйти|leave)/.test(t)) return items[i];
+    }
+    return null;
+  }
+  var GONE = {
+    group: { icon: 'leave', item: 'Покинуть группу', title: 'Покинуть группу?', ok: 'Покинуть',
+      text: 'Вы выйдете из группы, и она сразу удалится из списка чатов этого аккаунта. Вернуться можно будет только по новому приглашению.' },
+    channel: { icon: 'leave', item: 'Покинуть канал', title: 'Покинуть канал?', ok: 'Покинуть',
+      text: 'Вы отпишетесь от канала, и он сразу удалится из списка чатов этого аккаунта.' },
+    p2p: { icon: 'trash', item: 'Удалить чат', title: 'Удалить чат?', ok: 'Удалить',
+      text: 'Переписка удалится из списка чатов этого аккаунта.' },
+  };
+  function goneDialog(chat, kind) {
+    var g = GONE[kind];
+    modal(function (box, close) {
+      box.innerHTML = '<h3></h3><p class="hovi-hint"></p><p class="hovi-hint"></p>';
+      box.querySelector('h3').textContent = g.title;
+      var ps = box.querySelectorAll('p');
+      ps[0].textContent = chat;
+      ps[1].textContent = g.text;
+      buttons(box, [
+        { title: 'Отмена', onClick: close },
+        { title: g.ok, kind: 'primary hot', onClick: function (e) {
+          var btn = e.currentTarget;
+          if (!window.__hoviGone) { toast('Gem Space ещё загружается, попробуйте через минуту'); return close(); }
+          btn.disabled = true;
+          btn.textContent = kind === 'p2p' ? 'Удаляю…' : 'Выхожу…';
+          window.__hoviGone(chat, kind, function (ok, error) {
+            close();
+            toast(ok ? (kind === 'p2p' ? 'Чат удалён' : kind === 'channel' ? 'Вы покинули канал, он удалён' : 'Вы покинули группу, чат удалён') : error);
+          });
+        } },
+      ]);
+    });
+  }
+  function goneItems(box, tpl, chat) {
+    var kind = window.__hoviChatKind ? window.__hoviChatKind(chat) : '';
+    // not known (Gem Space's chats not loaded yet): both, and the page checks which one it is when it is chosen
+    var kinds = kind ? [kind] : ['group', 'p2p'];
+    kinds.forEach(function (k) {
+      box.appendChild(nativeItem(tpl, GONE[k].icon, GONE[k].item, false, function () {
+        closeNative();
+        var real = window.__hoviChatKind ? window.__hoviChatKind(chat) : '';
+        goneDialog(chat, real || k);
+      }, true));
+    });
   }
 
   function addToMenu(box, chat, inOpenChat) {
@@ -651,6 +716,13 @@
       noteDialog(chat);
       closeNative();
     }));
+    // «Покинуть группу» / «Удалить чат» at the very end, in red, after a line; Gem Space's own
+    // «Покинуть группу» (shown only in some groups, and it leaves the chat in the list) gives way to ours
+    var nl = nativeLeave(box);
+    if (nl) nl.style.display = 'none';
+    var sep2 = sep.cloneNode(true);
+    box.appendChild(sep2);
+    goneItems(box, tpl, chat);
     // Gem Space's own items close our submenu, as its own submenus do
     box.addEventListener('mouseover', function (e) {
       var b = e.target.closest && e.target.closest('button');
