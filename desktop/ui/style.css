@@ -807,3 +807,12 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   .bc-lead-more { display: none; }
   .bc-form #f-ok { position: sticky; bottom: 12px; z-index: 2; }
 }
+/* «Как часто проверять»: own values under «Свои», and what the choice costs */
+.pace-custom { display: flex; flex-direction: column; gap: 8px; max-height: 0; overflow: hidden; opacity: 0; margin-bottom: -12px; transition: max-height var(--mid) var(--ease), opacity var(--mid) ease, margin var(--mid) var(--ease); }
+.pace-custom.open { max-height: 200px; opacity: 1; margin-bottom: 0; }
+.pace-step { display: flex; align-items: center; gap: 10px; }
+.pace-step > span:first-child { flex: 1; font-weight: 700; }
+.pace-step .stepper button { width: 30px; height: 30px; }
+.pace-step i { font-style: normal; color: var(--muted); width: 34px; font-size: var(--fs-sm); }
+.pace-sum { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; }
+.pace-sum b { color: var(--fg); }
