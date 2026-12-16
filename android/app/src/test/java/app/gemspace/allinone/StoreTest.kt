@@ -112,4 +112,16 @@ class StoreTest {
         assertEquals(INK_WHITE, inkOn(0xFF000000.toInt()))
         assertEquals(INK_DARK, inkOn(0xFFFFFFFF.toInt()))
     }
+
+    @Test
+    fun patrolPlanAutoAndCustom() {
+        val s = Settings()
+        assertEquals(PatrolPlan(1, 25, 8), patrolPlan(s, 10, false))
+        assertEquals(PatrolPlan(2, 25, 8), patrolPlan(s, 30, false)) // 35-40 accounts
+        assertEquals(PatrolPlan(1, 25, 8), patrolPlan(s, 30, true)) // short of memory
+        s.patrolPace = "custom"; s.patrolEvery = 0; s.patrolSlots = 9; s.patrolVisit = 500
+        assertEquals(PatrolPlan(4, 120, 1), patrolPlan(s, 30, true))
+        s.patrolPace = "weird"; s.clampPatrol()
+        assertEquals("auto", s.patrolPace)
+    }
 }

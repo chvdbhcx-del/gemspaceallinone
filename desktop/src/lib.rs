@@ -956,27 +956,31 @@ fn memory_guard(app: &AppHandle) {
     }
 }
 
-/// How many sleeping accounts the patrol visits at the same time, and how long a visit lasts at most and
-/// at least once the page shows its chat list.
-const PATROL_SLOTS: usize = 4;
-const PATROL_MAX: std::time::Duration = std::time::Duration::from_secs(40);
+/// A visit ends once the page shows its chat list and this long has passed (the plan's visit time when shorter).
 const PATROL_MIN: std::time::Duration = std::time::Duration::from_secs(12);
 /// The patrol starts no visit from this much of the computer's memory in use, and again only below
 /// PATROL_RESUME.
-const PATROL_MEMORY: u32 = 80;
-const PATROL_RESUME: u32 = 75;
-/// An account is visited again after this pause; one that showed no chat list twice in a row (signed out)
-/// after the longer one.
-const PATROL_AGAIN: std::time::Duration = std::time::Duration::from_secs(180);
+const PATROL_MEMORY: u32 = 75;
+const PATROL_RESUME: u32 = 70;
+/// An account that showed no chat list twice in a row (signed out) is visited again only after this pause.
 const PATROL_SIGNED_OUT: std::time::Duration = std::time::Duration::from_secs(1800);
 
-/// The patrol (обход спящих): sleeping accounts are woken in turns, a few at a time, for up to 40 seconds,
+/// The patrol (обход спящих): sleeping accounts are woken in turns, a few at a time, for up to half a minute
+/// (Settings::patrol_plan: how many at once and how often, automatic by the number of sleeping accounts),
 /// so their unread counters stay current and new messages are announced even though they sleep. A visited
 /// account stays hidden and asleep for the user (moon on its tile); opening it makes it a normal awake one.
-/// 60 sleeping accounts take about 10 minutes for a round.
+/// One visit starts per check (every 5 seconds), so pages don't all load in the same second.
 fn patrol(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let settings = st.store.lock().unwrap().settings.clone();
+    let (settings, asleep) = {
+        let store = st.store.lock().unwrap();
+        let live = st.live.lock().unwrap();
+        (store.settings.clone(), store.accounts.len().saturating_sub(live.lru.len()))
+    };
+    let memory = memory_load();
+    let plan = settings.patrol_plan(asleep, memory);
+    let visit_max = std::time::Duration::from_secs(plan.visit_secs);
+    let visit_min = PATROL_MIN.min(visit_max);
     let now = std::time::Instant::now();
     // visits that are over (not while the page does something for the user)
     let over: Vec<(String, bool)> = {
@@ -985,7 +989,7 @@ fn patrol(app: &AppHandle) {
             .iter()
             .filter(|(id, (t, chats))| {
                 !keeps_awake(&live, id.as_str())
-                    && (now.duration_since(*t) >= PATROL_MAX || (*chats && now.duration_since(*t) >= PATROL_MIN))
+                    && (now.duration_since(*t) >= visit_max || (*chats && now.duration_since(*t) >= visit_min))
             })
             .map(|(id, (_, chats))| (id.clone(), *chats))
             .collect()
@@ -1031,7 +1035,6 @@ fn patrol(app: &AppHandle) {
     if !settings.sleep_enabled || !settings.patrol {
         return;
     }
-    let memory = memory_load();
     {
         let mut live = st.live.lock().unwrap();
         if memory.is_some_and(|m| m >= PATROL_MEMORY) {
@@ -1039,7 +1042,7 @@ fn patrol(app: &AppHandle) {
         } else if memory.is_none_or(|m| m < PATROL_RESUME) {
             live.patrol_paused = false;
         }
-        if live.patrol_paused || live.patrol.len() >= PATROL_SLOTS {
+        if live.patrol_paused || live.patrol.len() >= plan.slots {
             return;
         }
     }
@@ -1054,14 +1057,15 @@ fn patrol(app: &AppHandle) {
             .filter(|a| !(a.shared && !a.wants_shared()) && !live.crashed.contains(&a.id))
             .filter(|a| {
                 // once around is enough for now: an account is visited again only after a pause
-                let pause = if live.patrol_empty.get(&a.id).is_some_and(|n| *n >= 2) { PATROL_SIGNED_OUT } else { PATROL_AGAIN };
+                let pause = if live.patrol_empty.get(&a.id).is_some_and(|n| *n >= 2) { PATROL_SIGNED_OUT } else { std::time::Duration::from_secs(plan.again_secs) };
                 live.patrol_seen.get(&a.id).is_none_or(|(t, _)| now.duration_since(*t) >= pause)
             })
             .map(|a| (live.patrol_seen.get(&a.id).map(|(t, _)| *t), a.id.clone()))
             .collect()
     };
     next.sort();
-    let free = PATROL_SLOTS.saturating_sub(st.live.lock().unwrap().patrol.len());
+    // one new visit per check: the pages load one after another, not all in the same second
+    let free = plan.slots.saturating_sub(st.live.lock().unwrap().patrol.len()).min(1);
     let mut created = false;
     for (_, id) in next.into_iter().take(free) {
         let _life = lifecycle(app);

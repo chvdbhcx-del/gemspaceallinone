@@ -951,6 +951,17 @@ const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2
 const SIZE_PATH = 'M9 4v3h5v12h3V7h5V4zm-6 8h3v7h3v-7h3V9H3z';
 const SCALES = [80, 90, 100, 110, 125, 150];
 // the rail views: value, button text, what it is
+// how often sleeping accounts are checked: [value, button, hint, {every: minutes between checks of one account,
+// slots: accounts awake for a check at the same time, visit: seconds a check lasts at most}]
+const PACES = [
+  ['auto', 'Авто', 'Подбирается по числу аккаунтов и свободной памяти'],
+  ['custom', 'Свои', 'Свои значения'],
+];
+// «Авто»: about 15 s a check, a round of the sleeping accounts in ~4 minutes: one awake for a check per 16
+// sleeping accounts, 1 to 4 (the app takes one less while the computer's memory is busy)
+const autoPatrol = (asleep) => ({ every: 4, slots: Math.max(1, Math.min(4, Math.ceil(asleep / 16))), visit: 30 });
+const pace = (s) => (s.patrol_pace === 'custom' ? 'custom' : 'auto');
+const paceStep = (id, label, unit, v, min, max) => `<div class="pace-step"><span>${label}</span><span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="${id}" min="${min}" max="${max}" value="${v}"><button type="button" data-d="1" aria-label="Больше">+</button></span><i>${unit}</i></div>`;
 const VIEWS = [['classic', 'Обычный', 'Плитки с именами, поиск по Ctrl+K'], ['list', 'Список', 'Широкий список с поиском и группами'], ['grid', 'Сетка', 'Аватары в два ряда, помещается вдвое больше аккаунтов']];
 const VIEW_PATH = 'M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h8v8h-8zm2 2v4h4v-4z';
 const GEAR_PATH = 'M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z';
@@ -1336,6 +1347,15 @@ async function openOverlay(kind, a) {
         <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
           <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
         ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
+        <div class="set-row set-col" id="s-pace-row"><div class="set-head"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Как часто проверять</b><small id="s-pace-hint"></small></span></div>
+          <div class="seg" id="s-pace" role="radiogroup" aria-label="Как часто проверять">${PACES.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === pace(s) ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div>
+          <div class="pace-custom" id="s-pace-custom">
+            ${paceStep('s-pace-every', 'Проверять аккаунт раз в', 'мин', s.patrol_every || 4, 1, 60)}
+            ${paceStep('s-pace-slots', 'Будить одновременно', 'акк.', s.patrol_slots || 2, 1, 8)}
+            ${paceStep('s-pace-visit', 'Держать проснувшимся до', 'сек', s.patrol_visit || 30, 10, 120)}
+          </div>
+          <div class="pace-sum" id="s-pace-sum"></div>
+        </div>
       </div>
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
@@ -1378,12 +1398,13 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer"><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
         btn.onclick = () => {
           seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill();
+          if (seg.id === 's-pace') syncPace();
           if (seg.id === 's-view') { $('#s-view-hint').textContent = VIEWS.find(([v]) => v === btn.dataset.v)[2]; syncFind(); }
         };
       });
@@ -1399,6 +1420,35 @@ async function openOverlay(kind, a) {
       sm.textContent = list ? 'В виде «Список» поиск всегда над аккаунтами' : sm.dataset.on;
     };
     syncFind();
+    // «Как часто проверять»: the preset's values, or the user's own under «Свои», and what they cost
+    const paceOwn = () => {
+      const n = (id, lo, hi, d) => Math.max(lo, Math.min(hi, parseInt($(id).value, 10) || d));
+      return { every: n('#s-pace-every', 1, 60, 4), slots: n('#s-pace-slots', 1, 8, 2), visit: n('#s-pace-visit', 10, 120, 30) };
+    };
+    const paceVals = () => {
+      const v = ($('#s-pace .on') || {}).dataset?.v || 'auto';
+      return v === 'custom' ? paceOwn() : autoPatrol(Math.max(0, state.accounts.length - clampMax()));
+    };
+    const syncPace = () => {
+      const v = ($('#s-pace .on') || {}).dataset?.v || 'auto';
+      const p = paceVals();
+      $('#s-pace-hint').textContent = PACES.find(([x]) => x === v)[2];
+      $('#s-pace-custom').classList.toggle('open', v === 'custom');
+      // a check usually ends about 15 s after waking (once the chat list shows), at most after p.visit
+      const asleep = Math.max(0, state.accounts.length - clampMax());
+      const round = Math.ceil(asleep / p.slots) * Math.min(p.visit, 15) / 60;
+      const each = Math.max(p.every, round);
+      const gb = (p.slots * 0.45).toFixed(1).replace('.', ',') + '\u00a0ГБ';
+      const mins = (m) => (m < 1.5 ? 'раз в минуту' : `раз в\u00a0${Math.round(m)}\u00a0мин`);
+      $('#s-pace-sum').innerHTML = asleep
+        ? `<b>${asleep} спящих</b> проверяются примерно ${mins(each)}, по ${p.slots} ${p.slots === 1 ? 'аккаунту' : 'аккаунта'} за раз. Проверка берёт до <b>${gb}</b> памяти и останавливается, когда память компьютера занята больше чем на\u00a075%.`
+        : `Сейчас все аккаунты загружены, проверять нечего. Проверка берёт до <b>${gb}</b> памяти.`;
+    };
+    $('#s-pace-custom').querySelectorAll('.pace-step').forEach((st) => {
+      const inp = st.querySelector('input');
+      st.querySelectorAll('button').forEach((b) => { b.onclick = () => { inp.value = Math.max(+inp.min, Math.min(+inp.max, (parseInt(inp.value, 10) || 0) + Number(b.dataset.d))); syncPace(); }; });
+      inp.addEventListener('input', syncPace);
+    });
     const max = $('#s-max');
     const OFF_HINT = 'Работает при включённом спящем режиме';
     const syncMax = () => {
@@ -1411,10 +1461,13 @@ async function openOverlay(kind, a) {
       });
       // dimmed rows are off for the keyboard too, not only for the mouse
       max.disabled = off; $('#s-patrol').disabled = off;
+      const paceOff = off || !$('#s-patrol').checked;
+      $('#s-pace-row').classList.toggle('off', paceOff);
+      $('#s-pace-row').querySelectorAll('button, input').forEach((x) => { x.disabled = paceOff; });
       syncSteps();
     };
     const clampMax = () => Math.max(1, Math.min(60, parseInt(max.value, 10) || 8));
-    const steps = body.querySelectorAll('.stepper button');
+    const steps = $('#s-max-row').querySelectorAll('.stepper button');
     const syncSteps = () => { const v = clampMax(); const off = !$('#s-sleep').checked; steps.forEach((b) => { b.disabled = off || (Number(b.dataset.d) < 0 ? v <= 1 : v >= 60); }); };
     steps.forEach((btn) => {
       btn.onclick = () => {
@@ -1426,6 +1479,9 @@ async function openOverlay(kind, a) {
     max.addEventListener('input', syncSteps);
     max.addEventListener('change', () => { max.value = clampMax(); syncSteps(); });
     $('#s-sleep').addEventListener('change', syncMax); syncMax();
+    max.addEventListener('input', syncPace); max.addEventListener('change', syncPace); steps.forEach((b) => b.addEventListener('click', syncPace));
+    $('#s-patrol').addEventListener('change', syncMax);
+    syncPace();
     // «Только личные сообщения» for every account at once, applied right away (one account: right-click its tile)
     const personal = $('#s-personal');
     personal.indeterminate = state.accounts.some((x) => x.personal_only) && !state.accounts.every((x) => x.personal_only);
@@ -1446,6 +1502,8 @@ async function openOverlay(kind, a) {
       sleep_enabled: $('#s-sleep').checked,
       max_awake: clampMax(),
       patrol: $('#s-patrol').checked,
+      patrol_pace: ($('#s-pace .on') || {}).dataset?.v === 'custom' ? 'custom' : 'auto',
+      ...(() => { const own = paceOwn(); return { patrol_every: own.every, patrol_slots: own.slots, patrol_visit: own.visit }; })(),
       close_to_tray: $('#s-tray').checked,
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
@@ -1453,8 +1511,8 @@ async function openOverlay(kind, a) {
       show_find: $('#s-find').checked,
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
+    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const settings = formSettings();
       if (!dirty(settings)) return true;

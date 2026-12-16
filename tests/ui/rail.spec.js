@@ -92,6 +92,23 @@ async function main() {
     await p.evaluate(() => { window.__answer = null; });
   });
 
+  await step('settings: «Как часто проверять» Авто, Свои and off with the patrol', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-pace', { state: 'attached' });
+    assert.ok(await p.locator('#s-pace [data-v="auto"]').evaluate((b) => b.classList.contains('on')), 'Авто is the default');
+    assert.match(await p.textContent('#s-pace-sum'), /ГБ/);
+    if (!(await p.locator('#s-patrol').isChecked())) await p.locator('#s-patrol').evaluate((el) => el.closest('label').click());
+    await p.locator('#s-pace [data-v="custom"]').evaluate((b) => b.click());
+    await p.locator('#s-pace-every').evaluate((i) => i.parentElement.querySelector('[data-d="1"]').click());
+    await p.locator('#s-patrol').evaluate((el) => el.closest('label').click());
+    assert.ok(await p.locator('#s-pace-row').evaluate((r) => r.classList.contains('off')), 'no patrol: the pace row is dimmed');
+    await p.locator('#s-patrol').evaluate((el) => el.closest('label').click());
+    await p.click('#f-ok');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const s = (await calls('set_settings')).pop().settings;
+    assert.deepStrictEqual([s.patrol, s.patrol_pace, s.patrol_every, s.patrol_slots, s.patrol_visit], [true, 'custom', 5, 2, 30]);
+  });
+
   await step('«Все чаты» opens with rows and closes', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');

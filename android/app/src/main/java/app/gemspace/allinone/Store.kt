@@ -22,6 +22,14 @@ data class Settings(
     var keepAlive: Boolean = true,
     var sleepEnabled: Boolean = true,
     var maxAwake: Int = 4,
+    /** «Проверять спящие»: sleeping accounts are woken in turns for a short check (MainActivity patrol) */
+    var patrol: Boolean = true,
+    /** "auto" (patrolPlan by the number of sleeping accounts) or "custom" (the three values below) */
+    var patrolPace: String = "auto",
+    /** custom pace: minutes between two checks of one account, accounts awake for a check at once, seconds a check lasts at most */
+    var patrolEvery: Int = 8,
+    var patrolSlots: Int = 1,
+    var patrolVisit: Int = 25,
     /** Gem Space text size in percent (WebView textZoom), 80..150 */
     var uiScale: Int = 100,
     /** broadcasts (рассылка): messages one account may send in a day, random pause in seconds, warning read */
@@ -30,11 +38,30 @@ data class Settings(
     var bcPauseMax: Int = 70,
     var bcWarned: Boolean = false,
 ) {
+    fun clampPatrol() {
+        if (patrolPace != "custom") patrolPace = "auto"
+        patrolEvery = patrolEvery.coerceIn(1, 60)
+        patrolSlots = patrolSlots.coerceIn(1, 4)
+        patrolVisit = patrolVisit.coerceIn(10, 120)
+    }
+
     fun clampBroadcast() {
         bcLimit = bcLimit.coerceIn(1, BC_LIMIT_MAX)
         bcPauseMin = bcPauseMin.coerceIn(BC_PAUSE_FLOOR, 600)
         bcPauseMax = bcPauseMax.coerceIn(bcPauseMin, 900)
     }
+}
+
+/** What the check of sleeping accounts does: accounts awake for a check at once, how long a check lasts at most,
+ *  and the pause before an account is checked again. */
+data class PatrolPlan(val slots: Int, val visitSec: Int, val againMin: Int)
+
+/** «Авто» on a phone: like Windows (store.rs patrol_plan) but half as often, for the battery: one account at a
+ *  time, two from 25 sleeping ones on, one while the phone is short of memory; each checked about every 8 minutes. */
+fun patrolPlan(s: Settings, asleep: Int, lowMemory: Boolean): PatrolPlan {
+    if (s.patrolPace == "custom") return PatrolPlan(s.patrolSlots.coerceIn(1, 4), s.patrolVisit.coerceIn(10, 120), s.patrolEvery.coerceIn(1, 60))
+    val slots = if (asleep >= 25 && !lowMemory) 2 else 1
+    return PatrolPlan(slots, 25, 8)
 }
 
 /** Ban safety for broadcasts and forwards alike, the same as on Windows (store.rs). */
@@ -147,6 +174,11 @@ class Store(context: Context?) {
                 settings.keepAlive = s.optBoolean("keepAlive", true)
                 settings.sleepEnabled = s.optBoolean("sleepEnabled", true)
                 settings.maxAwake = s.optInt("maxAwake", 4).coerceIn(1, 30)
+                settings.patrol = s.optBoolean("patrol", true)
+                settings.patrolPace = s.optString("patrolPace", "auto")
+                settings.patrolEvery = s.optInt("patrolEvery", 8)
+                settings.patrolSlots = s.optInt("patrolSlots", 1)
+                settings.patrolVisit = s.optInt("patrolVisit", 25)
                 settings.uiScale = s.optInt("uiScale", 100).coerceIn(80, 150)
                 settings.bcLimit = s.optInt("bcLimit", 50)
                 settings.bcPauseMin = s.optInt("bcPauseMin", 25)
@@ -157,6 +189,7 @@ class Store(context: Context?) {
             ok = false
         }
         settings.clampBroadcast()
+        settings.clampPatrol()
         try {
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
@@ -210,6 +243,11 @@ class Store(context: Context?) {
             .put("keepAlive", settings.keepAlive)
             .put("sleepEnabled", settings.sleepEnabled)
             .put("maxAwake", settings.maxAwake)
+            .put("patrol", settings.patrol)
+            .put("patrolPace", settings.patrolPace)
+            .put("patrolEvery", settings.patrolEvery)
+            .put("patrolSlots", settings.patrolSlots)
+            .put("patrolVisit", settings.patrolVisit)
             .put("uiScale", settings.uiScale)
             .put("bcLimit", settings.bcLimit)
             .put("bcPauseMin", settings.bcPauseMin)
