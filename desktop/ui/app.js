@@ -810,9 +810,10 @@ function personalHint() {
 }
 
 // Icons of the account menu: Windows draws the native menu, so each icon is the rail's own SVG path drawn into a
-// small PNG here (16 px at the screen's scale, in the menu's text colour for the system theme), kept once made.
+// small PNG here (16 px at the screen's scale, in Gem Space's menu icon colour for the system theme), kept once made.
+// The icons are the Material ones Gem Space's own menus use (Закрепить чат, Удалить чат...).
 const MENU_PENCIL_PATH = 'M3 17.3V21h3.7L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z';
-const MENU_PIN_PATH = 'M16 3v2h-1v5l3 3v2h-5v6l-1 1-1-1v-6H6v-2l3-3V5H8V3z';
+const MENU_PIN_PATH = 'M16 9V4h1V2H7v2h1v5l-2 2v2h5.2v7h1.6v-7H18v-2z';
 const MENU_PERSON_PATH = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z';
 const MENU_UP_PATH = 'M12 4 5 11l1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11z';
 const MENU_DOWN_PATH = 'M12 20l7-7-1.4-1.4-4.6 4.6V4h-2v12.2l-4.6-4.6L5 13z';
@@ -820,7 +821,8 @@ const MENU_TRASH_PATH = 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1
 const menuIcons = new Map();
 function menuIcon(path, danger) {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const color = danger ? (dark ? '#ff6b6b' : '#d13438') : dark ? '#e8e8e8' : '#3b3b3b';
+  // Gem Space's own menu colours (its --base-80 icons, --danger-40 for deleting)
+  const color = danger ? '#e34646' : dark ? '#b5b3ba' : '#65636b';
   const px = Math.max(16, Math.min(48, Math.round(16 * (window.devicePixelRatio || 1))));
   const key = `${path}|${color}|${px}`;
   if (!menuIcons.has(key)) {
