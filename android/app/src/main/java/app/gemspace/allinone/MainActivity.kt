@@ -253,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         shownConfig = configKey(resources.configuration)
         updateKeepAlive()
         bcHandler.postDelayed(remindTick, 3_000)
+        if (!demo) bcHandler.postDelayed(patrolTick, 20_000)
         openChatFrom(intent)
     }
 
@@ -2311,7 +2312,7 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             // a sleeping account: greyed colour and a moon, the initials stay fully opaque and readable
-            val sleeping = !views.containsKey(a.id) && !active
+            val sleeping = (!views.containsKey(a.id) || a.id in patrolVisits) && !active
             val fill = if (sleeping) asleep(a.color) else a.color
             tile.addView(TextView(this).apply {
                 text = tileInitials(a.name)
@@ -2683,6 +2684,8 @@ class MainActivity : AppCompatActivity() {
         val c2 = sheet.card()
         val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Спящий режим", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
         var max = s.maxAwake.coerceIn(1, 30)
+        // the check summary below follows the number of accounts in memory
+        var onMax: () -> Unit = {}
         val value = TextView(this).apply {
             text = max.toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(context, R.color.fg))
@@ -2693,7 +2696,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(ContextCompat.getColor(context, R.color.fg))
             setOnClickListener {
                 max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
-                s.maxAwake = max; store.save()
+                s.maxAwake = max; store.save(); onMax()
             }
             pressable(this, R_MD)
         }
@@ -2714,8 +2717,71 @@ class MainActivity : AppCompatActivity() {
         fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
             if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
             for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
-        sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax() }
-        syncMax()
+        // «Проверять спящие» and how often: «Авто» by the number of sleeping accounts, or own values
+        val patrolOn = sheet.toggle(c2, R.drawable.ic_eye, "Проверять спящие", "Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения", s.patrol)
+        val paceRow = sheet.row(c2, R.drawable.ic_clock, "Как часто проверять", "Подбирается по числу аккаунтов и памяти телефона", null)
+        val paceHint = (paceRow.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
+        val paceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(14)) }
+        c2.addView(paceBox)
+        val own = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (s.patrolPace == "custom") View.VISIBLE else View.GONE }
+        val sum = TextView(this).apply {
+            textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = sheet.field(false); setLineSpacing(0f, 1.15f)
+        }
+        fun syncSum() {
+            val asleep = (store.accounts.size - s.maxAwake).coerceAtLeast(0)
+            val p = patrolPlan(s, asleep, false)
+            val each = maxOf(p.againMin.toDouble(), Math.ceil(asleep / p.slots.toDouble()) * minOf(p.visitSec, 15) / 60.0)
+            val gb = String.format(java.util.Locale.US, "%.1f", p.slots * 0.3).replace('.', ',')
+            sum.text = if (asleep == 0) "Сейчас все аккаунты загружены, проверять нечего."
+                else "$asleep спящих проверяются примерно раз в\u00A0${Math.round(each)}\u00A0мин, по ${p.slots} за раз. Проверка берёт до\u00A0$gb\u00A0ГБ памяти и не идёт, когда телефону её не хватает."
+            paceHint.text = if (s.patrolPace == "custom") "Свои значения" else "Подбирается по числу аккаунтов и памяти телефона"
+        }
+        val paceSeg = segmented(listOf("Авто", "Свои"), if (s.patrolPace == "custom") 1 else 0) {
+            s.patrolPace = if (it == 1) "custom" else "auto"; store.save()
+            own.visibility = if (it == 1) View.VISIBLE else View.GONE
+            syncSum()
+        }
+        paceBox.addView(paceSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
+        fun ownStep(label: String, unit: String, get: () -> Int, set: (Int) -> Unit, lo: Int, hi: Int) {
+            val v = TextView(this).apply { text = get().toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg)) }
+            fun btn(t: String, d: Int) = TextView(this).apply {
+                text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg))
+                contentDescription = "$label: " + if (d < 0) "меньше" else "больше"
+                setOnClickListener { set((get() + d).coerceIn(lo, hi)); v.text = get().toString(); sheet.pop(v); store.save(); syncSum() }
+                pressable(this, R_MD)
+            }
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(2)) }
+            r.addView(TextView(this).apply { text = label; textSize = 14f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.fg)) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; background = sheet.field(false)
+                addView(btn("−", -1), LinearLayout.LayoutParams(dp(44), dp(44)))
+                addView(v, LinearLayout.LayoutParams(dp(34), dp(44)))
+                addView(btn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
+            })
+            r.addView(TextView(this).apply { text = unit; textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(8), 0, 0, 0) },
+                LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT))
+            own.addView(r)
+        }
+        ownStep("Раз в", "мин", { s.patrolEvery }, { s.patrolEvery = it }, 1, 60)
+        ownStep("Будить сразу", "акк.", { s.patrolSlots }, { s.patrolSlots = it }, 1, 4)
+        ownStep("Держать до", "сек", { s.patrolVisit }, { s.patrolVisit = it }, 10, 120)
+        paceBox.addView(own, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        paceBox.addView(sum)
+        syncSum()
+        onMax = { syncSum() }
+        fun syncPatrol() {
+            val on = sleepOn.isChecked && patrolOn.isChecked
+            (patrolOn.parent as View).animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
+            patrolOn.isEnabled = sleepOn.isChecked
+            listOf(paceRow, paceBox).forEach { it.animate().alpha(if (on) 1f else 0.4f).setDuration(180).start() }
+            fun enable(v: View) { v.isEnabled = on; if (v is ViewGroup) for (i in 0 until v.childCount) enable(v.getChildAt(i)) }
+            enable(paceBox)
+        }
+        patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
+        sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
+        syncMax(); syncPatrol()
         sheet.section("Вид")
         val c4 = sheet.card()
         var scale = s.uiScale
@@ -2953,6 +3019,8 @@ class MainActivity : AppCompatActivity() {
         if (isDestroyed) return
         // opening it is the tap that loads a page that went down again
         if (id in crashed) { crashed -= id; crashTimes.remove(id) }
+        // opened during a check: from now on a normal awake account
+        patrolVisits.remove(id)
         store.active = id
         store.save()
         attention.remove(id)
@@ -3201,7 +3269,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun enforceSleep() {
         if (!store.settings.sleepEnabled) return
-        sleepVictims(views.keys.toList(), store.settings.maxAwake) { keepsAwake(it) }.forEach { sleep(it) }
+        sleepVictims(views.keys.filter { it !in patrolVisits }, store.settings.maxAwake) { keepsAwake(it) }.forEach { sleep(it) }
     }
 
     /** Loads an account without opening it ("Не усыплять" at start, or turned on), unless it is awake already. */
@@ -3213,6 +3281,64 @@ class MainActivity : AppCompatActivity() {
 
     /** An old WebView (no profiles) loads the first account only. */
     private fun canLoad(id: String) = multiProfile || store.accounts.firstOrNull()?.id == id
+
+    // ---------- «Проверять спящие»: sleeping accounts are woken in turns for a short check, like on Windows ----------
+
+    /** accounts awake for a check now -> when it started; they still look asleep (moon on the tile) */
+    private val patrolVisits = HashMap<String, Long>()
+    /** when each account was last checked (or fell asleep), and its unread count then */
+    private val patrolSeen = HashMap<String, Pair<Long, Int>>()
+    /** checks in a row without a chat list (signed out): from 2 on, the account is checked every 30 minutes */
+    private val patrolEmpty = HashMap<String, Int>()
+
+    private val patrolTick = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            patrol()
+            bcHandler.postDelayed(this, 5_000)
+        }
+    }
+
+    private fun patrol() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val mi = android.app.ActivityManager.MemoryInfo()
+        (getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.getMemoryInfo(mi)
+        val s = store.settings
+        val asleep = store.accounts.count { !views.containsKey(it.id) || it.id in patrolVisits }
+        val plan = patrolPlan(s, asleep, mi.lowMemory)
+        // checks that are over: the chat list came (and a few seconds passed), or the time is up
+        for ((id, t) in patrolVisits.toList()) {
+            val came = id in chatsSeen
+            if (!(came && now - t >= 8_000 || now - t >= plan.visitSec * 1000L) || isBusy(id)) continue
+            patrolVisits.remove(id)
+            if (came) patrolEmpty.remove(id) else patrolEmpty[id] = (patrolEmpty[id] ?: 0) + 1
+            val a = store.find(id)
+            val after = a?.let { counted(it) } ?: 0
+            val before = patrolSeen.put(id, now to after)?.second
+            // opened or made «Не усыплять» meanwhile: from now on a normal awake account
+            if (views.containsKey(id) && !keepsAwake(id)) sleep(id)
+            // more unread chats than at its last check: announced (not at the first check after a start)
+            if (a != null && before != null && after > before && store.active != id) {
+                attention += id
+                if (s.notifications) Notifier.message(this, a, "", "Новых сообщений: ${after - before}")
+            }
+            render(); refreshList()
+        }
+        if (!s.sleepEnabled || !s.patrol || !multiProfile || refreshing.isNotEmpty() || mi.lowMemory) return
+        if (patrolVisits.size >= plan.slots) return
+        // one new check every 5 seconds, the sleeping account checked longest ago first
+        val next = store.accounts
+            .filter { !views.containsKey(it.id) && it.id != store.active && it.id !in crashed && canLoad(it.id) }
+            .filter { a ->
+                val pause = if ((patrolEmpty[a.id] ?: 0) >= 2) 30 * 60_000L else plan.againMin * 60_000L
+                patrolSeen[a.id]?.let { now - it.first >= pause } ?: true
+            }
+            .minByOrNull { patrolSeen[it.id]?.first ?: Long.MIN_VALUE } ?: return
+        chatsSeen -= next.id
+        patrolVisits[next.id] = now
+        if (createWebView(next.id) == null) { patrolVisits.remove(next.id); patrolSeen[next.id] = now to counted(next); return }
+        render()
+    }
 
     /** Sleeping accounts woken one by one for their chat list ("Все чаты"), then put back to sleep. */
     private val refreshing = ArrayDeque<String>()
@@ -3311,6 +3437,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sleep(id: String) {
+        patrolVisits.remove(id)
+        store.find(id)?.let { if (views.containsKey(id)) patrolSeen[id] = android.os.SystemClock.elapsedRealtime() to counted(it) }
         bcPageGone(id)
         pageReady -= id
         chatsSeen -= id

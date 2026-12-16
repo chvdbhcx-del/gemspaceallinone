@@ -30,6 +30,7 @@ object Backup {
         chatLabels.forEach { (k, v) -> map.put(k, JSONArray(v)) }
         val settings = JSONObject().put("notifications", s.notifications).put("notifyPreview", s.notifyPreview).put("keepAlive", s.keepAlive)
             .put("sleepEnabled", s.sleepEnabled).put("maxAwake", s.maxAwake).put("uiScale", s.uiScale)
+            .put("patrol", s.patrol).put("patrolPace", s.patrolPace).put("patrolEvery", s.patrolEvery).put("patrolSlots", s.patrolSlots).put("patrolVisit", s.patrolVisit)
         val o = JSONObject().put("app", "hovi-space").put("format", 1).put("platform", "android")
             .put("accounts", acc).put("settings", settings).put("labels", ls).put("chat_labels", map)
         meta?.write(o)
@@ -88,6 +89,12 @@ object Backup {
             s.sleepEnabled = j.optBoolean("sleepEnabled", s.sleepEnabled)
             s.maxAwake = j.optInt("maxAwake", s.maxAwake).coerceIn(1, 30)
             s.uiScale = j.optInt("uiScale", s.uiScale).coerceIn(80, 150)
+            s.patrol = j.optBoolean("patrol", s.patrol)
+            s.patrolPace = j.optString("patrolPace", s.patrolPace)
+            s.patrolEvery = j.optInt("patrolEvery", s.patrolEvery)
+            s.patrolSlots = j.optInt("patrolSlots", s.patrolSlots)
+            s.patrolVisit = j.optInt("patrolVisit", s.patrolVisit)
+            s.clampPatrol()
         }
         val ls = o.optJSONArray("labels") ?: JSONArray()
         for (i in 0 until ls.length()) {
