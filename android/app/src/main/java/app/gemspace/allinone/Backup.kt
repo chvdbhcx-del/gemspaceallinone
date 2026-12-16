@@ -23,7 +23,7 @@ object Backup {
 
     fun write(accounts: List<Account>, s: Settings, labels: List<Label>, chatLabels: Map<String, List<String>>, meta: ChatMeta? = null): String {
         val acc = JSONArray()
-        accounts.forEach { acc.put(JSONObject().put("id", it.id).put("name", it.name).put("color", hex(it.color)).put("pinned", it.pinned)) }
+        accounts.forEach { acc.put(JSONObject().put("id", it.id).put("name", it.name).put("color", hex(it.color)).put("pinned", it.pinned).put("personal_only", it.personalOnly)) }
         val ls = JSONArray()
         labels.forEach { ls.put(JSONObject().put("id", it.id).put("name", it.name).put("color", hex(it.color))) }
         val map = JSONObject()
@@ -72,12 +72,12 @@ object Backup {
             val color = color(a.optString("color")) ?: Store.COLORS[0]
             val mine = accounts.firstOrNull { it.id == id }
             if (mine != null) {
-                mine.name = name; mine.color = color; mine.pinned = a.optBoolean("pinned")
+                mine.name = name; mine.color = color; mine.pinned = a.optBoolean("pinned"); mine.personalOnly = a.optBoolean("personal_only")
                 updated++
             } else {
                 val nid = if (safeId(id)) id else newId()
                 if (nid != id) renamed[id] = nid
-                accounts += Account(nid, name, color, a.optBoolean("pinned"))
+                accounts += Account(nid, name, color, a.optBoolean("pinned"), personalOnly = a.optBoolean("personal_only"))
                 added++
             }
         }

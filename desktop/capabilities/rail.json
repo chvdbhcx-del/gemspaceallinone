@@ -8,6 +8,7 @@
     "allow-get-state",
     "allow-add-account",
     "allow-update-account",
+    "allow-set-personal-only",
     "allow-check-proxy",
     "allow-remove-account",
     "allow-move-account",

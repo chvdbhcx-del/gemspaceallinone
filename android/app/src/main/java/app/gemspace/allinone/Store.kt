@@ -12,6 +12,8 @@ data class Account(
     /** the account's own Gem Space picture for its tile (shared/chats.js): a small JPEG data URL (never an https
      *  address, it would bypass the proxy); empty shows the initials. Kept so a sleeping account still shows it. */
     var avatar: String = "",
+    /** «Только личные сообщения»: its badge and notifications count personal chats only, no groups or channels */
+    var personalOnly: Boolean = false,
 )
 
 data class Settings(
@@ -132,7 +134,7 @@ class Store(context: Context?) {
                 val a = arr.getJSONObject(i)
                 val id = a.getString("id")
                 if (id.isEmpty() || accounts.any { it.id == id }) { ok = false; continue }
-                accounts += Account(id, a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")))
+                accounts += Account(id, a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")), a.optBoolean("personal_only"))
             } catch (e: Exception) {
                 ok = false
             }
@@ -199,6 +201,7 @@ class Store(context: Context?) {
         val arr = JSONArray()
         accounts.forEach {
             arr.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color).put("pinned", it.pinned)
+                .put("personal_only", it.personalOnly)
                 .apply { if (it.avatar.isNotEmpty()) put("avatar", it.avatar) })
         }
         val s = JSONObject()

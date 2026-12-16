@@ -80,6 +80,13 @@ class MainActivity : AppCompatActivity() {
      *  (a broadcast sent in the background waits for it) */
     private val chatsSeen = HashSet<String>()
     private val unread = HashMap<String, Int>()
+    /** unread messages of personal chats only (shared/forward.js), for accounts set to «Только личные сообщения» */
+    private val personal = HashMap<String, Int>()
+    /** the number on an account's tile: everything unread, or personal chats only once its page counted them */
+    private fun counted(a: Account): Int {
+        val all = unread[a.id] ?: 0
+        return if (a.personalOnly) personal[a.id] ?: all else all
+    }
     private val attention = HashSet<String>()
     /** new messages of all accounts, from their notifications (Feed.kt) */
     private val feed = Feed()
@@ -2337,7 +2344,7 @@ class MainActivity : AppCompatActivity() {
             })
             tile.addView(tileLabel(a.name, active), labelParams())
             // badge on the avatar's top right corner, the same place on every tile
-            val n = unread[a.id] ?: 0
+            val n = counted(a)
             // TalkBack reads what the tile shows, not only the name
             tile.contentDescription = buildString {
                 append(a.name)
@@ -2389,7 +2396,7 @@ class MainActivity : AppCompatActivity() {
         if (store.accounts.isNotEmpty()) strip.addView(toolTile(R.drawable.ic_add, "Добавить") { editAccount(null) })
         feedSlot.visibility = if (store.accounts.isEmpty()) View.GONE else View.VISIBLE
         shownUnread.clear()
-        store.accounts.forEach { shownUnread[it.id] = unread[it.id] ?: 0 }
+        store.accounts.forEach { shownUnread[it.id] = counted(it) }
         shownTiles.clear()
         store.accounts.forEach { shownTiles += it.id }
         shownActive = if (listOpen) null else store.active
@@ -2444,7 +2451,7 @@ class MainActivity : AppCompatActivity() {
     private var keepAliveAt = 0L
     private val keepAliveRun = Runnable {
         keepAliveAt = android.os.SystemClock.uptimeMillis()
-        Notifier.updateKeepAlive(this, views.size, store.accounts.size, unread.values.sum())
+        Notifier.updateKeepAlive(this, views.size, store.accounts.size, store.accounts.sumOf { counted(it) })
     }
 
     /** The keep-alive notification follows the counts, at most once in 2 s (it is posted only when they change). */
@@ -2480,6 +2487,14 @@ class MainActivity : AppCompatActivity() {
             keep.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), keep.length - 1, keep.length, 0)
         }
         m.menu.add(0, 4, 3, keep).setContentDescription(if (a.pinned) "Не усыплять, включено" else "Не усыплять, выключено")
+        val only = android.text.SpannableStringBuilder("Только личные сообщения")
+        if (a.personalOnly) ContextCompat.getDrawable(this, R.drawable.ic_check)?.mutate()?.let { d ->
+            d.setBounds(0, 0, dp(18), dp(18))
+            d.setTint(ContextCompat.getColor(this, R.color.accentText))
+            only.append("   ")
+            only.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), only.length - 1, only.length, 0)
+        }
+        m.menu.add(0, 8, 3, only).setContentDescription(if (a.personalOnly) "Только личные сообщения, включено" else "Только личные сообщения, выключено")
         val i = store.accounts.indexOf(a)
         // an old WebView keeps one login for the first account only: that one stays first
         val fixed = if (multiProfile) 0 else 1
@@ -2505,6 +2520,7 @@ class MainActivity : AppCompatActivity() {
                     store.save(); render()
                 }
                 7 -> confirmRemove(a)
+                8 -> { a.personalOnly = !a.personalOnly; store.save(); render() }
             }
             true
         }
@@ -2598,6 +2614,8 @@ class MainActivity : AppCompatActivity() {
             val n = name.text.toString().trim()
             if (a == null) {
                 val acc = Account(store.newId(), n.ifEmpty { "Аккаунт ${store.accounts.size + 1}" }, color)
+                // every account counts personal chats only («для всех аккаунтов»): so does a new one
+                acc.personalOnly = store.accounts.isNotEmpty() && store.accounts.all { it.personalOnly }
                 store.accounts += acc
                 store.save()
                 switchTo(acc.id)
@@ -2644,6 +2662,10 @@ class MainActivity : AppCompatActivity() {
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
         val preview = sheet.toggle(c1, R.drawable.ic_text, "Текст сообщения", "Показывать в уведомлении, а не только имя", s.notifyPreview)
         val keep = sheet.toggle(c1, R.drawable.ic_bolt, "Работать в фоне", "Значок в шторке, уведомления не теряются", s.keepAlive)
+        val onlyAll = sheet.toggle(c1, R.drawable.ic_chats, "Только личные сообщения",
+            "У всех аккаунтов счётчик и уведомления только от личных чатов, без групп и каналов. Для одного аккаунта: долгое нажатие на него",
+            store.accounts.isNotEmpty() && store.accounts.all { it.personalOnly })
+        onlyAll.setOnCheckedChangeListener { _, on -> store.accounts.forEach { it.personalOnly = on }; store.save() }
         // switches apply at once (Material): every change is saved right away, so × and Back lose nothing;
         // unloading pages and redrawing the strip wait for the sheet to close
         notif.setOnCheckedChangeListener { _, on ->
@@ -3100,6 +3122,12 @@ class MainActivity : AppCompatActivity() {
             chatsSeen += id
             val arr = o.optJSONArray("chats") ?: return
             val rows = (0 until minOf(arr.length(), 40)).mapNotNull { i -> arr.optJSONObject(i)?.let { ChatRow.of(it) } }
+            // «Только личные сообщения»: the page's count of unread personal chats (-1: not known)
+            val p = o.optInt("personal", -1)
+            if (p >= 0 && personal[id] != p) {
+                personal[id] = p.coerceAtMost(1_000_000)
+                if (store.find(id)?.personalOnly == true) render()
+            }
             if (rows == chats[id]) return
             val before = unreadChats()
             chats[id] = rows
@@ -3147,6 +3175,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (o.optString("t") != "notify") return
         val account = store.find(id) ?: return
+        // «Только личные сообщения»: a message in a group or channel neither notifies nor enters the feed
+        if (account.personalOnly && o.optString("kind") in setOf("group", "channel")) return
         val added = feed.push(id, o.optString("title"), o.optString("body"), o.optString("nid"), System.currentTimeMillis())
         if (!added) return
         val visible = resumed && store.active == id

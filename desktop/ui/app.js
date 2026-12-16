@@ -256,6 +256,7 @@ function renderRail(prev) {
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     set('_title', a.name + hk + (a.crashed ? `\n${CRASHED_TEXT}` : a.awake ? '' : '\nспит, откроется по клику')
       + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
+      + (a.personal_only ? '\nточка только от личных сообщений' : '')
       + '\nПравый клик: меню. Перетащите, чтобы поменять порядок', (v) => { b.title = v; });
     const says = [a.crashed && 'страница несколько раз падала', a.restart_needed && 'прокси включится после перезапуска',
       !a.awake && 'спит', a.pinned && 'не усыпляется', a.attention && !a.unread && 'есть новое'].filter(Boolean);
@@ -801,6 +802,13 @@ function moveIndicator() {
   ind.style.opacity = '1';
 }
 
+// the hint under «Только личные сообщения» in the settings: what it does, and how many accounts have it when not all
+function personalHint() {
+  const n = state.accounts.filter((x) => x.personal_only).length;
+  const base = 'У всех аккаунтов красная точка и уведомления только от личных чатов, без групп и каналов. Для одного аккаунта: правый клик по нему';
+  return n && n < state.accounts.length ? `${base}. Сейчас включено у ${n} из ${state.accounts.length}` : base;
+}
+
 async function accountMenu(a, i) {
   const items = [
     { id: 'edit', text: 'Изменить…', action: () => openOverlay('edit', a) },
@@ -813,6 +821,22 @@ async function accountMenu(a, i) {
     id: 'pin', text: 'Не усыплять', checked: !!a.pinned,
     action: () => invoke('update_account', { id: a.id, name: a.name, color: a.color, proxy: a.proxy, pinned: !a.pinned }).catch(alertErr),
   });
+  // «Только личные сообщения»: the red dot, count and notifications of this account leave out groups and channels
+  const allPersonal = state.accounts.every((x) => x.personal_only);
+  items.push(
+    { item: 'Separator' },
+    {
+      id: 'personal', text: 'Только личные сообщения', checked: !!a.personal_only,
+      action: () => invoke('set_personal_only', { id: a.id, on: !a.personal_only }).catch(alertErr),
+    },
+  );
+  if (state.accounts.length > 1) {
+    items.push({
+      id: 'personal-all', text: allPersonal ? 'Группы и каналы снова у всех аккаунтов' : 'Только личные у всех аккаунтов',
+      action: () => invoke('set_personal_only', { id: null, on: !allPersonal }).catch(alertErr),
+    });
+  }
+  items.push({ item: 'Separator' });
   if (i > 0) items.push({ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) });
   if (i < state.accounts.length - 1) items.push({ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) });
   items.push({ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) });
@@ -1257,6 +1281,7 @@ async function openOverlay(kind, a) {
       <div class="af-card set-card">
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
+        ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
       </div>
       <div class="set-label">Память</div>
       <div class="af-card set-card">
@@ -1354,6 +1379,19 @@ async function openOverlay(kind, a) {
     max.addEventListener('input', syncSteps);
     max.addEventListener('change', () => { max.value = clampMax(); syncSteps(); });
     $('#s-sleep').addEventListener('change', syncMax); syncMax();
+    // «Только личные сообщения» for every account at once, applied right away (one account: right-click its tile)
+    const personal = $('#s-personal');
+    personal.indeterminate = state.accounts.some((x) => x.personal_only) && !state.accounts.every((x) => x.personal_only);
+    personal.addEventListener('change', async () => {
+      const on = personal.checked;
+      try {
+        await invoke('set_personal_only', { id: null, on });
+        state.accounts.forEach((x) => { x.personal_only = on; });
+        personal.indeterminate = false;
+        const hint = personal.closest('.set-row').querySelector('small');
+        if (hint) hint.textContent = nb(personalHint());
+      } catch (e) { personal.checked = !on; alertErr(e); }
+    });
     const formSettings = () => ({
       ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
       notifications: $('#s-notif').checked,

@@ -5,6 +5,7 @@ fn main() {
         "get_state",
         "add_account",
         "update_account",
+        "set_personal_only",
         "check_proxy",
         "remove_account",
         "move_account",

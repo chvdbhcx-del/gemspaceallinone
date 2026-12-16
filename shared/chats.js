@@ -167,10 +167,13 @@
       try { localStorage.setItem('hovi-signed-in', '1'); } catch (e) {}
       window.__gemspaceInstall();
     }
-    var json = JSON.stringify(list);
+    // unread messages of personal chats only, for an account set to «Только личные сообщения» (null: not known)
+    var personal = null;
+    try { personal = window.__hoviPersonalUnread ? window.__hoviPersonalUnread() : null; } catch (e) {}
+    var json = JSON.stringify(list) + '|' + personal;
     if (json === last) return;
     last = json;
-    try { if (window.__gemspaceSendChats) window.__gemspaceSendChats(list); } catch (e) {}
+    try { if (window.__gemspaceSendChats) window.__gemspaceSendChats(list, personal); } catch (e) {}
   }
   function soon() {
     // a hidden page (a background or sleeping account) reports less often

@@ -6,11 +6,25 @@
   window.__gemspace = true;
   if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
+  // group, channel or personal chat a notification is about (options.data: {group: id, groupType}), so an
+  // account set to «Только личные сообщения» skips groups and channels; '' when not known
+  function kindOf(opts) {
+    var d = opts && opts.data;
+    if (!d || typeof d !== 'object') return '';
+    var k = '';
+    try { if (window.__hoviChatKindById) k = window.__hoviChatKindById(d.group); } catch (e) {}
+    if (k) return k;
+    var t = String(d.groupType || '').toLowerCase();
+    if (/channel/.test(t)) return 'channel';
+    if (/^my|single|p2p|personal|saved/.test(t)) return 'p2p';
+    if (/group|open|closed|private/.test(t)) return 'group';
+    return '';
+  }
   function notify(title, opts, nid) {
     opts = opts || {};
     try {
       if (window.GemspaceBridge) {
-        GemspaceBridge.postMessage(JSON.stringify({ t: 'notify', title: String(title || ''), body: String(opts.body || ''), nid: nid || '' }));
+        GemspaceBridge.postMessage(JSON.stringify({ t: 'notify', title: String(title || ''), body: String(opts.body || ''), nid: nid || '', kind: kindOf(opts) }));
       }
     } catch (e) {}
   }
@@ -91,8 +105,9 @@
   try { if (localStorage.getItem('hovi-signed-in') === '1') window.__gemspaceInstall(); } catch (e) {}
 
   // the chat list read by chats.js goes to Hovi Space's "Все чаты"
-  window.__gemspaceSendChats = function (chats) {
-    try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chats', chats: chats })); } catch (e) {}
+  window.__gemspaceSendChats = function (chats, personal) {
+    var p = typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1;
+    try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chats', chats: chats, personal: p })); } catch (e) {}
   };
   // the account's own picture for its tile (shared/chats.js): a small JPEG, its https address, or '' for none
   window.__gemspaceSendAvatar = function (v) {

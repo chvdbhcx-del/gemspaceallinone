@@ -55,13 +55,16 @@ class StoreTest {
 
     @Test
     fun brokenAccountLosesOnlyItself() {
-        val raw = """{"accounts":[{"id":"a1","name":"Продажи","color":-16776961,"pinned":true},{"id":"a2","name":"Сломан"},
+        val raw = """{"accounts":[{"id":"a1","name":"Продажи","color":-16776961,"pinned":true,"personal_only":true},{"id":"a2","name":"Сломан"},
             {"id":"a3","name":"Опт","color":-65536,"avatar":"https://example.com/x.jpg"},{"id":"a1","name":"Дубль","color":1}],
             "active":"a3","settings":{"maxAwake":"много","uiScale":125},"labels":[{"id":"l1","name":"Клиенты","color":5}]}"""
         val s = Store(null)
         assertFalse(s.load(raw))
         assertEquals(listOf("a1", "a3"), s.accounts.map { it.id })
         assertTrue(s.accounts[0].pinned)
+        // «Только личные сообщения» is kept; an old state without it counts everything
+        assertTrue(s.accounts[0].personalOnly)
+        assertFalse(s.accounts[1].personalOnly)
         // an https picture would be fetched past the page: it is dropped
         assertEquals("", s.accounts[1].avatar)
         assertEquals("a3", s.active)
