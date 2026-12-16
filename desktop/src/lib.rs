@@ -2599,6 +2599,9 @@ pub fn run() {
                 diag(&handle, "app", "the state file could not be read: nothing is saved until the next start");
             }
             store::purge_deleted(&handle);
+            // what an account's proxy could not open goes to the sign-in report (a page that stays black)
+            let app_relay = handle.clone();
+            relay::set_reporter(move |id, line| diag(&app_relay, id, line));
             let moves = store::prepare_profiles(&handle);
             for (id, line) in &moves.log {
                 diag(&handle, id, line);

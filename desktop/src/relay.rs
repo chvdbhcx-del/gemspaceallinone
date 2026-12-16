@@ -62,7 +62,7 @@ pub fn local_for(account: &str, upstream: &Url, spawn: impl FnOnce(Task)) -> std
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Mutex::new(upstream.clone()));
     let stop = Arc::new(AtomicBool::new(false));
-    spawn(Box::pin(run(listener, shared.clone(), stop.clone())));
+    spawn(Box::pin(run(account.to_string(), listener, shared.clone(), stop.clone())));
     map.insert(account.to_string(), Relay { port, upstream: shared, stop });
     Ok(local_url(port))
 }
@@ -79,7 +79,7 @@ fn local_url(port: u16) -> Url {
     Url::parse(&format!("socks5://127.0.0.1:{port}")).unwrap()
 }
 
-async fn run(listener: std::net::TcpListener, upstream: Arc<Mutex<Url>>, stop: Arc<AtomicBool>) {
+async fn run(account: String, listener: std::net::TcpListener, upstream: Arc<Mutex<Url>>, stop: Arc<AtomicBool>) {
     let Ok(listener) = TcpListener::from_std(listener) else {
         eprintln!("gemspace: local proxy could not start");
         return;
@@ -91,8 +91,9 @@ async fn run(listener: std::net::TcpListener, upstream: Arc<Mutex<Url>>, stop: A
             Ok(Ok(_)) if stop.load(Ordering::Acquire) => return,
             Ok(Ok((client, _))) => {
                 let up = upstream.lock().unwrap().clone();
+                let account = account.clone();
                 tokio::spawn(async move {
-                    let _ = serve(client, &up).await;
+                    let _ = serve(client, &up, &account).await;
                 });
             }
             Ok(Err(_)) => tokio::time::sleep(Duration::from_millis(200)).await,
@@ -109,6 +110,8 @@ pub enum Fail {
     Method,
     Refused(String),
     Garbled,
+    /// the page's host opens, Gem Space's server (SERVER) does not
+    NoServer,
 }
 
 impl Fail {
@@ -119,6 +122,9 @@ impl Fail {
             Fail::Auth => "Прокси не принял логин или пароль".into(),
             Fail::Method => "Прокси не принимает вход по логину и паролю: возможно, это не SOCKS5, а HTTP-прокси, или наоборот".into(),
             Fail::Refused(why) => format!("Прокси не открыл соединение с Gem Space ({why})"),
+            Fail::NoServer => format!(
+                "Прокси открывает страницу Gem Space, но не пускает к его серверу {SERVER}: вход будет, а после входа страница останется пустой. Нужен другой прокси"
+            ),
             Fail::Garbled => "Прокси ответил непонятно: возможно, указан не тот тип (socks5:// или http://)".into(),
         }
     }
@@ -136,15 +142,55 @@ async fn step<T>(f: impl Future<Output = Result<T, Fail>>) -> Result<T, Fail> {
 
 /// Checks a proxy (with or without a login) by opening a connection through it to Gem Space. Returns the time it
 /// took in milliseconds.
+/// Both Gem Space hosts are tried: the page (web.gemspace.com) and its server (gemim.gemspace.com, where the
+/// signed-in page gets its chats). A proxy that lets the page through but not the server shows the sign-in
+/// page, and once signed in a black page.
 pub async fn check(upstream: &Url) -> Result<u128, Fail> {
     let started = Instant::now();
     let stream = open(upstream, "web.gemspace.com", 443).await?;
     drop(stream);
-    Ok(started.elapsed().as_millis())
+    let ms = started.elapsed().as_millis();
+    match open(upstream, SERVER, 443).await {
+        Ok(stream) => drop(stream),
+        Err(Fail::Auth) => return Err(Fail::Auth),
+        Err(_) => return Err(Fail::NoServer),
+    }
+    Ok(ms)
+}
+
+/// Gem Space's server, which the signed-in page needs.
+pub const SERVER: &str = "gemim.gemspace.com";
+
+type Reporter = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// Where the local proxy servers tell what they could not open (lib.rs: the sign-in report).
+pub fn set_reporter(f: impl Fn(&str, &str) + Send + Sync + 'static) {
+    let _ = reporter().set(Box::new(f));
+}
+
+fn reporter() -> &'static OnceLock<Reporter> {
+    static R: OnceLock<Reporter> = OnceLock::new();
+    &R
+}
+
+/// Tells the sign-in report that the account's proxy did not open `host`, at most once a minute per host.
+fn report_fail(account: &str, host: &str, port: u16, fail: &Fail) {
+    static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let key = format!("{account} {host}");
+    {
+        let mut last = LAST.get_or_init(Default::default).lock().unwrap();
+        if last.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        last.insert(key, Instant::now());
+    }
+    if let Some(f) = reporter().get() {
+        f(account, &format!("proxy could not open {host}:{port}: {fail:?}"));
+    }
 }
 
 /// One client of the local SOCKS5 server: the browser asks for host:port, the real proxy connects it.
-async fn serve(mut client: TcpStream, upstream: &Url) -> Result<(), Fail> {
+async fn serve(mut client: TcpStream, upstream: &Url, account: &str) -> Result<(), Fail> {
     let _ = client.set_nodelay(true);
     let (host, port) = step(socks_accept(&mut client)).await?;
     match open(upstream, &host, port).await {
@@ -154,6 +200,7 @@ async fn serve(mut client: TcpStream, upstream: &Url) -> Result<(), Fail> {
             Ok(())
         }
         Err(e) => {
+            report_fail(account, &host, port, &e);
             // general failure, or "host unreachable" when the proxy did not open it
             let code = if matches!(e, Fail::Refused(_)) { 4 } else { 1 };
             let _ = client.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await;
@@ -451,7 +498,8 @@ mod tests {
                     c.read_exact(&mut r).await.unwrap();
                     let host = read_addr(&mut c, r[3]).await.unwrap();
                     let _port = c.read_u16().await.unwrap();
-                    if host != "site.test" {
+                    // the page of Gem Space opens too, its server (SERVER) does not: see a_proxy_without_the_server
+                    if host != "site.test" && host != "web.gemspace.com" {
                         c.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
                         return;
                     }
@@ -498,6 +546,18 @@ mod tests {
         let mut b = [0u8; 4];
         s.read_exact(&mut b).await.unwrap();
         b.to_vec()
+    }
+
+    #[test]
+    fn a_proxy_without_the_server() {
+        rt().block_on(async {
+            let port = fake_socks("user", "p@ss").await;
+            let good = Url::parse(&format!("socks5://user:p%40ss@127.0.0.1:{port}")).unwrap();
+            assert_eq!(check(&good).await.unwrap_err(), Fail::NoServer);
+            assert!(Fail::NoServer.text().contains(SERVER));
+            let bad = Url::parse(&format!("socks5://user:wrong@127.0.0.1:{port}")).unwrap();
+            assert_eq!(check(&bad).await.unwrap_err(), Fail::Auth);
+        });
     }
 
     #[test]
