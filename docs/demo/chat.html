@@ -1,23 +1,25 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- Demo stand-in for web.gemspace.com in README screenshots, laid out like the real Gem Space web client
-     but with made-up chats. ?phone = the narrow mobile layout (open chat only). -->
+     but with made-up chats. ?phone = the narrow mobile layout (open chat only).
+     ?folders = Hovi Space's «Все / Личные» tabs over the list (shared/folders.js) on «Личные»
+     ?leave = a group's right-click menu with Hovi Space's items, «Покинуть группу» last (shared/crm.js) -->
 <link rel="stylesheet" href="chat.css">
 </head><body>
 <div class="app" id="app"></div>
 <script>
-// [name, color, time, preview, unread, active, muted]
+// [name, color, time, preview, unread, active, muted, kind: g group, c channel, else personal]
 const CHATS = [
   ['Ирина Морозова', '#ec407a', '12:41', 'Счёт получила, оплачу сегодня 👍', 2, 1],
-  ['Опт: заявки', '#7e57c2', '12:30', '<b>Марк:</b> Нужно 40 коробок к пятнице', 5, 0, 1],
+  ['Опт: заявки', '#7e57c2', '12:30', '<b>Марк:</b> Нужно 40 коробок к пятнице', 5, 0, 1, 'g'],
   ['Денис Карпов', '#26a69a', '11:58', 'Ок, жду трек-номер', 1],
   ['Ольга', '#ffa726', '11:20', 'Спасибо, всё пришло!'],
   ['Кафе «Терраса»', '#66bb6a', '10:05', 'Можно перенести доставку на среду?', 1],
   ['Сергей Лебедев', '#8d6e63', 'Вчера', '📷 Фото'],
-  ['Склад, смена 2', '#3aa0ff', 'Вчера', '<b>Вы:</b> Отгрузка в 9:00'],
+  ['Склад, смена 2', '#3aa0ff', 'Вчера', '<b>Вы:</b> Отгрузка в 9:00', 0, 0, 0, 'g'],
   ['Лиза', '#ef5350', 'Пн', 'Хорошо, договорились'],
-  ['Бухгалтерия', '#5c6bc0', 'Пн', '📄 Акт сверки за октябрь.pdf'],
-  ['Новости магазина', '#ff7043', 'Вс', 'Скидки недели уже на сайте', 0, 0],
+  ['Бухгалтерия', '#5c6bc0', 'Пн', '📄 Акт сверки за октябрь.pdf', 0, 0, 0, 'g'],
+  ['Новости магазина', '#ff7043', 'Вс', 'Скидки недели уже на сайте', 0, 0, 0, 'c'],
 ];
 const MSGS = [
   ['day', 'Сегодня'],
@@ -64,7 +66,13 @@ const phone = location.search.includes('phone');
 if (phone) document.body.classList.add('phone');
 // ?focus: «Все чаты» is open next to the page, the page shows only the open chat (shared/chats.js __gemspaceFocus)
 if (location.search.includes('focus')) document.body.classList.add('focus');
-const list = CHATS.map(([n, c, t, p, u, on, mute]) => `<div class="item${on ? ' on' : ''}"><div class="av" style="background:${c}">${ini(n)}</div>
+// ?folders: the «Личные» tab is on, groups and channels are left out; each tab counts its chats with unread messages
+const folders = location.search.includes('folders');
+const unreadOf = (rows) => rows.filter((r) => r[4] && !r[6]).length;
+const tabs = folders ? `<div class="hovi-folders"><span class="hovi-ft">Все<span class="hovi-fn">${unreadOf(CHATS)}</span></span>
+  <span class="hovi-ft on">Личные<span class="hovi-fn">${unreadOf(CHATS.filter((r) => !r[7]))}</span><i class="hovi-fbar"></i></span></div>` : '';
+const leave = location.search.includes('leave');
+const list = CHATS.filter((r) => !folders || !r[7]).map(([n, c, t, p, u, on, mute]) => `<div class="item${on ? ' on' : ''}${leave && n === 'Опт: заявки' ? ' hover' : ''}"><div class="av" style="background:${c}">${ini(n)}</div>
   <div class="meta"><div class="row"><span class="name">${n}</span><span class="time">${t}</span></div>
   <div class="row"><span class="prev">${p}</span>${u ? `<span class="cnt${mute ? ' mute' : ''}">${u}</span>` : ''}</div></div></div>`).join('');
 const msgs = MSGS.map(([k, x, t]) => k === 'day' ? `<span class="day">${x}</span>`
@@ -72,11 +80,32 @@ const msgs = MSGS.map(([k, x, t]) => k === 'day' ? `<span class="day">${x}</span
 const gem = '<svg viewBox="0 0 24 24"><path d="M7 4h10l4 5-9 11L3 9z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
 document.getElementById('app').innerHTML = `
 <div class="nav"><div class="logo">${gem}</div>${nv('all', 'Все', 1)}${nv('chats', 'Чаты')}${nv('channels', 'Каналы')}<div class="nsep"></div>${nv('spaces', 'Spaces')}<span class="sp"></span><div class="nsep"></div>${nv('catalog', 'Каталог')}</div>
-<div class="list"><div class="top"><div class="search">Поиск</div><div class="self">П</div></div>${list}
+<div class="list"><div class="top"><div class="search">Поиск</div><div class="self">П</div></div>${tabs}${list}
   <div class="fab"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></div></div>
 <div class="chat"><div class="head">${phone ? ic('back') : ''}<div class="av" style="background:#ec407a">ИМ</div>
   <div><b>Ирина Морозова</b><small>в сети</small></div><span class="sp"></span>${phone ? '' : ic('search')}${ic('phone')}${phone ? '' : ic('bell')}${more}</div>
   <div class="msgs">${msgs}</div>
   <div class="input">${ic('clip')}<div class="field"><span class="sp">Напишите сообщение...</span>${ic('smile')}</div>${ic('mic')}</div></div>
 <span class="demo">демо</span>`;
+if (leave) {
+  // Gem Space's own items first, then Hovi Space's (shared/crm.js), «Покинуть группу» last in red after a line
+  const I = {
+    unread: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16m0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12',
+    pin: 'M16 3l5 5-2 1-3 3 .5 4.5L15 18l-4-4-5 5-1-1 5-5-4-4 1.5-1.5L12 8l3-3z',
+    mute: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1z',
+    bolt: 'M13.5 2.1a1 1 0 0 1 .5 1.04L13.2 9H18a1 1 0 0 1 .8 1.6l-7 10a1 1 0 0 1-1.79-.74L10.8 14H6a1 1 0 0 1-.8-1.6l7-10a1 1 0 0 1 1.3-.3M7.95 12H12a1 1 0 0 1 1 1.14l-.38 2.62L16.05 11H12a1 1 0 0 1-1-1.14l.38-2.62z',
+    flag: 'M6 3a1 1 0 0 1 1 1v1h11a1 1 0 0 1 .8 1.6L16.25 10l2.55 3.4A1 1 0 0 1 18 15H7v6a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1m1 4v6h9l-1.8-2.4a1 1 0 0 1 0-1.2L16 7z',
+    bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5z',
+    note: 'M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm15.01-1.13.71-.71a1 1 0 0 1 1.41 0l.71.71a1 1 0 0 1 0 1.41l-.71.71zm-.71.71-5.3 5.3V21h2.12l5.3-5.3z',
+    leave: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z',
+  };
+  const mi = (i, t, sub, cls = '') => `<div class="mi ${cls}"><svg viewBox="0 0 24 24"><path d="${I[i]}"/></svg><span>${t}</span>${sub ? '<b>›</b>' : ''}</div>`;
+  const m = document.createElement('div');
+  m.className = 'gmenu';
+  m.innerHTML = mi('unread', 'Отметить как непрочитанное') + mi('pin', 'Закрепить чат') + mi('mute', 'Включить уведомления') + '<hr>'
+    + mi('bolt', 'Ответить шаблоном', 1) + mi('flag', 'Статус', 1) + mi('bell', 'Напомнить', 1) + mi('note', 'Заметка…') + '<hr>'
+    + mi('leave', 'Покинуть группу', 0, 'red');
+  document.body.appendChild(m);
+}
+
 </script></body></html>
