@@ -40,6 +40,8 @@ const MOON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.3A
 // C3: an account waits for a restart (its proxy changed), or was put to sleep after its page kept crashing
 const RESTART_TEXT = 'Прокси включится после перезапуска';
 const CRASHED_TEXT = 'Страница несколько раз падала. Нажмите, чтобы открыть снова';
+// the proxy does not get through to Gem Space: its sign-in page shows although the account did not sign out
+const proxyDeadText = (a) => `Прокси не пускает к Gem Space, поэтому он показывает вход. Аккаунт не вышел: смените прокси (правый клик, «Изменить»). ${a.proxy_dead}`;
 const shown = new Map(); // id -> unread shown last time, so only a changed count pops
 
 // The account's own Gem Space picture on its tile, over its colour; no picture, or one that fails to load,
@@ -255,10 +257,10 @@ function renderRail(prev) {
     set('_cls', 'tile' + (cur ? ' active' : '') + (a.awake ? '' : ' sleeping'), (v) => { b.className = v; });
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     set('_title', a.name + hk + (a.crashed ? `\n${CRASHED_TEXT}` : a.awake ? '' : '\nспит, откроется по клику')
-      + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
+      + (a.proxy_dead ? `\n${proxyDeadText(a)}` : '') + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
       + (a.personal_only ? '\nточка только от личных сообщений' : '')
       + '\nПравый клик: меню. Перетащите, чтобы поменять порядок', (v) => { b.title = v; });
-    const says = [a.crashed && 'страница несколько раз падала', a.restart_needed && 'прокси включится после перезапуска',
+    const says = [a.crashed && 'страница несколько раз падала', a.proxy_dead && 'прокси не пускает к Gem Space', a.restart_needed && 'прокси включится после перезапуска',
       !a.awake && 'спит', a.pinned && 'не усыпляется', a.attention && !a.unread && 'есть новое'].filter(Boolean);
     set('_aria', a.name + (a.unread ? `, непрочитанных: ${a.unread}` : '') + says.map((x) => ', ' + x).join(''), (v) => b.setAttribute('aria-label', v));
     set('_cur', cur, (v) => { if (v) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
@@ -272,7 +274,8 @@ function renderRail(prev) {
       : a.attention ? '<span class="dot"></span>' : '')
       + (!a.awake && !a.crashed ? `<span class="moon" title="спит">${MOON_SVG}</span>` : '')
       + (a.pinned ? `<span class="pin" title="не усыпляется">${PIN_SVG}</span>` : '')
-      + (a.crashed ? `<span class="warn-mark crash" title="${CRASHED_TEXT}">!</span>` : a.restart_needed ? `<span class="warn-mark" title="${RESTART_TEXT}">${icon(REFRESH_PATH)}</span>` : '');
+      + (a.crashed ? `<span class="warn-mark crash" title="${CRASHED_TEXT}">!</span>`
+        : a.proxy_dead ? `<span class="warn-mark crash" title="${esc(proxyDeadText(a))}">!</span>` : a.restart_needed ? `<span class="warn-mark" title="${RESTART_TEXT}">${icon(REFRESH_PATH)}</span>` : '');
     set('_marks', marks, (v) => { b.querySelectorAll('.badge, .dot, .moon, .pin, .warn-mark').forEach((x) => x.remove()); b.insertAdjacentHTML('beforeend', v); });
   });
   // the order on screen: the saved order, or in the list view three groups (pinned, with new messages, the rest)
@@ -1944,6 +1947,7 @@ function renderSearch() {
   $('#qs-rec').innerHTML = rec.map((a) => `<button type="button" data-id="${esc(a.id)}" title="${esc(a.name)}">${avaHtml(a, 40)}<span>${esc(a.name)}</span></button>`).join('');
   const sub = (a) => a.id === state.active ? '<span class="cur">открыт сейчас</span>'
     : a.unread ? `<span class="u">Непрочитанных: ${a.unread}</span>` : a.crashed ? '<span class="u">страница падала, откроется по клику</span>'
+    : a.proxy_dead ? '<span class="u">прокси не пускает к Gem Space: смените прокси</span>'
     : a.awake ? 'загружен' : `<span class="sl">${MOON_SVG} спит, откроется по клику</span>`;
   $('#qs-h').hidden = !res.length;
   $('#qs-list').innerHTML = res.length ? res.map((r, k) => `<li role="option" id="qs-o${k}" data-id="${esc(r.a.id)}" aria-selected="${k === qsSel}" class="${k === qsSel ? 'sel' : ''} ${r.a.awake ? '' : 'sleep'}">${avaHtml(r.a, 38)}

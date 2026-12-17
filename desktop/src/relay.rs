@@ -161,10 +161,11 @@ pub async fn check(upstream: &Url) -> Result<u128, Fail> {
 /// Gem Space's server, which the signed-in page needs.
 pub const SERVER: &str = "gemim.gemspace.com";
 
-type Reporter = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// account, host, what went wrong (for the user)
+type Reporter = Box<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 /// Where the local proxy servers tell what they could not open (lib.rs: the sign-in report).
-pub fn set_reporter(f: impl Fn(&str, &str) + Send + Sync + 'static) {
+pub fn set_reporter(f: impl Fn(&str, &str, &str) + Send + Sync + 'static) {
     let _ = reporter().set(Box::new(f));
 }
 
@@ -185,7 +186,8 @@ fn report_fail(account: &str, host: &str, port: u16, fail: &Fail) {
         last.insert(key, Instant::now());
     }
     if let Some(f) = reporter().get() {
-        f(account, &format!("proxy could not open {host}:{port}: {fail:?}"));
+        let _ = port;
+        f(account, host, &fail.text());
     }
 }
 

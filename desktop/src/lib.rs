@@ -167,6 +167,9 @@ pub(crate) struct Live {
     restart_needed: HashSet<String>,
     /// accounts put to sleep because their page failed again and again; until they are opened again
     crashed: HashSet<String>,
+    /// accounts whose proxy does not get through to Gem Space, and why: Gem Space then shows its sign-in page
+    /// (or a black page) although the account did not sign out. Until the page shows chats or the proxy changes.
+    proxy_dead: HashMap<String, String>,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -358,6 +361,9 @@ struct AccountView {
     restart_needed: bool,
     /// put to sleep because its page failed again and again
     crashed: bool,
+    /// its proxy does not get through to Gem Space: why (see Live::proxy_dead)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy_dead: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -413,6 +419,7 @@ fn snapshot(app: &AppHandle) -> StateView {
                 awake: live.lru.contains(&a.id),
                 restart_needed: live.restart_needed.contains(&a.id),
                 crashed: live.crashed.contains(&a.id),
+                proxy_dead: live.proxy_dead.get(&a.id).cloned(),
             }
         })
         .collect();
@@ -1115,7 +1122,7 @@ fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
             // the patrol (or another command) created it in the meantime: it is awake, which is all we need
             Err(tauri::Error::WebviewLabelAlreadyExists(_)) => {}
             Err(e) => return Err(e),
-            Ok(_) => {}
+            Ok(_) => check_proxy_of(app, &account),
         }
     }
     {
@@ -1128,6 +1135,40 @@ fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
         live.crashed.remove(id);
     }
     Ok(())
+}
+
+/// A page with a proxy just opened: whether its proxy gets through to Gem Space (page and server, relay::check),
+/// in the background. A proxy that died shows Gem Space's sign-in page although the account is still signed in;
+/// the rail then marks the account (proxy_trouble).
+fn check_proxy_of(app: &AppHandle, account: &Account) {
+    let Some(url) = account.proxy.as_deref().filter(|_| !account.shared).and_then(|p| store::parse_proxy(p).ok()) else {
+        return;
+    };
+    let (app, id) = (app.clone(), account.id.clone());
+    tauri::async_runtime::spawn(async move {
+        match relay::check(&url).await {
+            Ok(_) => proxy_trouble(&app, &id, None),
+            Err(e) => {
+                diag(&app, &id, &format!("proxy check failed: {}", e.text()));
+                proxy_trouble(&app, &id, Some(e.text()));
+            }
+        }
+    });
+}
+
+/// Marks (Some: why) or clears (None) an account whose proxy does not get through to Gem Space, for the rail.
+fn proxy_trouble(app: &AppHandle, id: &str, why: Option<String>) {
+    let changed = {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        match why {
+            Some(w) => live.proxy_dead.insert(id.to_string(), w.clone()) != Some(w),
+            None => live.proxy_dead.remove(id).is_some(),
+        }
+    };
+    if changed {
+        publish(app);
+    }
 }
 
 /// Wakes a pinned account in the background, hidden, unless memory is short (at start and when it is pinned).
@@ -1363,6 +1404,9 @@ async fn update_account(
         (changed, pin_on)
     };
     save(&app);
+    if proxy_changed {
+        app.state::<AppState>().live.lock().unwrap().proxy_dead.remove(&id);
+    }
     let restart = proxy_changed && after_proxy_change(&app, &id);
     publish(&app);
     // a pinned account is always awake
@@ -2374,6 +2418,8 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
         let known = st.store.lock().unwrap().accounts.iter().any(|a| a.id == id);
         let mut live = st.live.lock().unwrap();
         live.chats_seen.insert(id.clone());
+        // chats came: its proxy gets through, whatever an earlier check said
+        let proxy_ok = !rows.is_empty() && live.proxy_dead.remove(&id).is_some();
         if !rows.is_empty() && live.migrating.remove(&id) {
             moved_ok = true;
         }
@@ -2391,7 +2437,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
             prune_avatars(&mut live);
             true
         };
-        counted_new || rows_new
+        counted_new || rows_new || proxy_ok
     };
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
@@ -2655,7 +2701,12 @@ pub fn run() {
             store::purge_deleted(&handle);
             // what an account's proxy could not open goes to the sign-in report (a page that stays black)
             let app_relay = handle.clone();
-            relay::set_reporter(move |id, line| diag(&app_relay, id, line));
+            relay::set_reporter(move |id, host, why| {
+                diag(&app_relay, id, &format!("proxy could not open {host}: {why}"));
+                if host.ends_with("gemspace.com") {
+                    proxy_trouble(&app_relay, id, Some(why.to_string()));
+                }
+            });
             let moves = store::prepare_profiles(&handle);
             for (id, line) in &moves.log {
                 diag(&handle, id, line);
