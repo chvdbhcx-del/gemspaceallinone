@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Hovi Space</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hovi Space">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="/hovi/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/hovi/icons/icon-180.png">
+<link rel="icon" href="/hovi/icons/icon-192.png">
+<link rel="stylesheet" href="/hovi/style.css">
+</head><body>
+<div id="strip" class="strip"></div>
+<div id="home" class="home" hidden>
+  <div class="big"><h1>Hovi Space</h1><button class="gear" data-act="settings" aria-label="Настройки"></button></div>
+  <label class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="hq" type="search" placeholder="Поиск по аккаунтам" autocomplete="off"></label>
+  <div id="hrows" class="rows"></div>
+</div>
+<div id="nav" class="nav" hidden><button class="back" data-act="home"><svg viewBox="0 0 24 24"><path d="M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z"/></svg>Аккаунты<span id="navb" class="bdg" hidden></span></button><span id="navt" class="ti"></span></div>
+<div id="pages" class="pages"></div>
+<div id="list" class="list" hidden>
+  <div class="seg"><button data-tab="chats" class="on">Все чаты</button><button data-tab="feed">Лента</button></div>
+  <label class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="q" type="search" placeholder="Поиск по чатам" autocomplete="off"></label>
+  <div id="chips" class="chips"></div>
+  <div id="rows" class="rows"></div>
+</div>
+<div id="welcome" class="welcome" hidden>
+  <img src="/hovi/icons/icon-192.png" alt="">
+  <h1>Hovi Space</h1>
+  <p class="ws">Все ваши аккаунты Gem Space в одном приложении</p>
+  <div id="install" class="hint" hidden></div>
+  <button class="pbtn" data-act="add">Добавить первый аккаунт</button>
+  <p class="note">Откроется обычная веб-версия Gem Space, вход такой же, как в браузере.</p>
+</div>
+<div id="sheet" class="sheet" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/hovi/app.js"></script>
+</body></html>

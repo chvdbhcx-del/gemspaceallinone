@@ -1,0 +1,13 @@
+{
+  "name": "Hovi Space",
+  "short_name": "Hovi Space",
+  "start_url": "/hovi/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f7",
+  "theme_color": "#ff4d4d",
+  "icons": [
+    { "src": "/hovi/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/hovi/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
