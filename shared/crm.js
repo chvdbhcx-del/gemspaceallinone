@@ -10,7 +10,7 @@
 (function () {
   if (window.__hoviCrm) return;
   window.__hoviCrm = true;
-  if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
+  if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
   var ROW = '[data-test="group-link"]';
   // maps by chat name have no prototype: a chat called "constructor" is just a name

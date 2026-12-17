@@ -13,7 +13,7 @@
 (function () {
   if (window.__hoviForward) return;
   window.__hoviForward = true;
-  if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
+  if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
   // the limits, as Hovi Space gives them with the menus' data (__hoviMeta(...).send)
   var S = { limit: 50, min: 25, max: 70, today: 0, recent: [], hour: 30, every: 10, rest_min: 180, rest_max: 360, warned: false };
