@@ -12,7 +12,7 @@
 (function () {
   if (window.__hoviFolders) return;
   window.__hoviFolders = true;
-  if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
+  if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
   var ROW = '[data-test="group-link"]';
   var SEARCH = '[data-test="group-search"]';

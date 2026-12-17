@@ -122,30 +122,109 @@
     return wo.apply(window, arguments);
   };
 
-  // ---- the shell (same origin: direct calls) ----
+  // ---- the shell (same origin: direct calls). The same messages the Android app gets from its bridge ----
   function host() { try { return window.parent.__hoviHost || null; } catch (e) { return null; } }
-  window.__gemspaceSendChats = function (list, personal) { var h = host(); if (h) h.chats(acc, list, personal); };
-  window.__gemspaceSendAvatar = function (v) { var h = host(); if (h) h.avatar(acc, v); };
-  // after sign-in only: until then the page sees the browser's own Notification, as on Windows
-  window.__gemspaceInstall = function () { window.Notification = N; var h = host(); if (h) h.signedIn(acc); };
-  window.__gemspaceSent = function (r) { var h = host(); if (h && h.sent) h.sent(acc, r); };
-
-  // Gem Space's notifications go to the shell (feed and the in-app banner), never to iOS: a home-screen web
-  // app is frozen in the background, so a real one would only come while you are already looking.
-  var NReal = window.Notification;
-  var N = function (title, opts) {
-    var self = this;
-    self.title = String(title || ''); self.body = String((opts && opts.body) || ''); self.data = opts && opts.data;
-    self.onclick = null; self.onclose = null; self.onerror = null; self.onshow = null; self._click = [];
-    var h = host();
-    if (h) h.notify(acc, self);
+  function post(o) { var h = host(); if (h) try { h.bridge(acc, o); } catch (e) {} }
+  window.GemspaceBridge = { postMessage: function (s) { try { post(JSON.parse(s)); } catch (e) {} } };
+  window.__gemspaceSendChats = function (chats, personal) {
+    post({ t: 'chats', chats: chats, personal: typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1 });
   };
-  N.prototype.close = function () {};
-  N.prototype.addEventListener = function (t, f) { if (t === 'click') this._click.push(f); };
-  N.prototype.removeEventListener = function () {};
-  N.permission = 'granted';
-  N.requestPermission = function (cb) { if (cb) cb('granted'); return Promise.resolve('granted'); };
-  window.__hoviRealNotification = NReal;
+  window.__gemspaceSendAvatar = function (v) { post({ t: 'avatar', avatar: String(v || '') }); };
+  window.__gemspaceSent = function (r) { post({ t: 'sent', token: String(r.token || ''), ok: !!r.ok, error: String(r.error || ''), code: String(r.code || '') }); };
+  window.__gemspaceMeta = function (e) { post({ t: 'meta', edit: e }); };
+
+  // group, channel or personal chat a notification is about, for «Только личные сообщения»
+  function kindOf(opts) {
+    var d = opts && opts.data;
+    if (!d || typeof d !== 'object') return '';
+    var k = '';
+    try { if (window.__hoviChatKindById) k = window.__hoviChatKindById(d.group); } catch (e) {}
+    if (k) return k;
+    var t = String(d.groupType || '').toLowerCase();
+    if (/channel/.test(t)) return 'channel';
+    if (/^my|single|p2p|personal|saved/.test(t)) return 'p2p';
+    if (/group|open|closed|private/.test(t)) return 'group';
+    return '';
+  }
+  // The page's recent notifications by id, so the feed and the banner can "click" one: that runs Gem Space's
+  // own click handler, which opens the chat.
+  var recent = {}, order = [], seq = 0;
+  window.__gemspaceOpen = function (nid) {
+    var n = recent[nid];
+    if (!n) return false;
+    var ev = { type: 'click', preventDefault: function () {} };
+    try { if (typeof n.onclick === 'function') n.onclick.call(n, ev); } catch (e) {}
+    (n._click || []).forEach(function (f) { try { f.call(n, ev); } catch (e) {} });
+    return true;
+  };
+  // Until sign-in the page sees the browser's own Notification (its sign-in must not be disturbed); after it,
+  // Gem Space's notifications go to the shell (feed, banner, counters), as on Windows and Android.
+  var installed = false;
+  window.__gemspaceInstall = function () {
+    if (installed) return;
+    installed = true;
+    var h = host(); if (h && h.signedIn) try { h.signedIn(acc); } catch (e) {}
+    function N(title, opts) {
+      var self = this;
+      this.title = String(title || ''); this.body = (opts && opts.body) || ''; this.tag = (opts && opts.tag) || ''; this.data = opts && opts.data;
+      this.onclick = this.onclose = this.onerror = this.onshow = null; this._click = [];
+      var nid = 'n' + (++seq);
+      recent[nid] = this; order.push(nid);
+      if (order.length > 100) delete recent[order.shift()];
+      post({ t: 'notify', title: this.title, body: String(this.body), nid: nid, kind: kindOf(opts) });
+      setTimeout(function () { if (typeof self.onshow === 'function') self.onshow({ type: 'show' }); }, 0);
+    }
+    N.prototype.close = function () {};
+    N.prototype.addEventListener = function (t, f) { if (t === 'click' && typeof f === 'function') this._click.push(f); };
+    N.prototype.removeEventListener = function (t, f) { if (t === 'click') this._click = this._click.filter(function (x) { return x !== f; }); };
+    N.prototype.dispatchEvent = function () { return true; };
+    N.permission = 'granted'; N.maxActions = 0;
+    N.requestPermission = function (cb) { if (typeof cb === 'function') cb('granted'); return Promise.resolve('granted'); };
+    try { Object.defineProperty(window, 'Notification', { value: N, configurable: true, writable: true }); } catch (e) {}
+    if (navigator.permissions && navigator.permissions.query) {
+      var query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = function (d) {
+        if (d && d.name === 'notifications') return Promise.resolve({ state: 'granted', name: 'notifications', onchange: null, addEventListener: function () {}, removeEventListener: function () {} });
+        return query(d);
+      };
+    }
+  };
+  try { if (localStorage.getItem('hovi-signed-in') === '1') window.__gemspaceInstall(); } catch (e) {}
+
+  // iPhone: no long-press callout or magnifier over chat rows and buttons (text in messages and fields stays
+  // selectable); taps without the 300 ms delay; and the page never zooms when a field gets focus.
+  function css() {
+    if (document.getElementById('hovi-ios')) return;
+    var st = document.createElement('style');
+    st.id = 'hovi-ios';
+    st.textContent = '[data-test="group-link"], button, [role="button"], a, img { -webkit-touch-callout: none; }' +
+      '[data-test="group-link"], button, [role="button"] { -webkit-user-select: none; user-select: none; }' +
+      'html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }' +
+      'input, textarea, [contenteditable="true"] { font-size: max(16px, 1em) !important; }';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  // A long press on a chat row is Gem Space's right click (its chat menu with Hovi Space's items, shared/crm.js):
+  // iOS Safari sends no contextmenu event for a long press, so it is made here.
+  var lp = 0, lpX = 0, lpY = 0, lpFired = false;
+  document.addEventListener('touchstart', function (e) {
+    lpFired = false;
+    var row = e.target.closest && e.target.closest('[data-test="group-link"]');
+    if (!row || e.touches.length !== 1) return;
+    var t = e.touches[0]; lpX = t.clientX; lpY = t.clientY;
+    clearTimeout(lp);
+    lp = setTimeout(function () {
+      lpFired = true;
+      var ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: lpX, clientY: lpY, button: 2 });
+      e.target.dispatchEvent(ev);
+    }, 480);
+  }, { passive: true, capture: true });
+  document.addEventListener('touchmove', function (e) {
+    var t = e.touches[0];
+    if (t && (Math.abs(t.clientX - lpX) > 8 || Math.abs(t.clientY - lpY) > 8)) clearTimeout(lp);
+  }, { passive: true, capture: true });
+  document.addEventListener('touchend', function (e) { clearTimeout(lp); if (lpFired) { e.preventDefault(); lpFired = false; } }, { capture: true });
+  document.addEventListener('touchcancel', function () { clearTimeout(lp); }, { capture: true });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', css); else css();
 
   // Gem Space's sign-in card is ~480 px wide, wider than an iPhone: on the sign-in pages only, the page is
   // scaled down to fit the screen (CSS zoom), so the QR and the buttons are not cut off.
@@ -159,9 +238,10 @@
 
   // shared scripts of Hovi Space (the same as on Windows and Android), once the page has a body
   function load() {
-    ['chats', 'folders', 'motion'].forEach(function (n) {
+    ['chats', 'crm', 'forward', 'folders', 'motion'].forEach(function (n) {
       var sc = document.createElement('script');
       sc.src = '/hovi/shared/' + n + '.js';
+      sc.async = false;
       document.head.appendChild(sc);
     });
   }

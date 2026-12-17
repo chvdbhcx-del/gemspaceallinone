@@ -8,7 +8,7 @@
 (function () {
   if (window.__gemspaceChats) return;
   window.__gemspaceChats = true;
-  if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
+  if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
   var ROW = '[data-test="group-link"]';
   var MAX = 40;
 
