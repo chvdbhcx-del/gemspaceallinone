@@ -11,7 +11,7 @@ let state = { accounts: [], active: null, settings: {}, total_unread: 0 };
 let overlayKind = null; // null | 'welcome' | 'add' | 'edit' | 'remove' | 'settings' | 'update' | 'label' | 'confirm' | 'broadcast' | one of CRM_KINDS
 let overlayOpening = null; // the sheet whose set_overlay is still on its way
 let saveOnDismiss = null; // set by the settings sheet: × and Esc keep its unsaved changes instead of dropping them
-const CRM_KINDS = new Set(['note', 'remind', 'status', 'templates', 'template', 'notice']); // crm.js
+const CRM_KINDS = new Set(['note', 'remind', 'status', 'templates', 'template', 'notice', 'proxydead']); // crm.js
 let panelOpen = false; // the chat list column next to the rail
 let chatQuery = '';
 let chatUnreadOnly = false;
@@ -41,7 +41,9 @@ const MOON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.3A
 const RESTART_TEXT = 'Прокси включится после перезапуска';
 const CRASHED_TEXT = 'Страница несколько раз падала. Нажмите, чтобы открыть снова';
 // the proxy does not get through to Gem Space: its sign-in page shows although the account did not sign out
-const proxyDeadText = (a) => `Прокси не пускает к Gem Space, поэтому он показывает вход. Аккаунт не вышел: смените прокси (правый клик, «Изменить»). ${a.proxy_dead}`;
+const proxyDeadText = () => 'Прокси не работает: аккаунт не вышел. Нажмите «!», чтобы сменить прокси';
+// the sheet about a dead proxy opens by itself once per account and reason, when that account is the open one
+const proxyDeadSeen = new Set();
 const shown = new Map(); // id -> unread shown last time, so only a changed count pops
 
 // The account's own Gem Space picture on its tile, over its colour; no picture, or one that fails to load,
@@ -238,8 +240,11 @@ function renderRail(prev) {
       b.innerHTML = '<span class="ava"></span><span class="lbl"></span>';
       byId.set(a.id, b);
       dragTile(b);
-      b.onclick = () => {
+      b.onclick = (e) => {
         if (b.dataset.dragged) { delete b.dataset.dragged; return; } // the click that ends a drag opens nothing
+        // the «!» of a dead proxy explains itself and offers to change the proxy
+        const acc = e.target.closest('.warn-mark.proxy') && state.accounts.find((x) => x.id === b.dataset.id);
+        if (acc && acc.proxy_dead) { proxyDeadSeen.add(acc.id + '|' + acc.proxy_dead); openOverlay('proxydead', acc); return; }
         if (panelOpen) setPanel(false); // an account tile leaves "Все чаты", as in Hivogram
         invoke('switch_account', { id: b.dataset.id }).catch(alertErr);
       };
@@ -275,7 +280,7 @@ function renderRail(prev) {
       + (!a.awake && !a.crashed ? `<span class="moon" title="спит">${MOON_SVG}</span>` : '')
       + (a.pinned ? `<span class="pin" title="не усыпляется">${PIN_SVG}</span>` : '')
       + (a.crashed ? `<span class="warn-mark crash" title="${CRASHED_TEXT}">!</span>`
-        : a.proxy_dead ? `<span class="warn-mark crash" title="${esc(proxyDeadText(a))}">!</span>` : a.restart_needed ? `<span class="warn-mark" title="${RESTART_TEXT}">${icon(REFRESH_PATH)}</span>` : '');
+        : a.proxy_dead ? `<span class="warn-mark crash proxy" title="${esc(proxyDeadText(a))}">!</span>` : a.restart_needed ? `<span class="warn-mark" title="${RESTART_TEXT}">${icon(REFRESH_PATH)}</span>` : '');
     set('_marks', marks, (v) => { b.querySelectorAll('.badge, .dot, .moon, .pin, .warn-mark').forEach((x) => x.remove()); b.insertAdjacentHTML('beforeend', v); });
   });
   // the order on screen: the saved order, or in the list view three groups (pinned, with new messages, the rest)
@@ -948,6 +953,8 @@ const LAYERS_PATH = 'M12 16.5 4.6 10.8 3 12l9 7 9-7-1.6-1.2zM12 14l9-7-9-7-9 7z'
 const CHATS_PATH = 'M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z';
 const FIND_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z';
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
+// a pulled-out plug: the proxy does not connect
+const PLUG_PATH = 'M16 7V3h-2v4h-4V3H8v4a2 2 0 0 0-2 2v4a6 6 0 0 0 5 5.9V22h2v-3.1a6 6 0 0 0 5-5.9V9a2 2 0 0 0-2-2zM3.3 2 2 3.3 20.7 22l1.3-1.3z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
 const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
 const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-9 3h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z';
@@ -1787,6 +1794,15 @@ $('#tiles').addEventListener('scroll', () => {
 window.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
 
 let lastView = null;
+// the open account's proxy just died: Gem Space shows its sign-in page, so say why, once per account and reason
+function proxyDeadSheet() {
+  const cur = state.accounts.find((x) => x.id === state.active);
+  if (!cur || !cur.proxy_dead || overlayKind || overlayOpening || typeof crmOverlay !== 'function') return;
+  const key = cur.id + '|' + cur.proxy_dead;
+  if (proxyDeadSeen.has(key)) return;
+  proxyDeadSeen.add(key);
+  openOverlay('proxydead', cur);
+}
 let lastActive = null;
 function apply(s) {
   // get_state's answer: every chat picture, for a rail that just loaded (or a backup that came in)
@@ -1808,6 +1824,8 @@ function apply(s) {
     lastActive = state.active;
   }
   renderRail();
+  // after this task: the first state comes before crm.js (which draws the sheet) has loaded
+  setTimeout(proxyDeadSheet);
   // the search window is not redrawn on every state push (they come every few seconds): only its counter
   if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed(true);
