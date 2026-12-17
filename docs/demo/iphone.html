@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hovi Space iPhone mock</title>
+<!-- Layout mock for the iPhone web app (not built yet). ?v=A top strip, ?v=B bottom strip, ?v=C account list, ?v=C2 account opened from the list. ?dark -->
+<style>
+@font-face { font-family: "Nunito"; src: url("../../desktop/ui/fonts/Nunito.woff2") format("woff2"); font-weight: 200 1000; }
+:root{--bar:#f6f6f7;--page:#fff;--card:#fff;--fg:#141416;--muted:#77767d;--line:#e3e2e6;--acc:#ff4d4d}
+.dark .srch{background:var(--card)}
+.dark{--bar:#101011;--page:#101011;--card:#1d1c1f;--fg:#f0eff1;--muted:#8e8d93;--line:#2a292d}
+html,body{margin:0;height:100%;font:500 14px/1.4 "Nunito",-apple-system,system-ui,sans-serif;background:var(--bar);color:var(--fg);overflow:hidden;-webkit-font-smoothing:antialiased}
+body{display:flex;flex-direction:column}
+.status{height:47px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 30px 0 38px;font:600 16px -apple-system,system-ui,sans-serif;position:relative}
+.island{position:absolute;left:50%;top:11px;width:122px;height:35px;margin-left:-61px;background:#000;border-radius:20px}
+.status i{display:flex;gap:6px;align-items:center}
+.home{height:34px;flex:none;display:flex;justify-content:center;align-items:flex-end;padding-bottom:8px;box-sizing:border-box}.home span{width:134px;height:5px;border-radius:3px;background:var(--fg)}
+.strip{flex:none;display:flex;padding:4px 4px 2px;overflow:hidden;background:var(--bar)}
+.tile{position:relative;width:62px;height:66px;flex:none}
+.ava,.ic{position:absolute;left:9px;top:5px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;box-sizing:border-box;color:#fff;font-weight:800;font-size:15px}
+.ic{border:1px solid var(--line);color:var(--muted);background:var(--card)}.ic svg{width:22px;height:22px;fill:currentColor}.ic.feed{color:var(--acc)}
+.ring{position:absolute;left:5px;top:1px;width:52px;height:52px;border-radius:50%;border:2px solid var(--acc);box-sizing:border-box}
+.sleep .ava{opacity:.5}
+.lbl{position:absolute;bottom:0;left:2px;right:2px;text-align:center;font-size:10px;font-weight:700;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.on .lbl{color:var(--fg);font-weight:800}
+.badge{position:absolute;left:39px;top:0;min-width:19px;height:19px;border-radius:10px;background:var(--acc);color:#fff;font-size:10.5px;font-weight:800;display:grid;place-items:center;padding:0 4px;box-sizing:border-box;border:2px solid var(--bar)}
+.dot{position:absolute;left:43px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--acc);border:2px solid var(--bar);box-sizing:border-box}
+iframe{border:0;flex:1;width:100%;display:block;background:var(--page)}
+.bottom{border-top:1px solid var(--line);padding-top:6px}
+.bottom .tile{width:56px}.bottom .ava,.bottom .ic{left:7px}.bottom .ring{left:3px}.bottom .badge{left:35px}
+/* list variant */
+.lt{flex:1;background:var(--page);overflow:hidden;padding:0 16px}
+.big{display:flex;align-items:center;justify-content:space-between;padding:6px 0 10px}.big h1{margin:0;font-size:32px;font-weight:900}
+.big .gear{width:36px;height:36px;border-radius:50%;background:var(--bar);display:grid;place-items:center}.big svg{width:20px;height:20px;fill:var(--muted)}
+.srch{display:flex;align-items:center;gap:8px;height:38px;border-radius:12px;background:var(--bar);padding:0 12px;color:var(--muted);font-weight:700;font-size:15px;margin-bottom:8px}.srch svg{width:17px;height:17px;fill:currentColor}
+.row{display:flex;align-items:center;gap:12px;padding:9px 0}
+.row+.row .m{border-top:1px solid var(--line)}
+.row .a{width:52px;height:52px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;font-weight:800;font-size:17px;position:relative}
+.row .a.feed{background:rgba(255,77,77,.14)}.row .a.feed svg{width:26px;height:26px;fill:var(--acc)}
+.row.sleep .a{opacity:.5}
+.row .m{flex:1;min-width:0;align-self:stretch;display:flex;flex-direction:column;justify-content:center;margin-top:-9px;margin-bottom:-9px;padding:9px 0}
+.row .t{display:flex;gap:8px;align-items:center}.row .n{flex:1;font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .tm{font-size:13px;color:var(--muted)}.row.u .tm{color:var(--acc);font-weight:700}
+.row .b{display:flex;gap:8px;align-items:center}.row .p{flex:1;color:var(--muted);font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .b b{background:var(--acc);color:#fff;border-radius:11px;min-width:22px;height:22px;padding:0 7px;box-sizing:border-box;font-size:12px;display:grid;place-items:center}
+.row .z{font-size:12px;color:var(--muted)}
+.addb{margin:14px 0 0;text-align:center;color:var(--acc);font-weight:800;font-size:16px;padding:13px;border-radius:14px;background:rgba(255,77,77,.1)}
+.nav{flex:none;height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--bar);border-bottom:1px solid var(--line)}
+.nav .back{color:var(--acc);font-weight:800;font-size:17px;display:flex;align-items:center}.nav .back svg{width:22px;height:22px;fill:var(--acc)}
+.nav .ti{flex:1;text-align:center;font-weight:900;font-size:17px;margin-right:62px;display:flex;align-items:center;justify-content:center;gap:8px}.nav .ti span{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:10px}
+.nav .bdg{background:var(--acc);color:#fff;border-radius:10px;font-size:11px;font-weight:800;padding:1px 6px;margin-left:-2px}
+</style></head><body>
+<script>
+const q=location.search, dark=q.includes('dark'); if(dark)document.documentElement.className='dark';
+const v=(/v=(C2|A|B|C)/.exec(q)||[,'A'])[1];
+const A=[['Продажи','#3aa0ff',4,0,1,1,'Ирина Морозова: Счёт получила, оплачу сегодня 👍','12:41'],['Поддержка','#26a69a',12,0,0,1,'Денис Карпов: Добрый вечер! Когда будет возврат?','12:42'],['Опт','#7e57c2',0,1,0,1,'Марк: Нужно 40 коробок к пятнице','12:40'],['Магазин','#ffa726',2,0,0,1,'Ольга: Спасибо, всё пришло!','12:33'],['Доставка','#ef5350',0,0,0,0,'Спит, откроется по нажатию','Вчера'],['Анна К.','#ec407a',0,0,0,0,'Спит, откроется по нажатию','Пн'],['Склад','#66bb6a',1,0,0,1,'Склад, смена 2: Паллеты собраны','12:28']];
+const ini=n=>{const w=n.replace(/\./g,'').trim().split(/\s+/);return (w[0][0]+(w[1]?w[1][0]:'')).toUpperCase()};
+const CHAT='<svg viewBox="0 0 24 24"><path d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v3l-3.5-3H10a2 2 0 0 1-1.6-.8L10 17h6a4 4 0 0 0 4-4z"/></svg>';
+const GEAR='<svg viewBox="0 0 24 24"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>';
+const status='<div class="status"><span>12:42</span><div class="island"></div><i><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2" width="3" height="10" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg> <svg width="26" height="13" viewBox="0 0 26 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="9" rx="2" fill="currentColor"/><rect x="24" y="4" width="1.5" height="5" rx=".7" fill="currentColor" opacity=".4"/></svg></i></div>';
+function strip(cls){let h=`<div class="strip ${cls}"><div class="tile"><div class="ic feed">${CHAT}</div><div class="lbl">Все чаты</div><div class="badge">19</div></div>`;
+ for(const [n,c,u,att,on,aw] of A)h+=`<div class="tile${on?' on':''}${aw?'':' sleep'}">${on?'<div class="ring"></div>':''}<div class="ava" style="background:${c}">${ini(n)}</div><div class="lbl">${n}</div>${u?`<div class="badge">${u}</div>`:att?'<div class="dot"></div>':''}</div>`;
+ return h+`<div class="tile"><div class="ic">${GEAR}</div><div class="lbl">Настройки</div></div></div>`}
+const page='<iframe src="chat.html?phone"></iframe>', home='<div class="home"><span></span></div>';
+let html='';
+if(v==='A')html=status+strip('')+page+home;
+if(v==='B'){A.length=5;html=status+page.replace('<iframe','<iframe style="border-bottom:0"')+strip('bottom')+home}
+if(v==='C'){html=status+`<div class="lt"><div class="big"><h1>Hovi Space</h1><span class="gear">${GEAR}</span></div><div class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>Поиск по аккаунтам и чатам</div>`+
+ `<div class="row u"><div class="a feed">${CHAT}</div><div class="m"><div class="t"><span class="n">Все чаты</span><span class="tm">12:42</span></div><div class="b"><span class="p">Чаты всех аккаунтов одним списком</span><b>19</b></div></div></div>`+
+ A.map(([n,c,u,att,on,aw,p,t])=>`<div class="row${u||att?' u':''}${aw?'':' sleep'}"><div class="a" style="background:${c}">${ini(n)}</div><div class="m"><div class="t"><span class="n">${n}</span><span class="tm">${t}</span></div><div class="b"><span class="p">${p}</span>${u?`<b>${u}</b>`:att?'<b style="min-width:12px;height:12px;padding:0"></b>':aw?'':'<span class="z">☾</span>'}</div></div></div>`).join('')+
+ `<div class="addb">+ Добавить аккаунт</div></div>`+home.replace('class="home"','class="home" style="background:var(--page)"')}
+if(v==='C2')html=status+`<div class="nav"><span class="back"><svg viewBox="0 0 24 24"><path d="M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z"/></svg>Аккаунты</span><span class="bdg">15</span><div class="ti"><span style="background:#3aa0ff">П</span>Продажи</div></div>`+page+home;
+document.write(html);
+</script></body></html>

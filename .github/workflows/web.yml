@@ -1,0 +1,46 @@
+# Hovi Space for iPhone: the home-screen web app on Cloudflare Pages (web/, plus the shared scripts).
+# A pull request checks that it builds and that the proxy serves Gem Space with each account apart;
+# main deploys it when the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set.
+name: Web (iPhone)
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'shared/**', '.github/workflows/web.yml']
+  pull_request:
+    paths: ['web/**', 'shared/**', '.github/workflows/web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: node web/build.mjs
+      - name: Test (local Pages server against the live web.gemspace.com)
+        working-directory: web
+        run: |
+          npm i --no-save --no-audit --no-fund wrangler@4 playwright@1
+          npx playwright install --with-deps chromium
+          node test/run.mjs
+      - name: Deploy to Cloudflare Pages
+        if: github.ref == 'refs/heads/main'
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set: nothing deployed"; exit 0
+          fi
+          npx wrangler pages project create hovi-space --production-branch main || true
+          npx wrangler pages deploy dist --project-name hovi-space --branch main --commit-dirty=true
