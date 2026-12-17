@@ -4,10 +4,31 @@
   "start_url": "/hovi/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f6f6f7",
-  "theme_color": "#ff4d4d",
+  "background_color": "#101011",
   "icons": [
-    { "src": "/hovi/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/hovi/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "/hovi/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hovi/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hovi/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/hovi/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

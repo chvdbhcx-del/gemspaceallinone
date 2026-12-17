@@ -7,7 +7,7 @@
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
 (function () {
   'use strict';
-  var VERSION = '0.2.0';
+  var VERSION = '0.2.1';
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
   var KEY = 'hovi-shell';
@@ -1093,7 +1093,13 @@
   // ---- keyboard: with the keyboard open the bottom strip steps aside, the page keeps the whole height ----
   if (window.visualViewport) {
     var vv = window.visualViewport;
-    var fit = function () { document.body.classList.toggle('kb', window.innerHeight - vv.height > 120); };
+    var fit = function () {
+      var kb = window.innerHeight - vv.height > 120;
+      document.body.classList.toggle('kb', kb);
+      // iOS scrolls the whole app up for the keyboard and does not always scroll it back
+      if (!kb && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+    };
+    document.addEventListener('focusout', function () { setTimeout(function () { if (!document.body.classList.contains('kb')) window.scrollTo(0, 0); }, 120); });
     vv.addEventListener('resize', fit); fit();
   }
 
