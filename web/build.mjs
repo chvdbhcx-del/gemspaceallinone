@@ -7,5 +7,7 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist + 'hovi/shared', { recursive: true });
 copyFileSync(here + 'worker.js', dist + '_worker.js');
 cpSync(here + 'hovi', dist + 'hovi', { recursive: true });
+mkdirSync(dist + 'hovi/fonts', { recursive: true });
+copyFileSync(here + '../desktop/ui/fonts/Nunito.woff2', dist + 'hovi/fonts/Nunito.woff2');
 for (const f of readdirSync(here + '../shared')) if (f.endsWith('.js')) copyFileSync(here + '../shared/' + f, dist + 'hovi/shared/' + f);
 console.log('built', dist);

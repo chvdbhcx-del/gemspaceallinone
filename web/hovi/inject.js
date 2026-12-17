@@ -147,6 +147,16 @@
   N.requestPermission = function (cb) { if (cb) cb('granted'); return Promise.resolve('granted'); };
   window.__hoviRealNotification = NReal;
 
+  // Gem Space's sign-in card is ~480 px wide, wider than an iPhone: on the sign-in pages only, the page is
+  // scaled down to fit the screen (CSS zoom), so the QR and the buttons are not cut off.
+  setInterval(function () {
+    var root = document.documentElement;
+    if (!/^\/login/.test(location.pathname)) { if (root.style.zoom) root.style.zoom = ''; return; }
+    root.style.zoom = '';
+    var w = root.scrollWidth;
+    if (w > innerWidth + 2) root.style.zoom = String(Math.max(0.6, innerWidth / w * 0.97));
+  }, 700);
+
   // shared scripts of Hovi Space (the same as on Windows and Android), once the page has a body
   function load() {
     ['chats', 'folders', 'motion'].forEach(function (n) {
