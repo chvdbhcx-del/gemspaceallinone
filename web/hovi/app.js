@@ -29,7 +29,8 @@
     s.feed = Array.isArray(s.feed) ? s.feed : [];
     s.maxAwake = s.maxAwake || 3;
     if (s.patrol === undefined) s.patrol = true;
-    if (!s.active || (s.active !== 'chats' && !s.accounts.some(function (a) { return a.id === s.active; }))) s.active = s.accounts.length ? s.accounts[0].id : 'chats';
+    if (['top', 'bottom', 'list'].indexOf(s.layout) < 0) s.layout = 'top';
+    if (!s.active || (s.active !== 'chats' && s.active !== 'home' && !s.accounts.some(function (a) { return a.id === s.active; }))) s.active = s.accounts.length ? s.accounts[0].id : 'chats';
     return s;
   }
   var saveTimer = 0;
@@ -77,12 +78,18 @@
     for (var i = 0; i < list.length && over > 0; i++, over--) sleep(list[i].id);
   }
   function show(id) {
+    if (id === 'home' && S.layout !== 'list') id = 'chats';
     S.active = id;
     save();
-    var list = id === 'chats';
+    var list = id === 'chats', home = id === 'home';
     $('list').hidden = !list;
-    pages.hidden = list;
-    if (!list) {
+    $('home').hidden = !home;
+    pages.hidden = list || home;
+    $('nav').hidden = S.layout !== 'list' || home || !S.accounts.length;
+    if (home) {
+      Array.prototype.forEach.call(pages.children, function (x) { x.classList.remove('on'); });
+      renderHome();
+    } else if (!list) {
       var f = wake(id);
       live[id].used = Date.now();
       live[id].patrol = false;
@@ -93,6 +100,7 @@
     }
     enforce();
     renderStrip();
+    renderNav();
     var t = document.querySelector('.tile.on');
     if (t && t.scrollIntoView) t.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
   }
@@ -174,6 +182,10 @@
     $('strip').innerHTML = h;
     $('welcome').hidden = S.accounts.length > 0;
     $('strip').hidden = !S.accounts.length;
+    if (!S.accounts.length) { $('home').hidden = true; $('nav').hidden = true; }
+    document.body.className = 'lay-' + S.layout;
+    if (S.active === 'home') renderHome();
+    renderNav();
     try { if (navigator.setAppBadge) (total() ? navigator.setAppBadge(total()) : navigator.clearAppBadge()).catch(function () {}); } catch (e) {}
   }
   // tap: open; hold: the account's menu
@@ -194,9 +206,56 @@
     if (t && !held) show(t.dataset.id);
   });
   function act(name, el) {
+    if (name === 'home') return show('home');
     if (name === 'add') return editSheet(null);
     if (name === 'settings') return settings();
     if (name === 'close') return closeSheet();
+  }
+
+  // ---- «Список аккаунтов» layout: a home list like iOS Messages, an opened account has a back bar ----
+  function lastChat(id) {
+    var l = cache(id).chats || [];
+    var best = null;
+    l.forEach(function (c) { if (!best || tv(c.time) > tv(best.time)) best = c; });
+    return best;
+  }
+  function renderHome() {
+    var q = $('hq').value.trim().toLowerCase();
+    var t = total();
+    var h = q ? '' : '<button class="hr' + (t ? ' u' : '') + '" data-open="chats"><span class="a feed">' + SVG.chats + '</span><span class="m"><span class="t"><span class="n">Все чаты</span></span>' +
+      '<span class="b"><span class="p">Чаты всех аккаунтов одним списком</span>' + (t ? '<b>' + t + '</b>' : '') + '</span></span></button>';
+    S.accounts.forEach(function (a) {
+      if (q && a.name.toLowerCase().indexOf(q) < 0) return;
+      var c = cache(a.id), l = live[a.id], asleep = !(l && l.frame), lc = lastChat(a.id);
+      var ava = a.avatar ? 'background-color:' + a.color + ';background-image:url(\'' + esc(a.avatar).replace(/'/g, '') + '\')' : 'background:' + a.color;
+      var p = lc ? esc(lc.name) + ': ' + esc(lc.preview) : (a.signed ? '' : 'Нажмите, чтобы войти');
+      h += '<button class="hr' + (c.unread ? ' u' : '') + (asleep ? ' sleep' : '') + '" data-open="' + a.id + '"><span class="a" style="' + ava + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span>' +
+        '<span class="m"><span class="t"><span class="n">' + esc(a.name) + '</span><span class="tm">' + (lc ? esc(lc.time) : '') + '</span></span>' +
+        '<span class="b"><span class="p">' + p + '</span>' + (c.unread ? '<b>' + (c.unread > 999 ? '999+' : c.unread) + '</b>' : asleep ? '<span class="z">' + SVG.moon + '</span>' : '') + '</span></span></button>';
+    });
+    h += '<button class="addrow" data-act="add">+ Добавить аккаунт</button>';
+    $('hrows').innerHTML = h;
+  }
+  $('hq').addEventListener('input', renderHome);
+  $('home').querySelector('.gear').innerHTML = SVG.gear;
+  // tap: open; hold: the account's menu (as on the strip)
+  var hHold = 0, hHeld = false;
+  $('hrows').addEventListener('pointerdown', function (e) {
+    var r = e.target.closest('[data-open]'); hHeld = false;
+    if (!r || r.dataset.open === 'chats') return;
+    hHold = setTimeout(function () { hHeld = true; menu(r.dataset.open); }, 500);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { $('hrows').addEventListener(ev, function () { clearTimeout(hHold); }); });
+  $('hrows').addEventListener('scroll', function () { clearTimeout(hHold); }, { passive: true });
+  $('hrows').addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  $('hrows').addEventListener('click', function (e) { var r = e.target.closest('[data-open]'); if (r && !hHeld) show(r.dataset.open); });
+  function renderNav() {
+    if ($('nav').hidden) return;
+    var other = 0;
+    S.accounts.forEach(function (a) { if (a.id !== S.active) other += cache(a.id).unread || 0; });
+    $('navb').hidden = !other; $('navb').textContent = other;
+    var a = acc(S.active);
+    $('navt').innerHTML = a ? '<i style="background:' + a.color + (a.avatar ? ';background-image:url(\'' + esc(a.avatar).replace(/'/g, '') + '\')' : '') + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</i>' + esc(a.name) : 'Все чаты';
   }
 
   // ---- «Все чаты» and «Лента» ----
@@ -345,12 +404,15 @@
       delete S.cache[id]; delete live[id];
       S.feed = S.feed.filter(function (f) { return f.account !== id; });
       save(); closeSheet();
-      show(S.active === id ? (S.accounts[0] ? S.accounts[0].id : 'chats') : S.active);
+      show(S.active === id ? (S.layout === 'list' ? 'home' : S.accounts[0] ? S.accounts[0].id : 'chats') : S.active);
     });
   }
 
   function settings() {
+    var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
     var box = sheet('<h2>Настройки</h2>' +
+      '<div class="slbl">Вид</div><div class="scard" style="padding-top:12px"><div class="seg3" id="slay">' +
+      LAY.map(function (l) { return '<button data-lay="' + l[0] + '"' + (S.layout === l[0] ? ' class="on"' : '') + '>' + l[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="slbl">Память</div><div class="scard">' +
       '<div class="srow"><div class="st"><b>Загружено одновременно</b><small>Остальные аккаунты спят и просыпаются по нажатию. Больше трёх iPhone может не потянуть.</small></div>' +
       '<div class="stp"><button data-s="-">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+">+</button></div></div>' +
@@ -362,6 +424,13 @@
       '<p class="note">Hovi Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет.</p>' +
       '<button class="gbtn" data-act="close">Готово</button>');
     box.addEventListener('click', function (e) {
+      var ly = e.target.closest('[data-lay]');
+      if (ly) {
+        S.layout = ly.dataset.lay; save();
+        Array.prototype.forEach.call(box.querySelectorAll('[data-lay]'), function (x) { x.classList.toggle('on', x === ly); });
+        show(S.layout === 'list' ? 'home' : (S.active === 'home' ? 'chats' : S.active));
+        return;
+      }
       var b = e.target.closest('[data-s]'); if (!b) return;
       if (b.dataset.s === '-') S.maxAwake = Math.max(1, S.maxAwake - 1);
       if (b.dataset.s === '+') S.maxAwake = Math.min(8, S.maxAwake + 1);
@@ -379,7 +448,8 @@
   // ---- start ----
   if (!standalone()) { $('install').innerHTML = installText(); $('install').hidden = false; }
   renderStrip();
-  if (S.accounts.length) show(S.active); else $('list').hidden = true;
+  document.body.className = 'lay-' + S.layout;
+  if (S.accounts.length) show(S.layout === 'list' ? 'home' : S.active); else $('list').hidden = true;
   window.addEventListener('pagehide', function () { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} });
   document.addEventListener('visibilitychange', function () { if (document.hidden) try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} });
 })();

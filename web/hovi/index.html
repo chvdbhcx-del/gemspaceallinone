@@ -14,6 +14,12 @@
 <link rel="stylesheet" href="/hovi/style.css">
 </head><body>
 <div id="strip" class="strip"></div>
+<div id="home" class="home" hidden>
+  <div class="big"><h1>Hovi Space</h1><button class="gear" data-act="settings" aria-label="Настройки"></button></div>
+  <label class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg><input id="hq" type="search" placeholder="Поиск по аккаунтам" autocomplete="off"></label>
+  <div id="hrows" class="rows"></div>
+</div>
+<div id="nav" class="nav" hidden><button class="back" data-act="home"><svg viewBox="0 0 24 24"><path d="M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z"/></svg>Аккаунты<span id="navb" class="bdg" hidden></span></button><span id="navt" class="ti"></span></div>
 <div id="pages" class="pages"></div>
 <div id="list" class="list" hidden>
   <div class="seg"><button data-tab="chats" class="on">Все чаты</button><button data-tab="feed">Лента</button></div>
