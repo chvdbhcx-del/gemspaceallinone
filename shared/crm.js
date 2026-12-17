@@ -20,6 +20,7 @@
   var knownN = 0;
   var metaVer = 0; // bumped on every change of M, for the cached open chat
   var lastRow = '';
+  var lastHref = '', lastEl = null; // that row's link and element: they name the chat even when two chats share a name
 
   function text(el) {
     return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
@@ -645,7 +646,7 @@
     p2p: { icon: 'trash', item: 'Удалить чат', title: 'Удалить чат?', ok: 'Удалить',
       text: 'Переписка удалится из списка чатов этого аккаунта.' },
   };
-  function goneDialog(chat, kind) {
+  function goneDialog(chat, kind, hint) {
     var g = GONE[kind];
     modal(function (box, close) {
       box.innerHTML = '<h3></h3><p class="hovi-hint"></p><p class="hovi-hint"></p>';
@@ -663,20 +664,21 @@
           window.__hoviGone(chat, kind, function (ok, error) {
             close();
             toast(ok ? (kind === 'p2p' ? 'Чат удалён' : kind === 'channel' ? 'Вы покинули канал, он удалён' : 'Вы покинули группу, чат удалён') : error);
-          });
+          }, hint);
         } },
       ]);
     });
   }
-  function goneItems(box, tpl, chat) {
-    var kind = window.__hoviChatKind ? window.__hoviChatKind(chat) : '';
+  // hint: which of two chats with one name is meant — the open one (menu ⋮) or the row's link (list)
+  function goneItems(box, tpl, chat, hint) {
+    var kind = window.__hoviChatKind ? window.__hoviChatKind(chat, hint) : '';
     // not known (Gem Space's chats not loaded yet): both, and the page checks which one it is when it is chosen
     var kinds = kind ? [kind] : ['group', 'p2p'];
     kinds.forEach(function (k) {
       box.appendChild(nativeItem(tpl, GONE[k].icon, GONE[k].item, false, function () {
         closeNative();
-        var real = window.__hoviChatKind ? window.__hoviChatKind(chat) : '';
-        goneDialog(chat, real || k);
+        var real = window.__hoviChatKind ? window.__hoviChatKind(chat, hint) : '';
+        goneDialog(chat, real || k, hint);
       }, true));
     });
   }
@@ -722,7 +724,7 @@
     if (nl) nl.style.display = 'none';
     var sep2 = sep.cloneNode(true);
     box.appendChild(sep2);
-    goneItems(box, tpl, chat);
+    goneItems(box, tpl, chat, inOpenChat ? { active: true } : { href: lastHref, row: lastEl });
     // Gem Space's own items close our submenu, as its own submenus do
     box.addEventListener('mouseover', function (e) {
       var b = e.target.closest && e.target.closest('button');
@@ -903,7 +905,12 @@
   // the chat a menu was opened for: right click on its row, or a click on the "⋯" of the row
   function remember(e) {
     var row = e.target && e.target.closest && e.target.closest(ROW);
-    if (row) lastRow = nameOf(row);
+    if (row) {
+      lastRow = nameOf(row);
+      var a = row.closest('a[href]') || row.querySelector('a[href]');
+      lastHref = (a && a.getAttribute('href')) || row.getAttribute('href') || '';
+      lastEl = row;
+    }
   }
   document.addEventListener('contextmenu', remember, true);
   document.addEventListener('pointerdown', remember, true);

@@ -742,9 +742,49 @@
     kindCache = { at: Date.now(), map: map };
     return map;
   };
-  window.__hoviChatKind = function (name) {
+  // of the chats with this name, the one meant: the open chat (hint.active) or the one whose id is in the
+  // row's link (hint.href); with no hint or no match, only a name no other chat has
+  function pick(list, hint) {
+    if (list.length < 2 || !hint) return list.length === 1 ? list[0] : null;
+    var found = list.filter(function (g) {
+      var id = String(get(g, 'id') || '');
+      if (!id) return false;
+      if (hint.active) return id === String(ROOT.GroupsStore.activeGroupId || '');
+      return !!hint.href && String(hint.href).split(/[^\w-]+/).indexOf(id) >= 0;
+    });
+    if (found.length !== 1 && hint.row) return byRow(hint.row, list);
+    return found.length === 1 ? found[0] : null;
+  }
+  // the row's React props carry its chat or the chat's id: from the row up, the nearest props that name exactly
+  // one of the chats decide (a list further up may name the open chat, so nearer wins); two at once: none
+  function byRow(row, list) {
+    var fk = Object.keys(row).filter(function (k) { return /^__reactFiber\$/.test(k); })[0];
+    var f = fk && row[fk];
+    var ids = list.map(function (g) { return String(get(g, 'id') || ''); });
+    for (var up = 0; f && up < 12; up++, f = f.return) {
+      var p = f.memoizedProps, hit = {};
+      if (!p || typeof p !== 'object') continue;
+      for (var k in p) {
+        var v = null;
+        try { v = p[k]; } catch (e) { continue; }
+        var vs = [];
+        if (typeof v === 'string') vs.push(v);
+        else if (v && typeof v === 'object' && !v.nodeType && !Array.isArray(v)) { try { vs.push(String(v.id), String(v.groupId)); } catch (e) {} }
+        vs.forEach(function (x) { var i = ids.indexOf(x); if (i >= 0 && x) hit[i] = 1; });
+      }
+      var n = Object.keys(hit);
+      if (n.length === 1) return list[+n[0]];
+      if (n.length > 1) return null;
+    }
+    return null;
+  }
+  window.__hoviChatKind = function (name, hint) {
     var m = window.__hoviChatKinds();
-    return (m && m[String(name || '')]) || '';
+    var k = (m && m[String(name || '')]) || '';
+    if (k || !hint || !stores()) return k;
+    var g = null;
+    try { g = pick(groupsNamed(norm(name)), hint); } catch (e) {}
+    return g ? kindOf(g) : '';
   };
   // the kind of the chat with this id (a notification names its chat by id: options.data.group)
   window.__hoviChatKindById = function (id) {
@@ -783,7 +823,7 @@
     } catch (e) { return String((e && (e.code || e.message)) || e || 'ошибка').slice(0, 160); }
   }
   var goneBusy = false;
-  window.__hoviGone = function (name, kind, token) {
+  window.__hoviGone = function (name, kind, token, hint) {
     function answer(ok, error) {
       try {
         if (typeof token === 'function') token(ok, error || '');
@@ -797,8 +837,9 @@
     (async function () {
       var list = await until(function () { var l = groupsNamed(name); return l.length && !ROOT.GroupsStore.isLoading ? l : null; }, 15000);
       if (!list) return answer(false, 'Чат «' + name + '» не найден в Gem Space');
-      if (list.length > 1) return answer(false, 'Два чата с именем «' + name + '»: откройте нужный и удалите в меню ⋮');
-      var api = groupApi(), g = list[0], id = get(g, 'id'), real = kindOf(g);
+      var g = pick(list, hint);
+      if (!g) return answer(false, 'Два чата с именем «' + name + '»: откройте нужный и выйдите через меню ⋮ в нём');
+      var api = groupApi(), id = get(g, 'id'), real = kindOf(g);
       var owner = !!get(g, 'isOwner'), users = Number(get(g, 'usersCount'));
       var alone = isFinite(users) && users <= 1;
       function present() { try { return !!ROOT.GroupsStore.getGroupById(id); } catch (e) { return false; } }

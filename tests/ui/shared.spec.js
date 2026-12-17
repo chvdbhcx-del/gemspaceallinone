@@ -80,7 +80,7 @@ function fakeGemSpace() {
     app: { openPopup() { return { close() {} }; } },
     group: groupSvc,
   };
-  const stores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
+  const stores = window.__gsStores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
   const mods = { 101: { default: GD }, 102: { default: stores } };
   const req = (id) => mods[id];
   // module sources as webpack minifies them (forward.js looks for these words and `default:()=>`)
@@ -201,9 +201,26 @@ async function main() {
   assert.ok(!owner.ok && /владелец/.test(owner.error), 'the owner of a group with members: nothing deleted for everyone: ' + owner.error);
   assert.deepStrictEqual(await gone('Лиза', 'p2p', 'l4'), { token: 'l4', ok: true, error: '' }, 'delete a personal chat');
   const two = await gone('Бухгалтерия', 'group', 'l5');
-  assert.ok(!two.ok && /Два чата/.test(two.error), 'two chats with one name: ' + two.error);
+  assert.ok(!two.ok && /Два чата/.test(two.error), 'two chats with one name, no hint: ' + two.error);
+  // two chats with one name: the row's link (list menu) or the open chat (menu ⋮) says which one
+  const goneHint = (name, kind, token, hint) => b.evaluate(([n, k, t, h]) => window.__hoviGone(n, k, t, h), [name, kind, token, hint]).then(() => answer(b, token));
+  assert.deepStrictEqual(await goneHint('Бухгалтерия', 'group', 'l6', { href: '/chat/g4' }), { token: 'l6', ok: true, error: '' }, 'by the row link');
+  // a row whose link names no chat: its React props do (the row's own group, nearer than a list naming the open one)
+  await b.evaluate(() => {
+    const gs = window.__gsStores.GroupsStore;
+    gs.data.set('g8', { id: 'g8', title: 'Склад', type: 'group.private', usersCount: 3 });
+    gs.data.set('g9', { id: 'g9', title: 'Склад', type: 'group.private', usersCount: 3 });
+    gs.activeGroupId = 'g8';
+    const row = document.createElement('a');
+    row['__reactFiber$test'] = { memoizedProps: { href: '#' }, return: { memoizedProps: { group: gs.data.get('g9') }, return: { memoizedProps: { activeGroupId: 'g8' } } } };
+    window.__testRow = row;
+  });
+  const byRow = await b.evaluate(() => new Promise((r) => window.__hoviGone('Склад', 'group', (ok, error) => r({ ok, error }), { href: '#', row: window.__testRow })));
+  assert.deepStrictEqual(byRow, { ok: true, error: '' }, 'by the row props');
+  await b.evaluate(() => { const s = window.__gsStores; s.GroupsStore.activeGroupId = 'g3'; });
+  assert.deepStrictEqual(await goneHint('Бухгалтерия', 'group', 'l7', { active: true }), { token: 'l7', ok: true, error: '' }, 'the open chat');
   assert.deepStrictEqual(await b.evaluate(() => window.__gs.gone),
-    ['leave g2', 'local g2', 'delete g6', 'leave g5'], 'what was asked of Gem Space');
+    ['leave g2', 'local g2', 'delete g6', 'leave g5', 'leave g4', 'leave g9', 'leave g3'], 'what was asked of Gem Space');
   console.log('ok  leave an open group and take it out of the list, owner alone, owner with members, personal chat, two names');
 
   // ---- without Gem Space's services: E_NOBG, and __gemspaceSend opens the chat and types as before ----
