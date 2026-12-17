@@ -829,3 +829,6 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .pd-why { color: var(--danger-text); }
 .pd .btn.ghost { margin-top: -4px; }
 .warn-mark.proxy { cursor: pointer; }
+.pd-row .ava { font-weight: 800; font-size: 13px; }
+.pd-row .ava.img { overflow: hidden; }
+.pd-row .ava.img img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
