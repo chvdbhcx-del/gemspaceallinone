@@ -30,8 +30,8 @@ jobs:
         working-directory: web
         run: |
           npm i --no-save --no-audit --no-fund wrangler@4 playwright@1
-          npx playwright install --with-deps chromium
-          node test/run.mjs
+          npx playwright install --with-deps chromium webkit
+          HOVI_WEBKIT=1 node test/run.mjs
       - name: Deploy to Cloudflare Pages
         if: github.ref == 'refs/heads/main'
         working-directory: web

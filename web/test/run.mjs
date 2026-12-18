@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { startProxies } from './proxy.mjs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, webkit, devices } = createRequire(import.meta.url)('playwright');
 
 const PORT = 8799;
 const base = `http://localhost:${PORT}`;
@@ -113,6 +113,20 @@ try {
   check(px.seen.some((x) => x === 'socks dotgem.gemspace.com') && ws !== 'timeout', 'WebSocket goes through the account proxy');
   check(direct.split(' ')[0] === via.split(' ')[0], 'WebSocket handshake through the proxy answers like the direct one');
   px.close();
+  // Telegram sign-in: the page shows the bot link once Gem Space's client config came through (a POST with a
+  // body: Safari used to lose it). Checked in Chromium and in WebKit as on iPhone.
+  const tgLink = async (type, opts) => {
+    const br = await type.launch();
+    try {
+      const pg = await (await br.newContext(opts)).newPage();
+      await pg.goto(base + '/hovi/');
+      await pg.evaluate(() => { document.body.innerHTML = '<iframe name="hovi:tg" src="/login/telegram" style="width:390px;height:700px"></iframe>'; });
+      const f = await (async () => { for (let i = 0; i < 40; i++) { const x = pg.frames().find((y) => y.name() === 'hovi:tg'); if (x) return x; await pg.waitForTimeout(250); } })();
+      return await f.waitForSelector('a[href*="t.me/"]', { timeout: 30000 }).then(() => 'link', () => 'no link');
+    } finally { await br.close(); }
+  };
+  check(await tgLink(chromium, {}) === 'link', 'Telegram sign-in link appears (Chromium)');
+  if (process.env.HOVI_WEBKIT) check(await tgLink(webkit, devices['iPhone 14']) === 'link', 'Telegram sign-in link appears (WebKit, iPhone)');
   await b.close();
 } catch (e) {
   fail.push(String(e));
