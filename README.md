@@ -151,6 +151,17 @@
 - Перед страницей Gem Space Hivo Space добавляет небольшой скрипт ([Windows](desktop/src/inject.js), [Android](android/app/src/main/assets/inject.js), [iPhone](web/hovi/inject.js)) и общие скрипты из [shared/](shared). Они передают уведомления в систему и ленту, читают список чатов для «Все чаты» и добавляют пункты Hivo Space в меню. Пишут и отправляют они только в рассылке и пересылке, которые вы запустили сами, а шаблон только вставляют в поле.
 - Удаление аккаунта в Hivo Space стирает его данные на устройстве. Сам аккаунт Gem Space остаётся, войти в него можно снова.
 
+## Семейство Hivo
+
+Все клиенты Hivo в одном стиле: шестиугольник-соты и символ мессенджера.
+
+<table><tr>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/hivogram-builds"><img src="docs/brand/hivogram.png" width="72" alt="Hivogram"><br><b>Hivogram</b></a><br><sub>клиент Telegram</sub></td>
+<td align="center" width="25%"><a href="#"><img src="docs/brand/hovi.png" width="72" alt="Hivo Space"><br><b>Hivo Space</b></a><br><sub>клиент GemSpace · <b>этот</b></sub></td>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/maxpatcher"><img src="docs/brand/hivomax.png" width="72" alt="Hivo Max"><br><b>Hivo Max</b></a><br><sub>клиент Max</sub></td>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/whatsaihelper"><img src="docs/brand/hivowa.png" width="72" alt="Hivo WA"><br><b>Hivo WA</b></a><br><sub>клиент WhatsApp</sub></td>
+</tr></table>
+
 ## Лицензия
 
 MIT. Gem Space является товарным знаком своих владельцев, Hivo Space с ними не связан.
