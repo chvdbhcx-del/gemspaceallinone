@@ -71,6 +71,40 @@
     };
   } catch (e) {}
 
+  // ---- sign-in report (Settings, «Отчёт о входе»), as on Windows: until the account is signed in, which
+  // requests the page makes and how they end. Addresses without query (it may carry tokens), statuses, the
+  // code/error fields of an error answer; no headers, no bodies, long numbers masked, nothing after sign-in.
+  var diagOn = true, diagBuf = [], t0 = Date.now();
+  try { diagOn = localStorage.getItem('hovi-signed-in') !== '1'; } catch (e) {}
+  function bare(u) { try { var x = new URL(String(u), location.href); return x.origin.replace(location.origin, '') + x.pathname; } catch (e) { return String(u).split('?')[0].slice(0, 200); } }
+  function scrub(t) { return String(t).replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1').replace(/\d{6,}/g, '…'); }
+  function why(body) {
+    var j; try { j = JSON.parse(body); } catch (e) { return ''; }
+    if (!j || typeof j !== 'object') return '';
+    var out = [];
+    ['code', 'error'].forEach(function (k) { var v = j[k]; if (v && typeof v === 'object') v = v.code; if (typeof v === 'string' || typeof v === 'number') out.push(k + ' ' + String(v).slice(0, 80)); });
+    return out.join(', ');
+  }
+  function log(line) {
+    if (!diagOn) return;
+    diagBuf.push('+' + ((Date.now() - t0) / 1000).toFixed(1) + 's ' + scrub(line).slice(0, 400));
+    if (diagBuf.length > 300) diagBuf.shift();
+  }
+  setInterval(function () {
+    if (!diagBuf.length) return;
+    try { var h = window.parent.__hoviHost; if (h) h.bridge(acc, { t: 'log', lines: diagBuf.splice(0) }); } catch (e) {}
+  }, 2000);
+  log('start ' + bare(location.href) + ' | ' + navigator.userAgent + ' | lang ' + navigator.language + ' | tz ' + (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return ''; } })() +
+    ' | standalone ' + (window.parent.navigator && window.parent.navigator.standalone) + ' | cookies ' + navigator.cookieEnabled);
+  window.addEventListener('error', function (e) { log('error ' + (e.message || '') + ' ' + bare(e.filename || '') + ':' + (e.lineno || '')); });
+  window.addEventListener('unhandledrejection', function (e) { var r = e.reason; log('rejection ' + (r && (r.message || r.name) || String(r)).slice(0, 200)); });
+  (function () {
+    var ps = history.pushState, rs = history.replaceState;
+    history.pushState = function (a, b, u) { if (u) log('page ' + bare(u)); return ps.apply(this, arguments); };
+    history.replaceState = function (a, b, u) { if (u) log('page ' + bare(u) + ' (replace)'); return rs.apply(this, arguments); };
+    window.addEventListener('pagehide', function () { log('page unload ' + bare(location.href)); try { var h = window.parent.__hoviHost; if (h && diagBuf.length) h.bridge(acc, { t: 'log', lines: diagBuf.splice(0) }); } catch (e) {} });
+  })();
+
   // ---- Gem Space servers through this address ----
   function rw(u) {
     try {
@@ -99,6 +133,13 @@
     else if (input && input.url && rw(input.url) !== input.url) p = moved(input, rw(input.url), init);
     else p = of.call(window, input, init);
     // the account's proxy (the worker marks its answers): dead or alive, for the mark on the account's tile
+    if (diagOn) {
+      var dm = (init && init.method) || (input && input.method) || 'GET', du = bare((input && input.url) || input);
+      p.then(function (r) {
+        log('fetch ' + dm + ' ' + du + ' -> ' + r.status + (r.headers.get('x-hovi-proxy') ? ' (прокси ' + r.headers.get('x-hovi-proxy') + ')' : ''));
+        if (r.status >= 400) r.clone().text().then(function (t) { var w = why(t); if (w) log('  ответ: ' + w); else if (r.headers.get('x-hovi-proxy') === 'error') log('  ' + t.slice(0, 200)); }, function () {});
+      }, function (e) { log('fetch ' + dm + ' ' + du + ' FAILED ' + e); });
+    }
     return p.then(function (r) {
       try { var px = r.headers.get('x-hovi-proxy'); if (px && px !== lastPx) { lastPx = px; post({ t: 'proxy', ok: px !== 'error' }); } } catch (e) {}
       return r;
@@ -106,10 +147,22 @@
   };
   var xo = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (meth, u) {
-    var a = Array.prototype.slice.call(arguments); a[1] = rw(u); return xo.apply(this, a);
+    var a = Array.prototype.slice.call(arguments); a[1] = rw(u);
+    if (diagOn) { var x = this, name = meth + ' ' + bare(u); x.addEventListener('loadend', function () { log('xhr ' + name + ' -> ' + x.status); }); }
+    return xo.apply(this, a);
   };
   var WS = window.WebSocket;
-  var W = function (u, p) { return p === undefined ? new WS(rw(u)) : new WS(rw(u), p); };
+  var W = function (u, p) {
+    var so = p === undefined ? new WS(rw(u)) : new WS(rw(u), p);
+    if (diagOn) {
+      var name = bare(u), c = 0;
+      log('ws connect ' + name);
+      so.addEventListener('open', function () { log('ws open ' + name); });
+      so.addEventListener('message', function () { c++; if (c <= 3 || c % 20 === 0) log('ws message #' + c + ' ' + name); });
+      so.addEventListener('close', function (e) { log('ws closed ' + name + ' code ' + e.code + ', messages ' + c); });
+    }
+    return so;
+  };
   W.prototype = WS.prototype; W.CONNECTING = 0; W.OPEN = 1; W.CLOSING = 2; W.CLOSED = 3;
   window.WebSocket = W;
   if (window.EventSource) {
@@ -133,6 +186,7 @@
   // ---- links out (Telegram sign-in bot, t.me, web links) open in Safari / the app, not in the frame ----
   var wo = window.open;
   window.open = function (u) {
+    log('open ' + bare(u || ''));
     try { if (window.parent.__hoviHost) { window.parent.__hoviHost.open(acc, String(u || '')); return null; } } catch (e) {}
     return wo.apply(window, arguments);
   };
@@ -178,6 +232,8 @@
   window.__gemspaceInstall = function () {
     if (installed) return;
     installed = true;
+    log('signed in: chats are shown'); diagOn = false;
+    try { var hh = host(); if (hh && diagBuf.length) hh.bridge(acc, { t: 'log', lines: diagBuf.splice(0) }); } catch (e) {}
     var h = host(); if (h && h.signedIn) try { h.signedIn(acc); } catch (e) {}
     function N(title, opts) {
       var self = this;
