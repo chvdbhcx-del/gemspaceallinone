@@ -8,9 +8,11 @@ mod night;
 mod ai;
 mod aireply;
 mod repeat;
+mod net;
 mod relay;
 mod store;
 mod update;
+mod wg;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -710,6 +712,15 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
         });
     // an account whose proxy cannot be used stays closed rather than going online without it
     let mut proxy = match account.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty() && !account.shared) {
+        // WireGuard (net.rs, wg.rs): the account's own tunnel inside Hivo Space behind a local SOCKS5 port;
+        // a tunnel that fails leaves the port refusing, so the account stays offline rather than going straight
+        Some(p) if store::is_wg(p) => {
+            let conf = net::Net::Wg { conf: p.to_string() };
+            let port = net::set_lane(tauri::async_runtime::handle().inner(), &account.id, Some(&conf))
+                .map_err(|e| tauri::Error::Io(std::io::Error::other(format!("WireGuard аккаунта не запустился: {e}"))))?;
+            diag(app, &account.id, &format!("wireguard via local port {port}"));
+            Some(store::parse_proxy(&format!("socks5://127.0.0.1:{port}")).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?)
+        }
         Some(p) => Some(store::parse_proxy(p).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?),
         None => None,
     };
@@ -1153,6 +1164,19 @@ fn wake(app: &AppHandle, id: &str) -> tauri::Result<()> {
 /// in the background. A proxy that died shows Gem Space's sign-in page although the account is still signed in;
 /// the rail then marks the account (proxy_trouble).
 fn check_proxy_of(app: &AppHandle, account: &Account) {
+    if let Some(conf) = account.proxy.as_deref().filter(|p| !account.shared && store::is_wg(p)).and_then(|p| wg::parse(p).ok()) {
+        let (app, id) = (app.clone(), account.id.clone());
+        tauri::async_runtime::spawn(async move {
+            match wg::check(conf).await {
+                Ok(_) => proxy_trouble(&app, &id, None),
+                Err(e) => {
+                    diag(&app, &id, &format!("wireguard check failed: {e}"));
+                    proxy_trouble(&app, &id, Some(e));
+                }
+            }
+        });
+        return;
+    }
     let Some(url) = account.proxy.as_deref().filter(|_| !account.shared).and_then(|p| store::parse_proxy(p).ok()) else {
         return;
     };
@@ -1335,7 +1359,7 @@ async fn get_state(app: AppHandle) -> StateView {
 async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<String>) -> Result<String, String> {
     let proxy = proxy.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
     if let Some(p) = proxy.as_deref() {
-        store::parse_proxy(p)?;
+        store::check_net(p)?;
     }
     let (name, color) = (store::clean_name(&name, 40), store::clean_color(&color));
     let id = {
@@ -1400,6 +1424,9 @@ async fn set_personal_only(app: AppHandle, id: Option<String>, on: bool) -> Resu
 /// milliseconds, or why it failed.
 #[tauri::command]
 async fn check_proxy(proxy: String) -> Result<u64, String> {
+    if store::is_wg(&proxy) {
+        return wg::check(wg::parse(&proxy)?).await;
+    }
     let url = store::parse_proxy(&proxy)?;
     relay::check(&url).await.map(|ms| ms as u64).map_err(|e| e.text())
 }
@@ -1416,7 +1443,7 @@ async fn update_account(
 ) -> Result<bool, String> {
     let proxy = proxy.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
     if let Some(p) = proxy.as_deref() {
-        store::parse_proxy(p)?;
+        store::check_net(p)?;
     }
     let (name, color) = (store::clean_name(&name, 40), store::clean_color(&color));
     let (proxy_changed, pin_on) = {

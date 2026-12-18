@@ -1029,11 +1029,15 @@ function wireColors(root) {
   if (name && ava) name.addEventListener('input', () => { if (ava.classList.contains('img')) return; if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
-const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт';
+const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт. Или файл WireGuard (.conf)';
+// a WireGuard config in the proxy field (lib.rs: the account's own tunnel, as in Hivo WA and Hivo Max)
+const isWg = (s) => /\[interface\]/i.test(String(s || ''));
+const wgLabel = (s) => { const m = String(s).match(/^\s*Endpoint\s*=\s*(\S+)/im); return `WireGuard · ${m ? m[1] : 'свой туннель'}`; };
 // a proxy for showing: without its login and password
 // the proxy with its password as dots: what the field shows while it is not being edited
 function hideProxyPass(p) {
   const s = String(p || '');
+  if (isWg(s)) return wgLabel(s);
   const url = s.match(/^([a-z0-9]+:\/\/[^:@\/]*:)([^@]*)(@.*)$/i) || (s.includes('://') ? null : s.match(/^([^:@\/]*:)([^@]*)(@.*)$/));
   if (url) return url[1] + (url[2] ? '•'.repeat(8) : '') + url[3];
   const parts = s.replace(/^[a-z0-9]+:\/\//i, '').split(':');
@@ -1042,9 +1046,11 @@ function hideProxyPass(p) {
 }
 // the proxy field's real text (the field shows dots instead of the password while not focused)
 function proxyText(field) {
+  if (isWg(field.dataset.real) && field.value === wgLabel(field.dataset.real)) return field.dataset.real;
   return document.activeElement === field || field.dataset.real === undefined ? field.value : field.dataset.real;
 }
 function maskProxy(p) {
+  if (isWg(p)) return wgLabel(p);
   const m = String(p || '').match(/^([a-z0-9]+:\/\/)?(.*)$/i);
   const scheme = m[1] || '', rest = m[2];
   const at = rest.lastIndexOf('@');
@@ -1075,6 +1081,7 @@ function accountForm(a) {
       <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
       <input type="text" id="f-proxy" value="${esc(a && a.proxy ? hideProxyPass(a.proxy) : '')}" data-real="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://логин:пароль@1.2.3.4:1080" autocomplete="off" spellcheck="false">
       <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
+      <button type="button" class="btn small" id="f-wg">Загрузить WireGuard (.conf)</button>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
       <input type="checkbox" id="f-pin" ${a.pinned ? 'checked' : ''}><span class="switch"></span></label>` : ''}
@@ -1097,9 +1104,24 @@ function wireProxy(root) {
   const hint = root.querySelector('#f-proxy-hint');
   // the password is shown only while the field is being edited
   if (proxy) {
-    proxy.addEventListener('focus', () => { proxy.value = proxyText(proxy); delete proxy.dataset.real; });
-    proxy.addEventListener('blur', () => { proxy.dataset.real = proxy.value; proxy.value = hideProxyPass(proxy.value); });
+    // a WireGuard config stays whole behind its label (the field is one line); typing over it replaces it
+    proxy.addEventListener('focus', () => { if (isWg(proxy.dataset.real)) { proxy.select(); return; } proxy.value = proxyText(proxy); delete proxy.dataset.real; });
+    proxy.addEventListener('blur', () => { if (isWg(proxyText(proxy))) return; proxy.dataset.real = proxy.value; proxy.value = hideProxyPass(proxy.value); });
   }
+  const wgBtn = root.querySelector('#f-wg');
+  if (proxy && wgBtn) wgBtn.addEventListener('click', () => {
+    const pick = document.createElement('input');
+    pick.type = 'file'; pick.accept = '.conf,text/plain';
+    pick.onchange = async () => {
+      const f = pick.files && pick.files[0]; if (!f) return;
+      const text = (await f.text()).slice(0, 20000);
+      if (!isWg(text)) { if (hint) { hint.textContent = 'В файле нет раздела [Interface]: это не настройки WireGuard'; hint.classList.add('bad'); } return; }
+      proxy.dataset.real = text; proxy.value = wgLabel(text);
+      proxy.dispatchEvent(new Event('input'));
+      if (hint) hint.textContent = 'Аккаунт выйдет в сеть через свой туннель WireGuard внутри Hivo Space';
+    };
+    pick.click();
+  });
   if (proxy) proxy.addEventListener('input', () => {
     proxy.removeAttribute('aria-invalid');
     if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad', 'good'); }

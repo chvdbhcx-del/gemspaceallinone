@@ -727,7 +727,7 @@ impl Store {
             let name = clean_name(&a.name, 40);
             let name = if name.is_empty() { format!("Аккаунт {}", self.accounts.len() + 1) } else { name };
             let color = clean_color(&a.color);
-            let proxy = a.proxy.filter(|p| parse_proxy(p).is_ok());
+            let proxy = a.proxy.filter(|p| check_net(p).is_ok());
             if let Some(mine) = self.accounts.iter_mut().find(|m| m.id == a.id) {
                 mine.name = name;
                 mine.color = color;
@@ -866,6 +866,21 @@ fn radix36(mut n: u128) -> String {
 
 /// Accepts "socks5://host:port", "http://host:port" or a bare "host:port" (taken as HTTP), each also with
 /// "login:password@" before the host (relay.rs handles those).
+/// A WireGuard config (wg-quick `.conf` text) in the account's proxy field: the account goes online through its
+/// own tunnel (net.rs, wg.rs) instead of a proxy.
+pub fn is_wg(s: &str) -> bool {
+    s.to_ascii_lowercase().contains("[interface]")
+}
+
+/// A proxy address or a WireGuard config the account can use.
+pub fn check_net(s: &str) -> Result<(), String> {
+    if is_wg(s) {
+        crate::wg::parse(s).map(|_| ())
+    } else {
+        parse_proxy(s).map(|_| ())
+    }
+}
+
 pub fn parse_proxy(s: &str) -> Result<Url, String> {
     let s = s.trim();
     let (scheme, rest) = s.split_once("://").unwrap_or(("http", s));
@@ -893,6 +908,13 @@ pub fn parse_proxy(s: &str) -> Result<Url, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wireguard_config_in_the_proxy_field() {
+        assert!(is_wg("[Interface]\nPrivateKey = x"));
+        assert!(!is_wg("socks5://h:1080"));
+        assert!(check_net("socks5://h:1080").is_ok());
+        assert!(check_net("[Interface]\nAddress = 10.0.0.2/32").is_err(), "an incomplete config is refused");
+    }
     #[test]
     fn chat_sort_keeps_known_rules_once() {
         let mut c = ChatSort {
