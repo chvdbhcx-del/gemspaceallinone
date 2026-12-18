@@ -327,7 +327,7 @@ function renderRail(prev) {
   // «Все чаты» can be turned off in the settings; an open column closes with it
   const noFeed = state.settings && state.settings.show_feed === false;
   if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
+  $('#feed').hidden = none || noFeed; $('#bcast').hidden = none; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -1125,7 +1125,16 @@ function formValues() {
 // the control that opened the sheet gets the focus back when it closes (a sheet opened from a sheet keeps the first one)
 let overlayOpener = null;
 const FIELD_SEL = 'input:not([type=checkbox]):not([type=radio]):not([type=number]):not(:disabled), textarea:not(:disabled)';
+// a question asked once more is the family's small dialog (as in Hivo WA, Hivo Max and Hivogram), not a whole sheet
+const HV_DIALOG_KINDS = new Set(['confirm', 'remove']);
+const hvDialogHtml = (title, text, ok) => `<div class="hv-dialog" role="alertdialog" aria-labelledby="hv-dlg-t">
+  <h3 id="hv-dlg-t">${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}<div class="err"></div>
+  <div class="hv-dialog-btns"><button class="btn ghost" id="f-cancel">Отмена</button><button class="btn danger-fill" id="f-ok">${esc(ok)}</button></div></div>`;
+// a click on the dimmed backdrop around the dialog is «Отмена»
+$('#overlay').addEventListener('click', (e) => { if (HV_DIALOG_KINDS.has(overlayKind) && !e.target.closest('.hv-dialog')) closeOverlay(); });
+
 async function openOverlay(kind, a) {
+  if ($('#set-nav')) $('#set-nav').hidden = true; // the settings' section list belongs to the settings sheet only
   if ($('#overlay').hidden) {
     const f = document.activeElement;
     overlayOpener = f && f !== document.body && !$('#overlay').contains(f) ? f : null;
@@ -1144,11 +1153,19 @@ async function openOverlay(kind, a) {
   saveOnDismiss = null;
   $('#overlay').hidden = false;
   // the rail and the panel stay visible under the sheet but leave the Tab order
-  $('#rail').inert = true; $('#panel').inert = true;
+  // the settings open beside the rail, as in Hivo WA, Hivo Max and Hivogram: the rail stays usable and a click there closes them
+  const setMode = kind === 'settings';
+  $('#rail').inert = !setMode; $('#panel').inert = true;
+  $('#overlay').classList.toggle('settings-mode', setMode);
+  $('#overlay').style.setProperty('--ov-left', setMode ? $('#rail').getBoundingClientRect().width + 'px' : '0px');
+  $('#gear').classList.toggle('active', setMode);
+  $('#ov-title').classList.toggle('hv-titled', setMode);
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
-  $('#overlay').classList.toggle('form-mode', kind !== 'welcome');
+  const dlg = HV_DIALOG_KINDS.has(kind);
+  $('#overlay').classList.toggle('form-mode', kind !== 'welcome' && !dlg);
+  $('#overlay').classList.toggle('dialog-mode', dlg);
   const body = $('#ov-body');
-  $('#ov-close').hidden = kind === 'welcome';
+  $('#ov-close').hidden = kind === 'welcome' || dlg;
   if (kind === 'welcome') {
     $('#ov-title').textContent = '';
     const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${nb(text)}</span></div>`;
@@ -1227,11 +1244,7 @@ async function openOverlay(kind, a) {
   } else if (kind === 'confirm') {
     // a deletion asked once more: { icon, title, text, act }
     $('#ov-title').textContent = '';
-    body.innerHTML = `<div class="acc-form">
-      <div class="af-hero"><span class="af-ava set-ava">${icon(a.icon || INFO_PATH)}</span><h1>${esc(a.title)}</h1>${a.text ? `<p>${esc(a.text)}</p>` : ''}</div>
-      <div class="err"></div>
-      <button class="btn danger-fill big wide" id="f-ok">${esc(a.ok || 'Удалить')}</button>
-      <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
+    body.innerHTML = hvDialogHtml(a.title, a.text, a.ok || 'Удалить');
     $('#f-ok').onclick = async () => {
       $('#f-ok').disabled = true;
       try { await a.act(); } catch (e) {
@@ -1294,13 +1307,8 @@ async function openOverlay(kind, a) {
     submitOnEnter(body);
   } else if (kind === 'remove') {
     $('#ov-title').textContent = '';
-    body.innerHTML = `<div class="acc-form">
-      <div class="af-hero">${heroAva(a)}
-        <h1>Удалить аккаунт «${esc(String(a.name).replace(/«/g, '„').replace(/»/g, '“'))}»?</h1>
-        <p>Аккаунт исчезнет из Hivo Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
-      <div class="err"></div>
-      <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
-      <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
+    body.innerHTML = hvDialogHtml(`Удалить аккаунт «${String(a.name).replace(/«/g, '„').replace(/»/g, '“')}»?`,
+      'Аккаунт исчезнет из Hivo Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.', 'Удалить');
     $('#f-ok').onclick = async () => {
       const btn = $('#f-ok');
       btn.disabled = true; // a double click must not ask to remove twice
@@ -1370,7 +1378,7 @@ async function openOverlay(kind, a) {
           <div class="pace-sum" id="s-night-sum"></div>
         </div>
       </div>
-      <div class="set-label">Память</div>
+      <div class="set-label">Спящий режим</div>
       <div class="af-card set-card">
         ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
         <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
@@ -1406,11 +1414,6 @@ async function openOverlay(kind, a) {
         <div class="set-row"><span class="af-ic">${icon(REPORT_PATH)}</span><span class="af-txt"><b>Отчёт о входе</b><small id="s-report-res">${nb('Если вход не проходит: попробуйте войти, затем сохраните отчёт и пришлите файл. В нём только адреса запросов и ошибки страницы, без переписки')}</small></span>
           <button class="btn small" id="s-report">Сохранить отчёт</button></div>
       </div>
-      <div class="set-label">Обновления</div>
-      <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hivo Space проверяет обновления автоматически каждые несколько часов</small></span>
-          <button class="btn small" id="s-check">Проверить</button></div>
-      </div>
       <div class="set-label">Клавиатура</div>
       <details class="af-card af-more">
         <summary><span class="af-ic">${icon(KEYS_PATH)}</span><span class="af-txt"><b>Горячие клавиши</b><small>Переключение аккаунтов с клавиатуры</small></span><span class="af-chev"></span></summary>
@@ -1424,8 +1427,13 @@ async function openOverlay(kind, a) {
           <div class="key-row"><span class="keys"><kbd>Перетащить</kbd></span><span>Поменять порядок аккаунтов</span></div>
         </div>
       </details>
+      <div class="set-label">Обновления</div>
+      <div class="af-card set-card">
+        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hivo Space проверяет обновления автоматически каждые несколько часов</small></span>
+          <button class="btn small" id="s-check">Проверить</button></div>
+      </div>
       <div class="err"></div>
-      <div class="set-footer"><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
+      <div class="set-footer" hidden><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
     [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away')].forEach((seg) => {
       const movePill = () => segPill(seg);
@@ -1585,6 +1593,48 @@ async function openOverlay(kind, a) {
     };
     saveOnDismiss = save;
     $('#f-ok').onclick = async () => { if (await save()) closeOverlay(); };
+    // Hivo family: settings save as you change them, as in Hivogram, Hivo WA and Hivo Max (no «Сохранить»)
+    const autoSave = () => { clearTimeout(autoSave.t); autoSave.t = setTimeout(() => { if ($('#s-notif')) save(); }, 400); };
+    $('#ov-body').onchange = () => { if ($('#s-notif')) autoSave(); };
+    $('#ov-body').onclick = (e) => { if ($('#s-notif') && e.target.closest('.seg button, .stepper button, #s-night-acc .chip')) autoSave(); };
+    // Hivo family layout: on a wide window the sections are listed on the left, as in Hivogram's settings
+    {
+      let nav = $('#set-nav');
+      if (!nav) { nav = document.createElement('nav'); nav.id = 'set-nav'; nav.setAttribute('aria-label', 'Разделы настроек'); $('#overlay').append(nav); }
+      nav.innerHTML = '';
+      const labels = [...$('#ov-body').querySelectorAll('.set-label')];
+      const items = labels.map((l) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = l.textContent;
+        b.onclick = () => l.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+        nav.append(b);
+        return [l, b];
+      });
+      const spy = () => {
+        if (nav.hidden) return;
+        const ov = $('#overlay'); let cur = items[0];
+        for (const it of items) if (it[0].getBoundingClientRect().top <= 120) cur = it;
+        if (ov.scrollTop + ov.clientHeight >= ov.scrollHeight - 2) cur = items[items.length - 1];
+        for (const it of items) it[1].classList.toggle('on', it === cur);
+      };
+      $('#overlay').onscroll = spy;
+      nav.hidden = false; spy();
+    // a section is one card with its name and icon on top (Hivo WA / Hivo Max settings), not a caption over a card
+    $('#ov-title').textContent = 'Настройки';
+    body.querySelector('.af-hero').hidden = true;
+    for (const l of body.querySelectorAll('.set-label')) {
+      const card = l.nextElementSibling;
+      const sec = document.createElement('section');
+      sec.className = 'set-sec';
+      l.before(sec);
+      const ic = card && card.querySelector('.af-ic svg');
+      if (ic) l.prepend(ic.cloneNode(true));
+      sec.append(l);
+      if (card) sec.append(card);
+      const b = items.find((it) => it[0] === l);
+      if (b && ic) b[1].prepend(ic.cloneNode(true));
+    }
+    }
     $('#s-export').onclick = async () => {
       try {
         const path = await invoke('backup_export');
@@ -1646,6 +1696,7 @@ async function closeOverlay(restore = true) {
   ov.classList.remove('closing');
   if (overlayKind || overlayOpening) return; // another sheet opened while this one faded out
   ov.hidden = true;
+  ov.classList.remove('settings-mode'); $('#gear').classList.remove('active'); $('#ov-title').classList.remove('hv-titled');
   $('#rail').inert = qsOpen; $('#panel').inert = qsOpen;
   const back = overlayOpener; overlayOpener = null;
   if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
@@ -1660,7 +1711,10 @@ async function dismissOverlay() {
 }
 $('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
-$('#gear').onclick = () => openOverlay('settings');
+$('#gear').onclick = () => (overlayKind === 'settings' ? dismissOverlay() : openOverlay('settings'));
+// a click on the rail while the settings are open (they sit beside it) closes them first, keeping what was changed
+$('#rail').addEventListener('click', (e) => { if (overlayKind === 'settings' && !e.target.closest('#gear')) dismissOverlay(); }, true);
+$('#bcast').onclick = () => openOverlay('broadcast');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);
 // right click on «Все чаты» or the search button: hide it (both come back in Настройки → Окно; Ctrl+K still searches)

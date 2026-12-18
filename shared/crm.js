@@ -545,7 +545,7 @@
         setTimeout(function () { (fresh ? ti : ta).focus(); }, 30);
       }
       function draw() {
-        box.innerHTML = '<h3>Шаблоны ответов</h3><p class="hovi-hint">Кнопка ⚡ у поля сообщения вставляет шаблон в текст, ничего не отправляя.</p><div class="hovi-list"></div>';
+        box.innerHTML = '<h3>Шаблоны</h3><p class="hovi-hint">Кнопка ⚡ у поля сообщения вставляет шаблон в текст, ничего не отправляя.</p><div class="hovi-list"></div>';
         var wrap = box.querySelector('.hovi-list');
         if (!list.length) wrap.innerHTML = '<div class="hovi-empty">Шаблонов пока нет.</div>';
         list.forEach(function (t, i) {
@@ -856,7 +856,7 @@
     b.className = stripped || cls;
     var fsvg = fab.querySelector('svg');
     b.innerHTML = svg('bolt', 24, fsvg && fsvg.getAttribute('class'));
-    b.title = 'Шаблоны ответов';
+    b.title = 'Шаблоны';
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function (e) {
       e.stopPropagation();

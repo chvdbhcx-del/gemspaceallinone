@@ -130,8 +130,14 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   transition: color var(--fast) ease, border-color var(--fast) ease, transform var(--fast) var(--ease), background var(--fast) ease; }
 .tool:hover { color: var(--fg); border-color: var(--muted); background: var(--hover); }
 .tool:active { transform: scale(.92); }
-#add svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#gear { border-style: solid; margin-bottom: 4px; }
+#add svg, #gear svg { width: 22px; height: 22px; fill: currentColor; }
+/* Hivo family: every rail button is signed, as in Hivogram, Hivo WA and Hivo Max */
+.tool { position: relative; }
+body:not([data-view="list"]) #add::after, body:not([data-view="list"]) #gear::after { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%);
+  font: 600 10.5px/1.2 var(--font); letter-spacing: -.01em; color: var(--muted); white-space: nowrap; pointer-events: none; }
+body:not([data-view="list"]) #add::after { content: "Добавить"; }
+body:not([data-view="list"]) #gear::after { content: "Настройки"; }
+#gear { border-style: solid; margin-bottom: 18px; }
 /* a newer version is out: a filled accent button over the gear */
 .tool.upd { border: 0; background: var(--accent); color: #fff; margin-bottom: 8px; position: relative; animation: pop 420ms var(--ease) both; }
 .tool.upd:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
@@ -149,7 +155,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 /* the feed button sits on top of the rail, shaped like an account tile */
 .feed-tile { animation: none; }
 .feed-tile .ava { background: var(--card); color: var(--muted); border: 1px solid var(--line); transition: color var(--fast) ease, border-radius var(--mid) var(--ease), transform var(--mid) var(--ease); }
-.feed-tile .ava svg { width: 20px; height: 20px; fill: currentColor; }
+.feed-tile .ava svg { width: 24px; height: 24px; fill: currentColor; }
 .feed-tile:hover .ava, .feed-tile.active .ava { color: var(--accent); }
 .sep { width: 36px; height: 1px; background: var(--line); margin: 4px 0; flex: none; }
 
@@ -611,7 +617,7 @@ input[type=datetime-local] { width: 100%; padding: 12px 14px; border-radius: 12p
 
 /* ---------- account search and the three rail views (settings: Вид панели аккаунтов) ---------- */
 mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
-.find-tile .ava svg { width: 19px; height: 19px; }
+.find-tile .ava svg { width: 22px; height: 22px; }
 #acc-find, #acc-none, #tiles .sec { display: none; }
 .tile.filtered, #tiles .sec.filtered { display: none !important; }
 /* drag to reorder in a list that scrolls: the held tile stays above the rest */
@@ -847,3 +853,67 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .night-box textarea:focus, .night-times input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .night-times .seg { min-width: 180px; }
 .night-times .seg button { flex: 1; padding: 0 12px; }
+
+/* Hivo family settings: section titles in sentence case and grey line-weight icons without tinted tiles,
+   as Hivogram's and Hivo WA's settings rows (the brand red stays on switches and buttons) */
+.set-label { font-size: 15px; font-weight: 700; color: var(--fg); letter-spacing: 0; text-transform: none; margin: 14px 4px 2px; }
+.set-card .af-ic { width: 24px; height: 36px; border-radius: 0; background: none; color: var(--muted); }
+.set-card .af-ic svg { width: 22px; height: 22px; }
+/* the settings' section list (Hivo family layout, as Hivogram's settings) */
+#set-nav { display: none; }
+@media (min-width: 1100px) {
+  #set-nav:not([hidden]) { display: flex; flex-direction: column; gap: 2px; position: fixed; top: 0; bottom: 0; left: 0; width: 260px; z-index: 2;
+    padding: 24px 12px; overflow-y: auto; background: var(--rail); box-shadow: inset -1px 0 var(--line); }
+  #set-nav button { text-align: left; padding: 11px 14px; border: 0; border-radius: 12px; background: none; color: var(--fg); font: 600 14px/1.25 var(--font);
+    cursor: pointer; transition: background var(--fast) var(--ease); }
+  #set-nav button:hover { background: var(--hover); }
+  #set-nav button.on { background: var(--accent-soft); }
+  #set-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #set-nav:not([hidden]) ~ #ov-body, #overlay:has(#set-nav:not([hidden])) { padding-left: 260px; }
+}
+
+/* ---- the family's confirmation dialog (same as Hivo WA / Hivo Max hvDialog and Hivogram's modals):
+   a small card over a dimmed backdrop, title, one line of text, Отмена and the action on the right ---- */
+#overlay.dialog-mode { background: rgba(0, 0, 0, .55); align-items: center; }
+#overlay.dialog-mode .sheet { width: min(416px, calc(100% - 32px)); padding: 0; margin: auto 0; }
+#overlay.dialog-mode .sheet header { display: none; }
+#overlay.dialog-mode #ov-body > * { animation: hv-dialog-in var(--hv-dur-slide, 300ms) var(--hv-ease-slide, ease) both; }
+.hv-dialog { display: flex; flex-direction: column; gap: 8px; padding: 20px 24px 16px; background: var(--card); color: var(--fg);
+  border-radius: var(--hv-radius-xl, 20px); box-shadow: var(--hv-elev-3, 0 12px 32px rgba(0, 0, 0, .35)); }
+.hv-dialog h3 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.hv-dialog p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.hv-dialog .err { margin-top: 2px; }
+.hv-dialog-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.hv-dialog-btns .btn { padding: 8px 16px; font-size: 14px; border-radius: var(--hv-radius-md, 8px); box-shadow: none; }
+@keyframes hv-dialog-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@media (prefers-reduced-motion: reduce) { #overlay.dialog-mode #ov-body > * { animation: none; } }
+
+/* ---- settings in the family layout (Hivo WA / Hivo Max / Hivogram): beside the rail, a title bar «⬢ Настройки ×»,
+   the sections with their icons on the left, each section one card with its icon and name on top ---- */
+#overlay.settings-mode { left: var(--ov-left, 0px); padding-top: 56px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); }
+#overlay.settings-mode .sheet { width: min(720px, 100%); padding: 20px 24px 40px; margin: 0; }
+#overlay.settings-mode .sheet header { position: fixed; top: 0; left: var(--ov-left, 0px); right: 0; height: 56px; margin: 0; padding: 0 16px 0 24px; z-index: 4;
+  background: var(--bg); box-shadow: inset 0 -1px var(--line); }
+#overlay.settings-mode #ov-title { font-size: 20px; font-weight: 700; margin: 0; }
+#overlay.settings-mode .sheet header .x { position: static; background: none; backdrop-filter: none; }
+#overlay.settings-mode .settings-form { gap: 12px; }
+.set-sec { background: var(--card); border-radius: var(--hv-radius-lg, 16px); box-shadow: var(--hv-elev-1, 0 1px 3px rgba(0, 0, 0, .12)); padding: 16px 0 4px; }
+.set-sec > .set-label { display: flex; align-items: center; gap: 12px; margin: 0 20px 4px; font-size: 15px; font-weight: 700; color: var(--fg); }
+.set-sec > .set-label svg { width: 20px; height: 20px; fill: var(--muted); flex: none; }
+.set-sec > .af-card { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0 20px 4px; }
+.set-sec .af-card .af-ic { display: none; } /* rows carry no icons of their own, as in Hivo WA settings */
+.set-sec .af-more summary .af-chev { margin-left: auto; }
+#gear.active { color: var(--fg); background: var(--hover); border-color: var(--muted); }
+@media (min-width: 960px) {
+  #overlay.settings-mode #set-nav:not([hidden]) { display: flex; flex-direction: column; gap: 2px; position: fixed; top: 56px; bottom: 0; left: var(--ov-left, 0px);
+    width: 272px; z-index: 2; padding: 16px 8px; overflow-y: auto; background: var(--bg); box-shadow: inset -1px 0 var(--line); }
+  #overlay.settings-mode #set-nav button { display: flex; align-items: center; gap: 16px; text-align: left; padding: 12px 16px; border: 0; border-radius: 12px;
+    background: none; color: var(--fg); font: 600 15px/1.25 var(--font); cursor: pointer; transition: background var(--fast) var(--ease); }
+  #overlay.settings-mode #set-nav button svg { width: 20px; height: 20px; fill: var(--muted); flex: none; }
+  #overlay.settings-mode #set-nav button:hover { background: var(--hover); }
+  #overlay.settings-mode #set-nav button.on { background: var(--accent-soft); }
+  #overlay.settings-mode #set-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #overlay.settings-mode:has(#set-nav:not([hidden])) { padding-left: 272px; }
+  #overlay.settings-mode .sheet { margin: 0 auto; }
+}
+.set-sec .af-txt b { font-weight: 600; font-size: 15px; }
