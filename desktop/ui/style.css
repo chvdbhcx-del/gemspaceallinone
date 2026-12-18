@@ -40,8 +40,8 @@
   --fs-sm: 13px;
   --fs-m: 14px;
   --fs-l: 15px;
-  --ease: cubic-bezier(.2, .8, .2, 1);
-  --fast: 140ms;
+  --ease: var(--hv-ease-standard); /* family motion (family.css) */
+  --fast: var(--hv-dur-state);
   --mid: 220ms;
   color-scheme: dark;
 }
@@ -89,20 +89,21 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 #tiles.sorting .tile:hover { --tile-bg: var(--rail); }
 .tile.dragging { z-index: 2; cursor: grabbing; --tile-bg: color-mix(in srgb, var(--fg) 9%, var(--rail)); box-shadow: 0 10px 24px rgba(0, 0, 0, .35); transition: none; }
 .tile.dragging:active { transform: none; }
-.tile.active { --tile-bg: color-mix(in srgb, var(--accent) 16%, var(--rail)); }
+/* Hivo family: the current tile is a neutral pill and the current account is ringed in honey, as in Hivogram, Hivo WA and Hivo Max */
+.tile.active { --tile-bg: color-mix(in srgb, var(--fg) 9%, var(--rail)); }
 .ava { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: none;
   font-weight: 800; font-size: 16px; letter-spacing: .02em; transition: opacity var(--mid) ease, transform var(--mid) var(--ease), border-radius var(--mid) var(--ease); }
 .tile .ava.img { overflow: hidden; }
 .tile .ava.img img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .tile:hover .ava { transform: scale(1.05); }
-.tile.active .ava { border-radius: 14px; }
+.tile.active:not(.feed-tile) .ava { box-shadow: 0 0 0 2px var(--tile-bg), 0 0 0 4px var(--hv-honey); }
 .tile.sleeping .ava { filter: saturate(.35) brightness(.85); }
 @media (prefers-color-scheme: light) { .tile.sleeping .ava { filter: saturate(.35); } }
 .lbl { font-size: 10.5px; letter-spacing: -.01em; font-weight: 600; max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted);
   transition: color var(--fast) ease; }
 .tile.active .lbl { color: var(--fg); font-weight: 700; }
 /* the bar left of the active tile slides between tiles */
-#indicator { position: absolute; left: 0; top: 0; z-index: 1; width: 4px; height: 28px; border-radius: 0 4px 4px 0; background: var(--accent);
+#indicator { position: absolute; left: 0; top: 0; z-index: 1; width: 4px; height: 28px; border-radius: 0 4px 4px 0; background: var(--hv-honey);
   transition: transform var(--mid) var(--ease), opacity var(--fast) ease; opacity: 0; pointer-events: none; }
 /* marks sit on the avatar's corners, the same place on every tile */
 /* a badge's centre is the same point on every tile, whatever its width: 14 px from the right, 11 px from the top (the dot too) */

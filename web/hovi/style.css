@@ -1,8 +1,8 @@
 @font-face { font-family: "Nunito"; src: url("/hovi/fonts/Nunito.woff2") format("woff2"); font-weight: 200 1000; }
-:root { --bar: #f6f6f7; --page: #fff; --card: #fff; --fg: #141416; --muted: #77767d; --line: #e3e2e6; --acc: #ff4d4d; --float: #fff; --soft: rgba(255,77,77,.1); --sheet: #fff; --group: #f2f2f5;
+:root { --bar: #f6f6f7; --page: #fff; --card: #fff; --fg: #141416; --muted: #77767d; --line: #e3e2e6; --acc: #ff4d4d; --float: #fff; --soft: rgba(255,77,77,.1); --sheet: #fff; --group: #f2f2f5; --honey: #e0861a;
   --top: env(safe-area-inset-top, 0px); --bot: env(safe-area-inset-bottom, 0px); color-scheme: light dark; }
 @media (prefers-color-scheme: dark) {
-  :root { --bar: #101011; --page: #101011; --card: #1d1c1f; --fg: #f0eff1; --muted: #8e8d93; --line: #2a292d; --float: #28272a; --soft: rgba(255,77,77,.16); --sheet: #1c1b1e; --group: #2a292d; }
+  :root { --bar: #101011; --page: #101011; --card: #1d1c1f; --fg: #f0eff1; --muted: #8e8d93; --line: #2a292d; --float: #28272a; --soft: rgba(255,77,77,.16); --sheet: #1c1b1e; --group: #2a292d; --honey: #f2a73b; }
 }
 * { -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bar); color: var(--fg); font: 400 15px/1.4 "Nunito", -apple-system, system-ui, sans-serif;
@@ -21,7 +21,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ic { border: 1px solid var(--line); color: var(--muted); background: var(--card); }
 .ic svg { width: 22px; height: 22px; fill: currentColor; }
 .ic.feed { color: var(--acc); }
-.ring { position: absolute; left: 5px; top: 1px; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--acc); box-sizing: border-box; }
+/* Hivo family: the current account is ringed in honey, as in every Hivo app */
+.ring { position: absolute; left: 5px; top: 1px; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--honey); box-sizing: border-box; }
 .tile:not(.on) .ring { display: none; }
 .tile.sleep .ava { opacity: .5; }
 .moon { position: absolute; left: 38px; top: 34px; width: 18px; height: 18px; border-radius: 50%; background: var(--bar); display: grid; place-items: center; }

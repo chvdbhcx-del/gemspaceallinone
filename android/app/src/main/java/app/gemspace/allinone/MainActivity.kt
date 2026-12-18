@@ -2300,9 +2300,10 @@ class MainActivity : AppCompatActivity() {
                 setOnLongClickListener { accountMenu(this, a); true }
             }
             if (active) {
-                // the ring goes around the avatar, so the avatar keeps its size and position
+                // the ring goes around the avatar, so the avatar keeps its size and position;
+                // Hivo family: the current account is ringed in honey in every Hivo app
                 tile.addView(View(this).apply {
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), accent) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.honey)) }
                     if (shownActive != a.id) {
                         alpha = 0f; scaleX = 0.7f; scaleY = 0.7f
                         animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
