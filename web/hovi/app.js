@@ -7,7 +7,7 @@
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
 (function () {
   'use strict';
-  var VERSION = '0.2.1';
+  var VERSION = '0.3.0';
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
   var KEY = 'hovi-shell';
@@ -39,6 +39,7 @@
     check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.6-1.4z',
     save: 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 3-3 3 3 0 0 1-3 3zm3-10H5V5h10z',
     open: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
+    globe: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm6.9 6h-2.9a15.6 15.6 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4a14 14 0 0 1 1.9 4h-3.8A14 14 0 0 1 12 4zM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4zm.8 2h2.9a15.6 15.6 0 0 0 1.4 3.6A8 8 0 0 1 5.1 16zM8 8H5.1a8 8 0 0 1 4.3-3.6A15.6 15.6 0 0 0 8 8zm4 12a14 14 0 0 1-1.9-4h3.8A14 14 0 0 1 12 20zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6a15.6 15.6 0 0 0 1.4-3.6h2.9a8 8 0 0 1-4.3 3.6zm1.7-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4z',
   };
   function ico(n, cls) { return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + '><path d="' + I[n] + '"/></svg>'; }
 
@@ -655,6 +656,7 @@
       { icon: 'reload', label: 'Перезагрузить', go: function () { closeSheet(); sleep(id); if (S.active === id) show(id); else wake(id); } },
       up && id !== S.active && !a.pinned ? { icon: 'moon', label: 'Усыпить сейчас', go: function () { closeSheet(); sleep(id); } } : null,
       { icon: 'pin', label: a.pinned ? 'Можно усыплять' : 'Не усыплять', hint: a.pinned ? '' : 'Всегда загружен', go: function () { closeSheet(); a.pinned = !a.pinned; save(); if (a.pinned) wake(id); renderStrip(); } },
+      { icon: 'globe', label: 'Прокси', hint: proxyHint(a), go: function () { proxySheet(id); } },
       { icon: 'user', label: a.personalOnly ? 'Все сообщения' : 'Только личные сообщения', hint: a.personalOnly ? 'Сейчас: только личные' : 'Без счётчика групп и каналов', go: function () { closeSheet(); a.personalOnly = !a.personalOnly; save(); renderStrip(); renderList(); } },
       i > 0 ? { icon: 'left', label: vert ? 'Выше' : 'Левее', go: function () { closeSheet(); move(a, -1); } } : null,
       i < S.accounts.length - 1 ? { icon: 'right', label: vert ? 'Ниже' : 'Правее', go: function () { closeSheet(); move(a, 1); } } : null,
@@ -675,6 +677,7 @@
       try { if (indexedDB.databases) indexedDB.databases().then(function (l) { l.forEach(function (d) { if (d.name && d.name.indexOf(P) === 0) indexedDB.deleteDatabase(d.name); }); }); } catch (e) {}
       var p = id + '|';
       [M.notes, M.chat_status, M.reminders, S.chatLabels].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k.indexOf(p) === 0) delete m[k]; }); });
+      setCookie('hovi_px_' + id, '');
       S.accounts = S.accounts.filter(function (x) { return x.id !== id; });
       delete S.cache[id]; delete live[id]; delete S.sent[id]; delete S.sentAt[id];
       S.feed = S.feed.filter(function (f) { return f.account !== id; });
@@ -1041,6 +1044,90 @@
     note('Загружено: добавлено ' + added + ', обновлено ' + updated + '. В новые аккаунты войдите заново');
   }
 
+  // ---- proxy: Gem Space's servers through the user's proxy (the worker connects, see web/proxy.js) ----
+  // one for all accounts (S.proxy) and per account (a.proxy: '' = the one for all, '-' = none, or its own).
+  // They reach the worker as cookies; the page's server requests carry the account (/__gs/<sub>@<id>/).
+  function setCookie(k, v) {
+    document.cookie = k + '=' + (v ? encodeURIComponent(v) + '; max-age=315360000' : '; max-age=0') + '; path=/; SameSite=Strict' + (location.protocol === 'https:' ? '; Secure' : '');
+  }
+  function syncProxy() {
+    setCookie('hovi_px', S.proxy || '');
+    S.accounts.forEach(function (a) { setCookie('hovi_px_' + a.id, a.proxy || ''); });
+  }
+  function proxyHost(p) { var m = /^(?:[a-z0-9]+:\/\/)?(?:[^@]*@)?([^:/@]+):(\d+)/i.exec(p || ''); return m ? m[1] + ':' + m[2] : 'задан'; }
+  function proxyShow(p) {
+    var t = String(p || '').trim(), m = /^(?:([a-z0-9]+):\/\/)?(?:([^:@]*)(?::[^@]*)?@)?([^:/@]+):(\d+)(?::([^:]+):.+)?$/i.exec(t);
+    if (!m) return '•••';
+    var user = m[2] || m[5];
+    return (m[1] || 'http') + '://' + (user ? esc(user) + ':•••@' : '') + esc(m[3]) + ':' + m[4];
+  }
+  function proxyOf(a) { return a.proxy === '-' ? '' : a.proxy || S.proxy || ''; }
+  function proxyHint(a) {
+    if (a.proxy === '-') return 'Без прокси';
+    if (a.proxy) return 'Свой: ' + proxyHost(a.proxy);
+    return S.proxy ? 'Общий: ' + proxyHost(S.proxy) : 'Нет';
+  }
+  function reloadFor(ids) {
+    ids.forEach(function (id) { var l = live[id]; if (!l || !l.frame) return; sleep(id); if (S.active === id || keeps(id)) { wake(id); if (S.active === id) show(id); } });
+  }
+  function proxySheet(id) {
+    var a = id ? acc(id) : null;
+    var mode = a ? (a.proxy === '-' ? 'none' : a.proxy ? 'own' : 'all') : 'own';
+    var cur = a ? (a.proxy && a.proxy !== '-' ? a.proxy : '') : (S.proxy || '');
+    var editing = !cur, sure = false;
+    function draw() {
+      var field = mode !== 'own' ? '' : !editing
+        ? '<div class="scard pad"><div class="fld">Прокси</div><div class="pxv">' + proxyShow(cur) + '</div><button class="sbtn wide" id="pxedit">Заменить</button></div>'
+        : '<div class="scard pad"><div class="fld">Адрес прокси</div><input class="inp" id="pxin" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="socks5://логин:пароль@1.2.3.4:1080">' +
+          '<p class="hintx">Подходит SOCKS5 и HTTP, с логином и без: socks5://логин:пароль@хост:порт, http://хост:порт или хост:порт:логин:пароль</p><p class="pxerr" id="pxerr" hidden></p></div>';
+      var info = mode === 'all' ? '<p class="hintx c">' + (S.proxy ? 'Сейчас общий прокси: ' + esc(proxyHost(S.proxy)) + '. Меняется в Настройках.' : 'Общий прокси не задан, аккаунт работает напрямую. Задать его можно в Настройках.') + '</p>'
+        : mode === 'none' ? '<p class="hintx c">Аккаунт работает напрямую, даже если задан общий прокси.</p>' : '';
+      return '<div class="grab"></div><h2>Прокси</h2><p class="sub">' + (a ? esc(a.name) : 'Для всех аккаунтов, у которых нет своего') + '</p>' +
+        (a ? '<div class="seg3" id="pxmode"><button data-m="all"' + (mode === 'all' ? ' class="on"' : '') + '>Общий</button><button data-m="own"' + (mode === 'own' ? ' class="on"' : '') + '>Свой</button><button data-m="none"' + (mode === 'none' ? ' class="on"' : '') + '>Без прокси</button></div>' : '') +
+        field + info +
+        '<p class="hintx">Сообщения, счётчики и вход в Gem Space пойдут через прокси. Звонки идут напрямую с iPhone. Если Gem Space привязал вход к адресу, после смены прокси может понадобиться войти заново.</p>' +
+        '<button class="pbtn" id="pxok">' + (mode === 'own' && editing ? 'Проверить и сохранить' : 'Готово') + '</button>' +
+        (!a && cur ? '<button class="gbtn red" id="pxdel">Убрать прокси</button>' : '') + '<button class="gbtn" data-act="close">Отмена</button>';
+    }
+    var box = sheet(draw().replace('<div class="grab"></div>', ''));
+    function redraw() { box.innerHTML = draw(); sure = false; var i = box.querySelector('#pxin'); if (i && editing && document.activeElement !== i) setTimeout(function () { i.focus(); }, 50); }
+    function apply(v) {
+      var before = S.accounts.map(proxyOf);
+      if (a) a.proxy = v; else S.proxy = v;
+      save(); syncProxy();
+      reloadFor(S.accounts.filter(function (x, i) { return proxyOf(x) !== before[i]; }).map(function (x) { return x.id; }));
+      closeSheet();
+    }
+    box.addEventListener('click', function (e) {
+      var m = e.target.closest('[data-m]');
+      if (m) { tap(); mode = m.dataset.m; editing = mode === 'own' && !cur; redraw(); return; }
+      if (e.target.closest('#pxedit')) { tap(); editing = true; redraw(); return; }
+      if (e.target.closest('#pxdel')) { tap(); apply(''); note('Прокси убран'); return; }
+      var ok = e.target.closest('#pxok'); if (!ok) return;
+      tap();
+      if (mode === 'all') return apply('');
+      if (mode === 'none') return apply('-');
+      if (!editing) return apply(cur);
+      var inp = box.querySelector('#pxin'), err = box.querySelector('#pxerr'), v = inp.value.trim();
+      if (!v) { inp.focus(); return; }
+      if (sure) { apply(v); note('Прокси сохранён без проверки'); return; }
+      ok.disabled = true; ok.textContent = 'Проверяю…'; err.hidden = true;
+      fetch('/__px/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proxy: v }), cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { ok: false, error: 'Нет связи с сервером Hovi Space' }; })
+        .then(function (r) {
+          if (!box.isConnected) return;
+          ok.disabled = false;
+          if (r.ok) { apply(v); note('Прокси работает' + (r.ms ? ', ответ за ' + (r.ms / 1000).toFixed(1) + ' с' : '')); return; }
+          err.textContent = r.error || 'Прокси не работает'; err.hidden = false;
+          sure = true; ok.textContent = 'Сохранить без проверки';
+        });
+    });
+    box.addEventListener('input', function (e) { if (e.target.id === 'pxin' && sure) { sure = false; box.querySelector('#pxok').textContent = 'Проверить и сохранить'; box.querySelector('#pxerr').hidden = true; } });
+    box.addEventListener('keydown', function (e) { if (e.target.id === 'pxin' && e.key === 'Enter') { e.preventDefault(); box.querySelector('#pxok').click(); } });
+    if (editing && mode === 'own') setTimeout(function () { var i = box.querySelector('#pxin'); if (i) i.focus(); }, 320);
+  }
+
   // ---- settings ----
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
@@ -1055,9 +1142,10 @@
       '<div class="stp"><button data-s="-" aria-label="Меньше">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+" aria-label="Больше">+</button></div></div>' +
       '<div class="srow"><div class="st"><b>Проверять спящие</b><small>По одному, пока приложение открыто, чтобы счётчики были свежими</small></div>' +
       '<button class="sw' + (S.patrol ? ' on' : '') + '" data-s="patrol" role="switch" aria-label="Проверять спящие"></button></div></div>' +
+      '<div class="slbl">Прокси</div><div class="mgroup"><button class="mi" data-go="proxy">' + ico('globe') + '<span>Для всех аккаунтов</span><small>' + (S.proxy ? esc(proxyHost(S.proxy)) : 'Нет') + '</small></button></div>' +
       '<div class="slbl">Резервная копия</div><div class="mgroup">' +
-      '<button class="mi" data-go="save">' + ico('save') + '<span>Сохранить в файл</span><small>Без входа в аккаунты</small></button>' +
-      '<label class="mi">' + ico('open') + '<span>Загрузить из файла</span><small>Подходит и копия с ПК или Android</small><input type="file" id="bfile" accept="application/json,.json" hidden></label></div>' +
+      '<button class="mi" data-go="save">' + ico('save') + '<span>Сохранить в файл<em>Без входа в аккаунты</em></span></button>' +
+      '<label class="mi">' + ico('open') + '<span>Загрузить из файла<em>Подходит и копия с ПК или Android</em></span><input type="file" id="bfile" accept="application/json,.json" hidden></label></div>' +
       '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
       'Поэтому о новых сообщениях Hovi Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
@@ -1071,7 +1159,7 @@
         return;
       }
       var g = e.target.closest('[data-go]');
-      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'save') exportBackup(); return; }
+      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); return; }
       var b = e.target.closest('[data-s]'); if (!b) return; tap();
       if (b.dataset.s === '-') S.maxAwake = Math.max(1, S.maxAwake - 1);
       if (b.dataset.s === '+') S.maxAwake = Math.min(8, S.maxAwake + 1);
@@ -1106,6 +1194,7 @@
   // ---- start ----
   if (!standalone()) { $('install').innerHTML = installText(); $('install').hidden = false; }
   $('bcbtn').innerHTML = ico('mega');
+  syncProxy();
   renderStrip();
   if (S.accounts.length) show(S.layout === 'list' ? 'home' : S.active); else $('list').hidden = true;
   S.accounts.forEach(function (a) { if (a.pinned && a.id !== S.active) wake(a.id); });

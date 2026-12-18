@@ -79,7 +79,7 @@
       if (!h) return u;
       if (h[1] === 'web') return location.origin + x.pathname + x.search + x.hash;
       var base = (x.protocol === 'wss:' || x.protocol === 'ws:') ? location.origin.replace(/^http/, 'ws') : location.origin;
-      return base + '/__gs/' + h[1] + x.pathname + x.search + x.hash;
+      return base + '/__gs/' + h[1] + (acc !== 'default' ? '@' + acc : '') + x.pathname + x.search + x.hash;
     } catch (e) { return u; }
   }
   window.__hoviRewrite = rw;

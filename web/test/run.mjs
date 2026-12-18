@@ -2,6 +2,7 @@
 // each must get its own storage, and Gem Space's servers must answer through /__gs/.
 // Run from web/: node test/run.mjs (needs wrangler and playwright installed).
 import { spawn } from 'node:child_process';
+import { startProxies } from './proxy.mjs';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -37,7 +38,7 @@ try {
   const b = await chromium.launch();
   const p = await b.newPage();
   const api = [];
-  p.on('response', (r) => { if (r.url().includes('/__gs/gemim/')) api.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  p.on('response', (r) => { if (r.url().includes('/__gs/gemim')) api.push(r.status() + ' ' + new URL(r.url()).pathname); });
   await p.goto(base + '/hovi/');
   await p.evaluate(() => {
     document.body.innerHTML = '<iframe name="hovi:t1" src="/" style="width:400px;height:700px"></iframe>' +
@@ -63,6 +64,42 @@ try {
   console.log('server answers:', api.slice(0, 8).join(', ') || '(none)');
   check(api.some((a) => a.startsWith('200 ') && a.includes('getConnectionToken')), 'Gem Space answers through /__gs/ (getConnectionToken 200)');
   await p.screenshot({ path: 'test/frames.png' });
+
+  // proxies: the worker reaches Gem Space through the user's SOCKS5 / HTTP proxy with a login
+  const px = startProxies();
+  const chk = (proxy) => fetch(base + '/__px/check', { method: 'POST', body: JSON.stringify({ proxy }) }).then((r) => r.json());
+  const c1 = await chk(px.socks);
+  check(c1.ok, 'check: SOCKS5 proxy with login reaches Gem Space ' + (c1.error || ''));
+  const c2 = await chk(px.shop);
+  check(c2.ok, 'check: HTTP proxy in host:port:login:password form ' + (c2.error || ''));
+  const c3 = await chk(px.bad);
+  check(!c3.ok && /логин|пароль/.test(c3.error || ''), 'check: a wrong password is reported: ' + (c3.error || ''));
+  check(!JSON.stringify(c3).includes('wrong'), 'check: the answer does not repeat the password');
+  const p2 = await b.newPage();
+  const api2 = [];
+  p2.on('response', (r) => { if (r.url().includes('/__gs/gemim@')) api2.push(r.status() + ' ' + r.headers()['x-hovi-proxy'] + ' ' + new URL(r.url()).pathname); });
+  await p2.goto(base + '/hovi/');
+  await p2.evaluate(([a, h]) => {
+    document.cookie = 'hovi_px_t3=' + encodeURIComponent(a) + '; path=/; SameSite=Strict';
+    document.cookie = 'hovi_px=' + encodeURIComponent(h) + '; path=/; SameSite=Strict';
+    document.cookie = 'hovi_px_t5=-; path=/; SameSite=Strict';
+    document.body.innerHTML = ['t3', 't4', 't5'].map((t) => '<iframe name="hovi:' + t + '" src="/" style="width:300px;height:500px"></iframe>').join('');
+  }, [px.socks, px.http]);
+  await p2.waitForTimeout(15000);
+  console.log('through proxies:', api2.slice(0, 9).join(', '), '| proxy saw:', px.seen.join(', '));
+  check(api2.some((a) => /^200 1 \/__gs\/gemim@t3\//.test(a) && a.includes('getConnectionToken')), 'account proxy (SOCKS5): getConnectionToken 200 through it');
+  check(api2.some((a) => /^200 1 \/__gs\/gemim@t4\//.test(a)), 'proxy for all accounts (HTTP): 200 through it');
+  check(api2.some((a) => /^200 undefined \/__gs\/gemim@t5\//.test(a)), 'account set to «без прокси» goes direct');
+  const ws = await p2.evaluate((u) => new Promise((ok) => {
+    const s = new WebSocket(u);
+    const t = setTimeout(() => ok('timeout'), 15000);
+    s.onopen = () => { clearTimeout(t); s.close(); ok('open'); };
+    s.onerror = () => {};
+    s.onclose = (e) => { clearTimeout(t); ok('close ' + e.code); };
+  }), base.replace('http', 'ws') + '/__gs/dotgem@t3/websocket/v3/subscribe');
+  console.log('websocket through the proxy:', ws);
+  check(px.seen.some((x) => x === 'socks dotgem.gemspace.com') && ws !== 'timeout', 'WebSocket goes through the account proxy');
+  px.close();
   await b.close();
 } catch (e) {
   fail.push(String(e));
