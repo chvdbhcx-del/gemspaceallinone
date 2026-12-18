@@ -816,3 +816,19 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .pace-step i { font-style: normal; color: var(--muted); width: 34px; font-size: var(--fs-sm); }
 .pace-sum { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; }
 .pace-sum b { color: var(--fg); }
+
+/* a dead proxy (crm.js 'proxydead'): a red plug, the account and what went wrong in one card */
+.pd-ava { background: color-mix(in srgb, var(--danger-fill) 16%, var(--card)); color: var(--danger-text); border: 1px solid color-mix(in srgb, var(--danger-fill) 40%, var(--line)); }
+.pd-ava svg { fill: currentColor; }
+.pd-card { display: grid; gap: 10px; }
+.pd-row { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pd-name { font-weight: 800; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-kv { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }
+.pd-kv > span { color: var(--muted); flex: none; }
+.pd-kv > b { font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.pd-why { color: var(--danger-text); }
+.pd .btn.ghost { margin-top: -4px; }
+.warn-mark.proxy { cursor: pointer; }
+.pd-row .ava { font-weight: 800; font-size: 13px; }
+.pd-row .ava.img { overflow: hidden; }
+.pd-row .ava.img img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }

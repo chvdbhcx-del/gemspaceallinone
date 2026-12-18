@@ -328,6 +328,19 @@ function crmOverlay(kind, body, a) {
       return false;
     };
     return;
+  } else if (kind === 'proxydead') {
+    // a dead proxy: Gem Space shows its sign-in page, which looks like a sign-out; it is not one
+    body.innerHTML = `<div class="acc-form pd"><div class="af-hero"><span class="af-ava pd-ava">${icon(PLUG_PATH)}</span>
+        <h1>Прокси не работает</h1>
+        <p>Gem Space показывает вход, потому что через прокси аккаунта не может достучаться до своего сервера. Аккаунт не вышел: смените прокси, и чаты вернутся без QR-кода.</p></div>
+      <div class="af-card pd-card">
+        <div class="pd-row">${avaHtml(a, 36)}<span class="pd-name">${esc(a.name)}</span></div>
+        <div class="pd-kv"><span>Прокси</span><b>${esc(maskProxy(a.proxy))}</b></div>
+        <div class="pd-kv"><span>Что не так</span><b class="pd-why">${esc(a.proxy_dead || '')}</b></div>
+      </div>
+      <button class="btn primary big wide" id="f-ok">Сменить прокси</button>
+      <button class="btn ghost wide" id="f-cancel">Позже</button></div>`;
+    $('#f-ok').onclick = () => openOverlay('edit', a);
   } else if (kind === 'notice') {
     body.innerHTML = `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava">${icon(BOLT_PATH)}</span><h1>${esc(a.title)}</h1><p>${esc(a.text)}</p></div>
       <button class="btn primary big wide" id="f-cancel">Понятно</button></div>`;
