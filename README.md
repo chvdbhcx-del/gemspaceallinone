@@ -1,3 +1,5 @@
+<p align="right"><b>Русский</b> · <a href="README.en.md">English</a></p>
+
 <p align="center"><img src="desktop/icons/128x128.png" width="96" alt=""></p>
 
 <h1 align="center">Hovi Space</h1>
@@ -6,7 +8,19 @@
 5, 10, 30 аккаунтов: все чаты одним списком, лента новых сообщений, свой прокси на каждый аккаунт, статусы, шаблоны и рассылки.</p>
 
 <p align="center">
+<a href="https://github.com/chvdbhcx-del/gemspaceallinone/releases/latest"><img src="https://img.shields.io/github/v/release/chvdbhcx-del/gemspaceallinone?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=e5484d&labelColor=3a3f47" alt="Версия"></a>
+<img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?labelColor=3a3f47" alt="Windows 10 и 11">
+<img src="https://img.shields.io/badge/Android-8%2B-3ddc84?labelColor=3a3f47" alt="Android 8+">
+<img src="https://img.shields.io/badge/iPhone-Safari-999999?labelColor=3a3f47" alt="iPhone, Safari">
+<img src="https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-6e7681?labelColor=3a3f47" alt="Лицензия MIT">
+</p>
+
+<p align="center">
 <a href="#скачать"><b>Скачать: Windows, Android, iPhone</b></a>
+</p>
+
+<p align="center">
+<a href="#кому-это-нужно">Кому это нужно</a> · <a href="#что-hovi-space-добавляет-к-gem-space">Возможности</a> · <a href="#чего-нет-и-почему">Ограничения</a> · <a href="#приватность">Приватность</a> · <a href="#лицензия">Лицензия</a>
 </p>
 
 ## Скачать
@@ -33,7 +47,7 @@
 
 <p align="center"><img src="docs/screens/grid-phone.png" width="100%" alt="Android: аккаунты сверху, все чаты, лента, новый аккаунт, меню аккаунта, уведомления, настройки, первый запуск"></p>
 
-<sub>Скриншоты в демо-режиме, аккаунты и переписка выдуманные. На месте Gem Space демо-копия его веб-версии с выдуманными чатами, в приложении там открывается настоящая. ПК: окно 1440×900. Телефон: экран 390×844. Снимают их `node docs/make-screens.js` и `node docs/make-iphone-screens.js`, сетки собирает `python3 docs/make-grids.py`.</sub>
+<sub>Скриншоты в демо-режиме, аккаунты и переписка выдуманные. На месте Gem Space демо-копия его веб-версии с выдуманными чатами, в приложении там открывается настоящая. ПК: окно 1440×900. Телефон: экран 390×844.</sub>
 
 ## Кому это нужно
 
@@ -136,49 +150,6 @@
 - На Windows и Android сообщения идут напрямую между веб-версией Gem Space и серверами Gem Space. На iPhone они проходят через сервер Hovi Space на Cloudflare ([web/worker.js](web/worker.js)): так браузер iPhone пускает несколько аккаунтов и прокси. Сервер только передаёт запросы дальше и ничего не сохраняет.
 - Перед страницей Gem Space Hovi Space добавляет небольшой скрипт ([Windows](desktop/src/inject.js), [Android](android/app/src/main/assets/inject.js), [iPhone](web/hovi/inject.js)) и общие скрипты из [shared/](shared). Они передают уведомления в систему и ленту, читают список чатов для «Все чаты» и добавляют пункты Hovi Space в меню. Пишут и отправляют они только в рассылке и пересылке, которые вы запустили сами, а шаблон только вставляют в поле.
 - Удаление аккаунта в Hovi Space стирает его данные на устройстве. Сам аккаунт Gem Space остаётся, войти в него можно снова.
-
-## Сборка
-
-Всё собирает GitHub Actions ([build.yml](.github/workflows/build.yml)). На каждый PR идёт проверочная сборка, а на каждый пуш в `main` выходит релиз с `Gemspace-setup.exe` и `Gemspace.apk`. iPhone-версию собирает и выкладывает на Cloudflare Pages [web.yml](.github/workflows/web.yml): на PR она проверяется в Chromium и WebKit (движок Safari), а с `main` сразу выходит на [hovi-space.pages.dev](https://hovi-space.pages.dev/hovi/).
-
-| Папка | Что |
-|---|---|
-| `desktop/` | Windows: Tauri 2 (Rust). Одно окно, рейл `ui/` и по WebView2 с отдельной папкой данных на аккаунт |
-| `android/` | Android: Kotlin. По WebView с отдельным профилем (`androidx.webkit` Profile) на аккаунт |
-| `web/` | iPhone: веб-приложение `hovi/` и Cloudflare Worker (`worker.js`, прокси `proxy.js`), который отдаёт веб-версию Gem Space и аккаунтам, и прокси с одного адреса |
-| `shared/` | общие скрипты внутри страницы Gem Space для всех трёх версий: «Все чаты», меню чатов, пересылка, папки, анимации |
-| `docs/` | скриншоты и демо-режим для них (`node docs/make-screens.js`, `node docs/make-iphone-screens.js`, сетки `python3 docs/make-grids.py`) |
-
-Локально: `cd desktop && npx @tauri-apps/cli@2 build` (Windows) и `cd android && ./gradlew assembleRelease`, iPhone: `cd web && node build.mjs && npx wrangler pages dev dist`.
-
-### Ключ подписи APK
-
-Android ставит обновление поверх старой версии, только если оба APK подписаны одним ключом. Ключ берётся из секретов в Settings → Secrets and variables → Actions:
-
-| Секрет | Что |
-|---|---|
-| `ANDROID_KEYSTORE_BASE64` | файл ключа `.jks` в base64 (`base64 -w0 gemspace.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | пароль ключа (алиас `gemspace`) |
-
-Без них APK подписывается временным ключом, и каждую новую сборку придётся ставить заново, удалив старую.
-
-### Ключ обновлений Windows
-
-Установщик для обновлений подписывается ключом Tauri updater. Его открытая часть лежит в `desktop/tauri.conf.json` (`plugins.updater.pubkey`), закрытая в секретах:
-
-| Секрет | Что |
-|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | закрытый ключ (`npx @tauri-apps/cli signer generate`) |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | его пароль |
-
-Без них сборка проходит, но релиз выходит без `latest.json`, и приложения на Windows его не видят.
-
-### Выкладка iPhone-версии
-
-| Секрет | Что |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` | токен Cloudflare с правом только «Cloudflare Pages: Edit» |
-| `CLOUDFLARE_ACCOUNT_ID` | ID аккаунта Cloudflare, где проект Pages `hovi-space` |
 
 ## Лицензия
 
