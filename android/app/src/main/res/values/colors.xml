@@ -16,4 +16,6 @@
     <color name="dangerFill">#C62828</color>
     <!-- fill under white text (primary buttons, the chosen segment, badges): 5:1 and more -->
     <color name="accentFill">#D32F2F</color>
+    <!-- Hivo family honey (brand-honey in Hivogram design tokens) -->
+    <color name="honey">#E0861A</color>
 </resources>
