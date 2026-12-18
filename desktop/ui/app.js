@@ -582,7 +582,8 @@ function renderChats() {
     && (!labelFilter || (cl[r.key] || []).includes(labelFilter))
     && (!statusFilter || cs[r.key] === statusFilter)
     && (!remindOnly || rems[r.key]));
-  rows.sort((a, b) => (remindOnly ? (rems[a.key] || 0) - (rems[b.key] || 0) : 0) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
+  const ruled = chatSortCmp(cs, cl);
+  rows.sort((a, b) => (remindOnly ? (rems[a.key] || 0) - (rems[b.key] || 0) : 0) || ruled(a, b) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
   if (!rows.length) {
     const others = labelFilter || statusFilter || remindOnly || feedFilter;
     const html = q ? '<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" data-act="q-reset">Сбросить поиск</button></div>'
@@ -986,6 +987,29 @@ const CHECK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.4 14.2L6.4 12l1.
 const INFO_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z';
 const UPDATE_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 5h2v6.2l2.6-2.6L17 12l-5 5-5-5 1.4-1.4 2.6 2.6z';
 const TAG_PATH = 'M21.4 11.6 12.4 2.6A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8zM6.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z';
+const SORT_PATH = 'M3 18h6v-2H3zM3 6v2h18V6zm0 7h12v-2H3z';
+// «Сортировка чатов» of «Все чаты» (Settings.chat_sort), as in Hivogram and Hivo WA: the rules in the user's order,
+// each on or off; chats equal by every rule keep the time order
+const SORT_NAMES = {
+  unread: ['Непрочитанные — выше', 'Чаты с новыми сообщениями поднимаются наверх'],
+  status: ['По статусу', 'В порядке ваших статусов («Открыт», «Ждёт клиента»…), затем чаты без статуса'],
+  labels: ['С метками — выше', 'Чаты, у которых есть хотя бы одна метка'],
+  done: ['«Готово» — в конец', 'Закрытые диалоги уходят вниз списка'],
+};
+const SORT_DEFAULT = { enabled: false, rules: Object.keys(SORT_NAMES).map((id) => ({ id, on: true })) };
+function chatSortCmp(cs, cl) {
+  const cfg = (state.settings || {}).chat_sort;
+  if (!cfg || !cfg.enabled) return () => 0;
+  const statuses = (state.statuses || []).map((x) => x.id);
+  const keys = {
+    unread: (r) => (r.unread ? 0 : 1),
+    status: (r) => { const i = statuses.indexOf(cs[r.key]); return i < 0 || cs[r.key] === 's-done' ? statuses.length : i; },
+    labels: (r) => ((cl[r.key] || []).length ? 0 : 1),
+    done: (r) => (cs[r.key] === 's-done' ? 1 : 0),
+  };
+  const on = (cfg.rules || []).filter((x) => x.on && keys[x.id]).map((x) => keys[x.id]);
+  return (a, b) => { for (const k of on) { const d = k(a) - k(b); if (d) return d; } return 0; };
+}
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 // the stroked plus of the rail's add button, on the hero of a new account before it has a name
@@ -1005,11 +1029,15 @@ function wireColors(root) {
   if (name && ava) name.addEventListener('input', () => { if (ava.classList.contains('img')) return; if (name.value.trim()) ava.textContent = initials(name.value); else ava.innerHTML = PLUS_SVG; });
 }
 
-const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт';
+const PROXY_HINT = 'SOCKS5 или HTTP, можно с логином и паролем: socks5://логин:пароль@хост:порт. Или файл WireGuard (.conf)';
+// a WireGuard config in the proxy field (lib.rs: the account's own tunnel, as in Hivo WA and Hivo Max)
+const isWg = (s) => /\[interface\]/i.test(String(s || ''));
+const wgLabel = (s) => { const m = String(s).match(/^\s*Endpoint\s*=\s*(\S+)/im); return `WireGuard · ${m ? m[1] : 'свой туннель'}`; };
 // a proxy for showing: without its login and password
 // the proxy with its password as dots: what the field shows while it is not being edited
 function hideProxyPass(p) {
   const s = String(p || '');
+  if (isWg(s)) return wgLabel(s);
   const url = s.match(/^([a-z0-9]+:\/\/[^:@\/]*:)([^@]*)(@.*)$/i) || (s.includes('://') ? null : s.match(/^([^:@\/]*:)([^@]*)(@.*)$/));
   if (url) return url[1] + (url[2] ? '•'.repeat(8) : '') + url[3];
   const parts = s.replace(/^[a-z0-9]+:\/\//i, '').split(':');
@@ -1018,9 +1046,11 @@ function hideProxyPass(p) {
 }
 // the proxy field's real text (the field shows dots instead of the password while not focused)
 function proxyText(field) {
+  if (isWg(field.dataset.real) && field.value === wgLabel(field.dataset.real)) return field.dataset.real;
   return document.activeElement === field || field.dataset.real === undefined ? field.value : field.dataset.real;
 }
 function maskProxy(p) {
+  if (isWg(p)) return wgLabel(p);
   const m = String(p || '').match(/^([a-z0-9]+:\/\/)?(.*)$/i);
   const scheme = m[1] || '', rest = m[2];
   const at = rest.lastIndexOf('@');
@@ -1051,6 +1081,7 @@ function accountForm(a) {
       <summary><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Прокси</b><small>${nb('Необязательно. С ним аккаунт выходит в сеть только через этот адрес')}</small></span><span class="af-chev"></span></summary>
       <input type="text" id="f-proxy" value="${esc(a && a.proxy ? hideProxyPass(a.proxy) : '')}" data-real="${esc(a && a.proxy ? a.proxy : '')}" placeholder="socks5://логин:пароль@1.2.3.4:1080" autocomplete="off" spellcheck="false">
       <div class="hint" id="f-proxy-hint" aria-live="polite">${PROXY_HINT}</div>
+      <button type="button" class="btn small" id="f-wg">Загрузить WireGuard (.conf)</button>
     </details>
     ${a ? `<label class="af-card af-toggle"><span class="af-ic">${icon(MOON_PATH)}</span><span class="af-txt"><b>Не усыплять</b><small>Аккаунт всегда загружен и присылает уведомления</small></span>
       <input type="checkbox" id="f-pin" ${a.pinned ? 'checked' : ''}><span class="switch"></span></label>` : ''}
@@ -1073,9 +1104,24 @@ function wireProxy(root) {
   const hint = root.querySelector('#f-proxy-hint');
   // the password is shown only while the field is being edited
   if (proxy) {
-    proxy.addEventListener('focus', () => { proxy.value = proxyText(proxy); delete proxy.dataset.real; });
-    proxy.addEventListener('blur', () => { proxy.dataset.real = proxy.value; proxy.value = hideProxyPass(proxy.value); });
+    // a WireGuard config stays whole behind its label (the field is one line); typing over it replaces it
+    proxy.addEventListener('focus', () => { if (isWg(proxy.dataset.real)) { proxy.select(); return; } proxy.value = proxyText(proxy); delete proxy.dataset.real; });
+    proxy.addEventListener('blur', () => { if (isWg(proxyText(proxy))) return; proxy.dataset.real = proxy.value; proxy.value = hideProxyPass(proxy.value); });
   }
+  const wgBtn = root.querySelector('#f-wg');
+  if (proxy && wgBtn) wgBtn.addEventListener('click', () => {
+    const pick = document.createElement('input');
+    pick.type = 'file'; pick.accept = '.conf,text/plain';
+    pick.onchange = async () => {
+      const f = pick.files && pick.files[0]; if (!f) return;
+      const text = (await f.text()).slice(0, 20000);
+      if (!isWg(text)) { if (hint) { hint.textContent = 'В файле нет раздела [Interface]: это не настройки WireGuard'; hint.classList.add('bad'); } return; }
+      proxy.dataset.real = text; proxy.value = wgLabel(text);
+      proxy.dispatchEvent(new Event('input'));
+      if (hint) hint.textContent = 'Аккаунт выйдет в сеть через свой туннель WireGuard внутри Hivo Space';
+    };
+    pick.click();
+  });
   if (proxy) proxy.addEventListener('input', () => {
     proxy.removeAttribute('aria-invalid');
     if (hint) { hint.textContent = PROXY_HINT; hint.classList.remove('bad', 'good'); }
@@ -1454,6 +1500,11 @@ async function openOverlay(kind, a) {
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
           <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
+      <div class="set-label">Сортировка чатов</div>
+      <div class="af-card set-card">
+        ${row(SORT_PATH, 's-sort', !!(s.chat_sort || {}).enabled, 'Сортировать «Все чаты» по правилам', 'Выключено: сверху чаты с самыми новыми сообщениями')}
+        <div class="sort-rules" id="s-sort-rules" role="list" aria-label="Правила сортировки"></div>
+      </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
         <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">${nb('Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново')}</small></span></div>
@@ -1692,12 +1743,14 @@ async function openOverlay(kind, a) {
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       show_feed: $('#s-feed').checked,
       show_find: $('#s-find').checked,
+      chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
       .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
+      paintSort();
       const aiKey = $('#s-ai-key').value.trim();
       if (JSON.stringify(aiNow) !== aiSaved || (aiKey && aiKey !== aiKeySaved)) {
         try { await invoke('ai_set', { config: aiNow, key: aiKey && aiKey !== aiKeySaved ? aiKey : null }); } catch (e) { alertErr(e); return false; }
@@ -1718,9 +1771,32 @@ async function openOverlay(kind, a) {
       if (!dirty(settings)) return true;
       try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return false; }
       state.settings = settings;
+      if (typeof renderFeed === 'function') renderFeed();
       return true;
     };
     saveOnDismiss = save;
+    // the sort rules: each switched on or off, moved up or down (saved as you change them)
+    let sortRules = ((s.chat_sort || SORT_DEFAULT).rules || SORT_DEFAULT.rules).map((r) => ({ ...r }));
+    function paintSort() {
+      const box = $('#s-sort-rules'); if (!box) return;
+      const en = $('#s-sort').checked;
+      box.classList.toggle('off', !en);
+      box.innerHTML = sortRules.map((r, i) => {
+        const [name, hint] = SORT_NAMES[r.id] || [r.id, ''];
+        return `<div class="sort-row" role="listitem"><span class="sort-n">${i + 1}</span>
+          <label class="sort-sw"><input type="checkbox" data-sort="${i}"${r.on ? ' checked' : ''}${en ? '' : ' disabled'}><span><b>${esc(name)}</b><small>${esc(hint)}</small></span></label>
+          <button type="button" class="sort-mv" data-mv="${i}" data-d="-1" aria-label="Поднять правило «${esc(name)}»"${i && en ? '' : ' disabled'}>▲</button>
+          <button type="button" class="sort-mv" data-mv="${i}" data-d="1" aria-label="Опустить правило «${esc(name)}»"${i < sortRules.length - 1 && en ? '' : ' disabled'}>▼</button></div>`;
+      }).join('');
+    }
+    paintSort();
+    $('#s-sort-rules').addEventListener('change', (e) => { const i = e.target.dataset.sort; if (i != null) sortRules[Number(i)].on = e.target.checked; });
+    $('#s-sort-rules').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-mv]'); if (!b) return;
+      const i = Number(b.dataset.mv), j = i + Number(b.dataset.d);
+      [sortRules[i], sortRules[j]] = [sortRules[j], sortRules[i]];
+      paintSort(); autoSave();
+    });
     $('#f-ok').onclick = async () => { if (await save()) closeOverlay(); };
     // Hivo family: settings save as you change them, as in Hivogram, Hivo WA and Hivo Max (no «Сохранить»)
     const autoSave = () => { clearTimeout(autoSave.t); autoSave.t = setTimeout(() => { if ($('#s-notif')) save(); }, 400); };

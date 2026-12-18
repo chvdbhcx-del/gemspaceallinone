@@ -109,6 +109,20 @@ async function main() {
     assert.deepStrictEqual([s.patrol, s.patrol_pace, s.patrol_every, s.patrol_slots, s.patrol_visit], [true, 'custom', 5, 2, 30]);
   });
 
+  await step('settings: «Сортировка чатов» on, «Готово» moved up, «С метками» off', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-sort', { state: 'attached' });
+    assert.ok(await p.locator('#s-sort-rules').evaluate((b) => b.classList.contains('off')), 'rules dimmed while off');
+    await p.locator('#s-sort').evaluate((el) => el.closest('label').click());
+    await p.waitForFunction(() => !document.querySelector('#s-sort-rules').classList.contains('off'));
+    await p.locator('#s-sort-rules [data-mv="3"][data-d="-1"]').evaluate((b) => b.click());
+    await p.locator('#s-sort-rules [data-sort="3"]').evaluate((i) => i.closest('label').click());
+    await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const c = (await calls('set_settings')).pop().settings.chat_sort;
+    assert.deepStrictEqual(c, { enabled: true, rules: [{ id: 'unread', on: true }, { id: 'status', on: true }, { id: 'done', on: true }, { id: 'labels', on: false }] });
+  });
+
   await step('settings: «Автоответ в нерабочее время» on for every account', async () => {
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) #s-night', { state: 'attached' });

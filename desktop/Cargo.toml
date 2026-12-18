@@ -20,7 +20,14 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
-tokio = { version = "1", features = ["time", "sync", "net", "io-util", "rt"] }
+tokio = { version = "1", features = ["time", "sync", "net", "io-util", "rt", "rt-multi-thread", "macros"] }
+# WireGuard per account (src/wg.rs, src/net.rs), as in Hivo WA and Hivo Max: the tunnel runs inside the app
+# (boringtun = WireGuard, smoltcp = TCP/IP in user space), the account's browser goes through a local SOCKS5
+# server into its own tunnel. No driver, no admin rights, nothing changes in the system's network.
+boringtun = { version = "0.6", default-features = false }
+smoltcp = { version = "0.12", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp", "socket-dns"] }
+base64 = "0.22"
+getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
