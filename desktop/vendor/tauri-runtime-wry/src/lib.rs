@@ -143,12 +143,12 @@ use std::{
 pub type WebviewId = u32;
 type IpcHandler = dyn Fn(Request<String>) + 'static;
 
-// Hovi Space patch: WebView2 profiles. Webviews that share a data directory share one browser (one browser,
+// Hivo Space patch: WebView2 profiles. Webviews that share a data directory share one browser (one browser,
 // GPU and network process for all of them); a profile per webview keeps their cookies and storage apart.
 // Tauri itself has no setting for the profile, so the app names it here before it creates the webview.
 static WEBVIEW_PROFILES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
 
-/// Hovi Space patch: the WebView2 profile the webview `label` is created with (Windows only); None forgets it.
+/// Hivo Space patch: the WebView2 profile the webview `label` is created with (Windows only); None forgets it.
 pub fn set_webview_profile(label: &str, profile: Option<&str>) {
   let mut map = WEBVIEW_PROFILES
     .get_or_init(Default::default)

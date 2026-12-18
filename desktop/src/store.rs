@@ -640,7 +640,7 @@ impl Store {
     /// Windows file, its settings. Returns (added, updated, accounts here whose proxy changed).
     pub fn restore(&mut self, b: Backup) -> Result<(usize, usize, Vec<String>), String> {
         if b.app != BACKUP_APP || b.format != 1 {
-            return Err("Это не резервная копия Hovi Space".into());
+            return Err("Это не резервная копия Hivo Space".into());
         }
         let (mut added, mut updated) = (0, 0);
         let mut proxy_changed = Vec::new();

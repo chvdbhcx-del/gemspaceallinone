@@ -141,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         // folders.js adds the «Все / Личные» tabs above Gem Space's chat list
         // each file in its own try, so one that fails does not stop the others
         listOf("inject.js", "chats.js", "crm.js", "forward.js", "folders.js", "motion.js").joinToString("\n") { f ->
-            "try {\n" + assets.open(f).bufferedReader().use { it.readText() } + "\n} catch (e) { console.error('Hovi Space $f', e); }"
+            "try {\n" + assets.open(f).bufferedReader().use { it.readText() } + "\n} catch (e) { console.error('Hivo Space $f', e); }"
         }
     }
 
@@ -192,7 +192,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val text = contentResolver.openInputStream(uri)?.use { inp ->
                 val bytes = inp.readBytes()
-                if (bytes.size > 5_000_000) throw IllegalArgumentException("Файл слишком большой для резервной копии Hovi Space")
+                if (bytes.size > 5_000_000) throw IllegalArgumentException("Файл слишком большой для резервной копии Hivo Space")
                 String(bytes)
             } ?: return@registerForActivityResult
             val (added, updated) = Backup.restore(text, store.accounts, store.settings, store.labels, store.chatLabels, store.meta) { store.newId() }
@@ -503,7 +503,7 @@ class MainActivity : AppCompatActivity() {
                 elevation = dp(10).toFloat()
             }, LinearLayout.LayoutParams(dp(96), dp(96)).apply { bottomMargin = dp(14) })
             addView(TextView(context).apply {
-                text = "Hovi Space"; textSize = 32f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(fg)
+                text = "Hivo Space"; textSize = 32f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(fg)
             })
             addView(TextView(context).apply {
                 text = "Все ваши аккаунты Gem Space в одном приложении"
@@ -1249,7 +1249,7 @@ class MainActivity : AppCompatActivity() {
             listRows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         listRows.addView(TextView(this).apply {
-            text = "Лента собирается из уведомлений, пока Hovi Space работает. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты."
+            text = "Лента собирается из уведомлений, пока Hivo Space работает. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты."
             textSize = 12f; setTextColor(muted); setPadding(dp(12), dp(12), dp(12), 0)
         })
     }
@@ -1811,7 +1811,7 @@ class MainActivity : AppCompatActivity() {
         b.show().dangerNeutral()
     }
 
-    // ---------- reminders come due: a notification once for each time set, checked while Hovi Space runs ----------
+    // ---------- reminders come due: a notification once for each time set, checked while Hivo Space runs ----------
 
     private val told = HashMap<String, Long>()
     private val remindTick = object : Runnable {
@@ -2013,7 +2013,7 @@ class MainActivity : AppCompatActivity() {
             val bullets = listOf(
                 "пишите тем, кто ждёт сообщения от вас, а не всем подряд;",
                 "ставьте паузу не меньше 30 секунд и небольшой дневной лимит;",
-                "Hovi Space сам держит не больше $BC_HOUR_MAX сообщений в час с аккаунта и делает перерыв после каждых $BC_BREAK_EVERY;",
+                "Hivo Space сам держит не больше $BC_HOUR_MAX сообщений в час с аккаунта и делает перерыв после каждых $BC_BREAK_EVERY;",
                 "меняйте текст, {имя} делает сообщения разными;",
                 "сначала попробуйте на одном-двух своих чатах.")
             val indent = paint.measureText("• ").toInt()
@@ -2542,7 +2542,7 @@ class MainActivity : AppCompatActivity() {
                 }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
             }
             sheet.hero(icon, "Обновите WebView",
-                "Чтобы добавить второй аккаунт, обновите «Android System WebView» в Google Play, затем откройте Hovi Space снова.")
+                "Чтобы добавить второй аккаунт, обновите «Android System WebView» в Google Play, затем откройте Hivo Space снова.")
             sheet.primary("Открыть Google Play") {
                 sheet.dismiss()
                 openExternal(Uri.parse("market://details?id=com.google.android.webview"))
@@ -2637,7 +2637,7 @@ class MainActivity : AppCompatActivity() {
     private fun confirmRemove(a: Account) {
         val sheet = Sheet()
         sheet.hero(sheet.avatar(a.color, tileInitials(a.name), round = true), "Удалить аккаунт «${a.name}»?",
-            "Аккаунт исчезнет из Hovi Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.")
+            "Аккаунт исчезнет из Hivo Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.")
         sheet.primary("Удалить", danger = true) { remove(a); sheet.dismiss() }
         sheet.ghost("Отмена") { sheet.dismiss() }
         sheet.show()
@@ -2800,7 +2800,7 @@ class MainActivity : AppCompatActivity() {
         sheet.row(c5, R.drawable.ic_shield, "Аккаунты, настройки и метки",
             "Названия, цвета и порядок аккаунтов. Входы в файл не попадают: на новом телефоне в аккаунты нужно войти заново", null)
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(14)) }
-        btns.addView(sheet.smallButton("Сохранить в файл") { backupSave.launch("Hovi Space ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())}.json") }.apply { gravity = Gravity.CENTER },
+        btns.addView(sheet.smallButton("Сохранить в файл") { backupSave.launch("Hivo Space ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())}.json") }.apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
         btns.addView(sheet.smallButton("Восстановить") { sheet.dismiss(); backupOpen.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }.apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -2809,7 +2809,7 @@ class MainActivity : AppCompatActivity() {
         val c3 = sheet.card()
         val check = sheet.smallButton("Проверить") { Updater.checkNow(this) }
         sheet.row(c3, R.drawable.ic_refresh, "Версия ${BuildConfig.VERSION_NAME}",
-            "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет", check)
+            "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет", check)
         sheet.dialog.setOnDismissListener {
             enforceSleep()
             updateKeepAlive()
@@ -3219,7 +3219,7 @@ class MainActivity : AppCompatActivity() {
             val e = o.optJSONObject("edit") ?: return
             if (e.optBoolean("get")) { metaSent.remove(id); pushMeta(); return }
             // a forward in this page (shared/forward.js): it runs, it is over, one message went out. "warned" from a
-            // page is ignored (C4): only Hovi Space's own warning dialog marks the risk as read
+            // page is ignored (C4): only Hivo Space's own warning dialog marks the risk as read
             if (e.has("busy")) { if (e.optBoolean("busy")) busy[id] = android.os.SystemClock.elapsedRealtime() else busy -= id }
             if (e.optBoolean("sent") || e.optBoolean("warned")) {
                 if (e.optBoolean("sent")) {
@@ -3503,7 +3503,7 @@ class MainActivity : AppCompatActivity() {
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            // Android 8-9 let an app write to the public Downloads only with WRITE_EXTERNAL_STORAGE, which Hovi Space
+            // Android 8-9 let an app write to the public Downloads only with WRITE_EXTERNAL_STORAGE, which Hivo Space
             // does not have; there the file goes to the app's own Downloads folder (the notification opens it)
             if (Build.VERSION.SDK_INT >= 29) req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             else req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)

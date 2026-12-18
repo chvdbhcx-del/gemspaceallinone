@@ -26,7 +26,7 @@ import java.net.URL
  * Cloud updates on Android: reads the newest GitHub release of chvdbhcx-del/gemspaceallinone, and when
  * its build number is above this app's versionCode offers it. The APK is downloaded with the system
  * DownloadManager and handed to the system installer. Android installs it over this app only when it
- * is signed with the same key (gemspace.jks), so a foreign APK cannot replace Hovi Space.
+ * is signed with the same key (gemspace.jks), so a foreign APK cannot replace Hivo Space.
  */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/chvdbhcx-del/gemspaceallinone/releases/latest"
@@ -123,16 +123,16 @@ object Updater {
     fun offer(activity: Activity, r: Release) {
         AlertDialog.Builder(activity)
             .setTitle("Доступна версия ${r.version}")
-            .setMessage("У вас ${BuildConfig.VERSION_NAME}. Hovi Space скачает новую версию, и Android предложит её установить. Аккаунты и входы сохранятся.")
+            .setMessage("У вас ${BuildConfig.VERSION_NAME}. Hivo Space скачает новую версию, и Android предложит её установить. Аккаунты и входы сохранятся.")
             .setPositiveButton("Обновить") { _, _ -> download(activity, r) }
             .setNegativeButton("Позже", null)
             .show()
     }
 
     private fun download(activity: Activity, r: Release) {
-        // Android 8+: the user allows Hovi Space to install apps once
+        // Android 8+: the user allows Hivo Space to install apps once
         if (!activity.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(activity, "Разрешите Hovi Space устанавливать приложения, вернитесь и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, "Разрешите Hivo Space устанавливать приложения, вернитесь и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
             try {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             } catch (e: android.content.ActivityNotFoundException) { }
@@ -144,8 +144,8 @@ object Updater {
         val id = try {
             dm.enqueue(
                 DownloadManager.Request(Uri.parse(r.apk))
-                    .setTitle("Hovi Space ${r.version}")
-                    .setDescription("Обновление Hovi Space")
+                    .setTitle("Hivo Space ${r.version}")
+                    .setDescription("Обновление Hivo Space")
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                     .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, name)
@@ -158,7 +158,7 @@ object Updater {
             } catch (x: android.content.ActivityNotFoundException) { }
             return
         }
-        Toast.makeText(activity, "Скачиваю Hovi Space ${r.version}…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Скачиваю Hivo Space ${r.version}…", Toast.LENGTH_SHORT).show()
         val app = activity.applicationContext
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
@@ -177,7 +177,7 @@ object Updater {
                     return
                 }
                 if (!isOurUpdate(app, dm, id, name)) {
-                    Toast.makeText(app, "Скачанный файл не похож на обновление Hovi Space, установка отменена", Toast.LENGTH_LONG).show()
+                    Toast.makeText(app, "Скачанный файл не похож на обновление Hivo Space, установка отменена", Toast.LENGTH_LONG).show()
                     return
                 }
                 val install = Intent(Intent.ACTION_VIEW)
@@ -201,7 +201,7 @@ object Updater {
         Notifier.ensureChannels(ctx)
         val n = NotificationCompat.Builder(ctx, Notifier.CH_UPDATES)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Hovi Space $version скачан")
+            .setContentTitle("Hivo Space $version скачан")
             .setContentText("Нажмите, чтобы установить")
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(ctx, Notifier.UPDATE_ID, install, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
@@ -210,6 +210,6 @@ object Updater {
         try {
             if (nm.areNotificationsEnabled()) { nm.notify(Notifier.UPDATE_ID, n); return }
         } catch (e: SecurityException) { }
-        Toast.makeText(ctx, "Обновление скачано: откройте Hovi Space и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Обновление скачано: откройте Hivo Space и нажмите «Обновить» ещё раз", Toast.LENGTH_LONG).show()
     }
 }

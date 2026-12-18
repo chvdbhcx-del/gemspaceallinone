@@ -53,7 +53,7 @@ class BackupTest {
             Backup.restore("""{"app":"other","format":1}""", mutableListOf(), Settings(), mutableListOf(), mutableMapOf()) { "x" }
             fail()
         } catch (e: IllegalArgumentException) {
-            assertEquals("Это не резервная копия Hovi Space", e.message)
+            assertEquals("Это не резервная копия Hivo Space", e.message)
         }
     }
 }

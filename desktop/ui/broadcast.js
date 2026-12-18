@@ -1,5 +1,5 @@
-// Hovi Space rail: broadcasts (рассылка). The user writes a text, picks chats of "Все чаты" (by label or one by
-// one) and starts it; Hovi Space then sends the text to those chats one by one, with a random pause between
+// Hivo Space rail: broadcasts (рассылка). The user writes a text, picks chats of "Все чаты" (by label or one by
+// one) and starts it; Hivo Space then sends the text to those chats one by one, with a random pause between
 // two messages and a daily limit per account (Rust checks both the chat and the limit again, lib.rs
 // broadcast_send). Each goes in the background: the screen, the open account and the keyboard stay as they are.
 // Only chats the accounts already have; nothing is sent to new contacts. The user can stop it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
@@ -167,11 +167,11 @@ function bcWarn(body, start, back) {
       <b>Чтобы снизить риск:</b>
       <ul><li>пишите тем, кто ждёт сообщения от вас, а не всем подряд;</li>
       <li>ставьте паузу не меньше 30 секунд и небольшой дневной лимит;</li>
-      <li>Hovi Space сам держит не больше ${BC_HOUR} сообщений в час с аккаунта и делает перерыв после каждых ${BC_EVERY};</li>
+      <li>Hivo Space сам держит не больше ${BC_HOUR} сообщений в час с аккаунта и делает перерыв после каждых ${BC_EVERY};</li>
       <li>меняйте текст, {имя} делает сообщения разными;</li>
       <li>сначала попробуйте на одном-двух своих чатах.</li></ul>
     </div>
-    <label class="af-card af-toggle"><span class="af-txt"><b>Понимаю риск</b><small>Ответственность за рассылку на мне. Hovi Space только отправляет мой текст в выбранные чаты</small></span>
+    <label class="af-card af-toggle"><span class="af-txt"><b>Понимаю риск</b><small>Ответственность за рассылку на мне. Hivo Space только отправляет мой текст в выбранные чаты</small></span>
       <input type="checkbox" id="bc-ok"><span class="switch"></span></label>
     <div class="err"></div>
     <button class="btn primary big wide" id="f-ok" disabled>Продолжить</button>

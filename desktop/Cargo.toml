@@ -43,6 +43,6 @@ panic = "abort"
 strip = true
 
 # Tauri's WebView2 runtime with one small addition: a WebView2 profile per webview (vendor/tauri-runtime-wry,
-# search "Hovi Space patch"). Upgrading Tauri means copying the new version there and adding it again.
+# search "Hivo Space patch"). Upgrading Tauri means copying the new version there and adding it again.
 [patch.crates-io]
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }

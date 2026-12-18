@@ -1,4 +1,4 @@
-// Hovi Space: chat folders «Все / Личные» above Gem Space's own chat list, as in Telegram. «Личные» shows only
+// Hivo Space: chat folders «Все / Личные» above Gem Space's own chat list, as in Telegram. «Личные» shows only
 // personal chats (one to one, bots, saved messages): no groups, no channels.
 // Gem Space's list is virtualized (rows are placed by their index), so rows can't just be hidden. Instead
 // Gem Space's own chat store gives a shorter list: GroupsStore.chatGroups (the list of its «Чаты» panel) is

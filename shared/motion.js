@@ -1,4 +1,4 @@
-// Hovi Space: smooth motion for the Gem Space page (both platforms; Android ships it as an asset).
+// Hivo Space: smooth motion for the Gem Space page (both platforms; Android ships it as an asset).
 // Gem Space itself swaps most of its windows, menus and messages in and out without any motion. This
 // script watches the page and animates those changes from the outside, without touching Gem Space's
 // layout or its own code:

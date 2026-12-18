@@ -1,4 +1,4 @@
-// Hovi Space for iPhone: runs first in every account frame, before the Gem Space page (the worker puts it at
+// Hivo Space for iPhone: runs first in every account frame, before the Gem Space page (the worker puts it at
 // the top of the page's HTML). All accounts live on one web address, so here each one gets its own storage:
 // localStorage keys and IndexedDB names carry the account's prefix, as if each account had its own browser.
 // The page's requests to *.gemspace.com go through this address (/__gs/<sub>/...), so they need no CORS.
@@ -274,7 +274,7 @@
       'input, textarea, [contenteditable="true"] { font-size: max(16px, 1em) !important; }';
     (document.head || document.documentElement).appendChild(st);
   }
-  // A long press on a chat row is Gem Space's right click (its chat menu with Hovi Space's items, shared/crm.js):
+  // A long press on a chat row is Gem Space's right click (its chat menu with Hivo Space's items, shared/crm.js):
   // iOS Safari sends no contextmenu event for a long press, so it is made here.
   var lp = 0, lpX = 0, lpY = 0, lpFired = false;
   document.addEventListener('touchstart', function (e) {
@@ -307,7 +307,7 @@
     if (w > innerWidth + 2) root.style.zoom = String(Math.max(0.6, innerWidth / w * 0.97));
   }, 700);
 
-  // shared scripts of Hovi Space (the same as on Windows and Android), once the page has a body
+  // shared scripts of Hivo Space (the same as on Windows and Android), once the page has a body
   function load() {
     ['chats', 'crm', 'forward', 'folders', 'motion'].forEach(function (n) {
       var sc = document.createElement('script');

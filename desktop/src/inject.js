@@ -1,6 +1,6 @@
-// Hovi Space: runs in every account webview before the Gem Space page. Until the account is signed in it
+// Hivo Space: runs in every account webview before the Gem Space page. Until the account is signed in it
 // only watches the page's requests for the sign-in report. After that it reroutes web notifications to
-// Hovi Space (so they carry the account name, work for hidden accounts and fill the shared feed). It also
+// Hivo Space (so they carry the account name, work for hidden accounts and fill the shared feed). It also
 // forwards the account hotkeys (Ctrl+1..9, Ctrl+Tab, F12).
 (function () {
   if (window.__gemspace) return;
@@ -32,7 +32,7 @@
     invoke('acc_notify', { title: String(title || ''), body: String(opts.body || ''), nid: nid || null, kind: kindOf(opts) });
   }
 
-  // The page's recent notifications by id, so a row of Hovi Space's feed can "click" one: that runs the
+  // The page's recent notifications by id, so a row of Hivo Space's feed can "click" one: that runs the
   // page's own click handler, which in Gem Space opens the chat. Nothing else is kept.
   var recent = {};
   var order = [];
@@ -46,7 +46,7 @@
     (n._click || []).forEach(function (f) { try { f.call(n, ev); } catch (e) {} });
   };
 
-  // Until the account is signed in, Hovi Space leaves the page exactly as in a browser: Gem Space's sign-in
+  // Until the account is signed in, Hivo Space leaves the page exactly as in a browser: Gem Space's sign-in
   // (Telegram bot, QR) must see the real Notification and permission APIs, not ours. shared/chats.js calls
   // __gemspaceInstall once the chat list shows (signed in) and remembers it for this account.
   // As in Chrome (see the user agent in lib.rs): the page's navigator.userAgentData without the
@@ -302,8 +302,8 @@
   if (signedIn) window.__gemspaceInstall();
   else startDiag();
 
-  // An account just moved between Hovi Space's shared browser and one of its own carries a copy of its
-  // sign-in; if the page asks to sign in anyway, Hovi Space copies it again or puts the account back where the
+  // An account just moved between Hivo Space's shared browser and one of its own carries a copy of its
+  // sign-in; if the page asks to sign in anyway, Hivo Space copies it again or puts the account back where the
   // sign-in still is. Only the address's path is told, and only while it is Gem Space's sign-in page.
   [8000, 20000, 40000].forEach(function (ms) {
     setTimeout(function () {

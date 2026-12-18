@@ -1,4 +1,4 @@
-// Hovi Space rail: what the user keeps about chats of "Все чаты" besides labels: a note, a status ("Открыт",
+// Hivo Space rail: what the user keeps about chats of "Все чаты" besides labels: a note, a status ("Открыт",
 // "Ждёт клиента", "Готово" or their own) and a reminder, and the quick-reply templates (шаблоны). All of it
 // stays on this computer (Rust saves it, crm.rs and lib.rs set_chat_meta / set_templates). A template is only
 // put into the message field of a chat (lib.rs template_insert, shared/chats.js __gemspaceInsert), never sent.
@@ -210,7 +210,7 @@ function crmOverlay(kind, body, a) {
         <div class="chips crm-quick">${REMIND_QUICK.map(([t], i) => `<button type="button" class="chip" data-i="${i}">${t}</button>`).join('')}</div>
         <input type="datetime-local" id="f-at" value="${local}" aria-describedby="f-at-ru">
         <div class="hint at-ru" id="f-at-ru" aria-live="polite"></div></div>
-        <div class="hint">В&nbsp;это время придёт уведомление Windows, а&nbsp;чат отметится колокольчиком. Hovi Space должен быть запущен, можно в&nbsp;трее.</div></div>
+        <div class="hint">В&nbsp;это время придёт уведомление Windows, а&nbsp;чат отметится колокольчиком. Hivo Space должен быть запущен, можно в&nbsp;трее.</div></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Напомнить</button>
       ${cur ? '<button class="btn ghost wide danger" id="f-del">Убрать напоминание</button>' : ''}

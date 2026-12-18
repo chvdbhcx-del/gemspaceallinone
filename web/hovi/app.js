@@ -1,6 +1,6 @@
-// Hovi Space for iPhone: the shell of the home-screen web app. One frame per awake account with the unmodified
+// Hivo Space for iPhone: the shell of the home-screen web app. One frame per awake account with the unmodified
 // Gem Space page (served by the worker on this address; hovi/inject.js gives each frame its own storage and the
-// same bridge as the Android app), and around it what Hovi Space has on Windows and Android: the accounts in
+// same bridge as the Android app), and around it what Hivo Space has on Windows and Android: the accounts in
 // three layouts, «Все чаты» with statuses, labels, notes and reminders, «Лента», templates, broadcasts with
 // the shared anti-ban limits, «Только личные сообщения», sleep, a backup file. Statuses, notes, reminders and
 // templates are also inside Gem Space's own menus (shared/crm.js), «Переслать без имени» too (shared/forward.js).
@@ -498,7 +498,7 @@
         var a = acc(f.account); if (!a) return '';
         return '<button class="gr" data-feed="' + i + '"><span class="gw"><span class="c" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span></span>' +
           '<span class="gm"><span class="gt"><span class="fa" style="flex:1">' + esc(a.name) + '</span><small>' + hm(f.time) + '</small></span><span class="gn" style="display:block">' + esc(f.title) + '</span><span class="gp" style="display:block">' + esc(f.body) + '</span></span></button>';
-      }).join('') : '<p class="empty">Здесь появятся сообщения всех аккаунтов, пока Hovi Space открыт.</p>';
+      }).join('') : '<p class="empty">Здесь появятся сообщения всех аккаунтов, пока Hivo Space открыт.</p>';
       return;
     }
     var q = $('q').value.trim().toLowerCase();
@@ -925,7 +925,7 @@
   }
   function bcWarn(go) {
     var box = sheet('<div class="hero"><span class="hava warn">!</span><h2>Риск блокировки</h2></div><p class="ws left">Правила Gem Space запрещают автоматические и массовые рассылки. Если Gem Space сочтёт рассылку спамом, он может заблокировать аккаунт без предупреждения. Чтобы снизить риск:</p>' +
-      '<ul class="bul"><li>пишите тем, кто ждёт сообщения от вас, а не всем подряд;</li><li>ставьте паузу не меньше 30 секунд и небольшой дневной лимит;</li><li>Hovi Space сам держит не больше ' + HOUR_MAX + ' сообщений в час с аккаунта и делает перерыв после каждых ' + BREAK_EVERY + ';</li><li>меняйте текст, {имя} делает сообщения разными;</li><li>сначала попробуйте на одном-двух своих чатах.</li></ul>' +
+      '<ul class="bul"><li>пишите тем, кто ждёт сообщения от вас, а не всем подряд;</li><li>ставьте паузу не меньше 30 секунд и небольшой дневной лимит;</li><li>Hivo Space сам держит не больше ' + HOUR_MAX + ' сообщений в час с аккаунта и делает перерыв после каждых ' + BREAK_EVERY + ';</li><li>меняйте текст, {имя} делает сообщения разными;</li><li>сначала попробуйте на одном-двух своих чатах.</li></ul>' +
       '<label class="ck"><input type="checkbox" id="wok"><span class="box">' + ico('check') + '</span><span>Понимаю риск. Ответственность за рассылку на мне</span></label>' +
       '<button class="pbtn" id="wgo" disabled>Продолжить</button><button class="gbtn" data-act="close">Отмена</button>', { tall: true });
     box.querySelector('#wok').addEventListener('change', function () { tap(); box.querySelector('#wgo').disabled = !this.checked; });
@@ -1032,8 +1032,8 @@
   }
   function importBackup(text) {
     var o;
-    try { o = JSON.parse(text); } catch (e) { return note('Это не резервная копия Hovi Space'); }
-    if (!o || o.app !== 'hovi-space' || o.format !== 1) return note('Это не резервная копия Hovi Space');
+    try { o = JSON.parse(text); } catch (e) { return note('Это не резервная копия Hivo Space'); }
+    if (!o || o.app !== 'hovi-space' || o.format !== 1) return note('Это не резервная копия Hivo Space');
     var added = 0, updated = 0, re = {};
     (o.accounts || []).slice(0, 200).forEach(function (j) {
       if (!j) return;
@@ -1125,7 +1125,7 @@
       ok.disabled = true; ok.textContent = 'Проверяю…'; err.hidden = true;
       fetch('/__px/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proxy: v }), cache: 'no-store' })
         .then(function (r) { return r.json(); })
-        .catch(function () { return { ok: false, error: 'Нет связи с сервером Hovi Space' }; })
+        .catch(function () { return { ok: false, error: 'Нет связи с сервером Hivo Space' }; })
         .then(function (r) {
           if (!box.isConnected) return;
           ok.disabled = false;
@@ -1150,7 +1150,7 @@
   }
   function reportText() {
     var lines = readLog();
-    return 'Hovi Space ' + VERSION + ' для iPhone, отчёт о входе ' + new Date().toLocaleString('ru') + '\n' + navigator.userAgent + '\n' +
+    return 'Hivo Space ' + VERSION + ' для iPhone, отчёт о входе ' + new Date().toLocaleString('ru') + '\n' + navigator.userAgent + '\n' +
       'Аккаунты: ' + S.accounts.map(function (a) { return a.name + (a.signed ? ' (вошёл)' : ' (не вошёл)') + (proxyOf(a) ? ', прокси ' + proxyHost(proxyOf(a)) : ''); }).join('; ') + '\n\n' +
       (lines.length ? lines.join('\n') : 'Записей нет: отчёт пишется, пока аккаунт не вошёл. Попробуйте войти и сохраните отчёт снова.') + '\n';
   }
@@ -1164,7 +1164,7 @@
   // ---- settings ----
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
-    var box = sheet('<div class="hero"><img class="logo" src="/hovi/icons/icon-192.png" alt=""><h2>Настройки</h2><p class="sub">Hovi Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p></div>' +
+    var box = sheet('<div class="hero"><img class="logo" src="/hovi/icons/icon-192.png" alt=""><h2>Настройки</h2><p class="sub">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p></div>' +
       '<div class="slbl">Вид</div><div class="seg3" id="slay">' + LAY.map(function (l) { return '<button data-lay="' + l[0] + '"' + (S.layout === l[0] ? ' class="on"' : '') + '>' + l[1] + '</button>'; }).join('') + '</div>' +
       '<div class="slbl">Чаты</div><div class="mgroup">' +
       '<button class="mi" data-go="tpl">' + ico('bolt') + '<span>Шаблоны</span><small>' + M.templates.length + '</small></button>' +
@@ -1183,7 +1183,7 @@
       '<button class="mi" data-go="report">' + ico('note') + '<span>Отчёт о входе<em>Попробуйте войти, затем отправьте файл. Только адреса запросов и ошибки, без переписки</em></span><small>' + readLog().length + '</small></button>' +
       (readLog().length ? '<button class="mi red" data-go="report-clear">' + ico('trash') + '<span>Очистить отчёт</span></button>' : '') + '</div>' +
       '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
-      'Поэтому о новых сообщениях Hovi Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
+      'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
       '<button class="gbtn" data-act="close">Готово</button>', { tall: true });
     box.addEventListener('click', function (e) {
@@ -1210,8 +1210,8 @@
   }
   function standalone() { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; }
   function installText() {
-    return standalone() ? 'Hovi Space установлен на экран «Домой».'
-      : 'Откройте этот адрес в Safari, нажмите <b>Поделиться</b> внизу, затем <b>«На экран „Домой“»</b>. Так Hovi Space откроется без адресной строки, как обычное приложение.';
+    return standalone() ? 'Hivo Space установлен на экран «Домой».'
+      : 'Откройте этот адрес в Safari, нажмите <b>Поделиться</b> внизу, затем <b>«На экран „Домой“»</b>. Так Hivo Space откроется без адресной строки, как обычное приложение.';
   }
 
   // ---- keyboard: with the keyboard open the bottom strip steps aside, the page keeps the whole height ----
