@@ -262,7 +262,7 @@ function renderRail(prev) {
     set('_cls', 'tile' + (cur ? ' active' : '') + (a.awake ? '' : ' sleeping'), (v) => { b.className = v; });
     const hk = i < 9 ? ` (Ctrl+${i + 1})` : '';
     set('_title', a.name + hk + (a.crashed ? `\n${CRASHED_TEXT}` : a.awake ? '' : '\nспит, откроется по клику')
-      + (a.proxy_dead ? `\n${proxyDeadText(a)}` : '') + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
+      + (a.proxy_dead ? `\n${proxyDeadText(a)}` : '') + (a.restart_needed ? `\n${RESTART_TEXT}` : '') + (a.pool ? `\n${poolLine(a)}` : a.proxy ? `\nпрокси: ${maskProxy(a.proxy)}` : '')
       + (a.personal_only ? '\nточка только от личных сообщений' : '')
       + '\nПравый клик: меню. Перетащите, чтобы поменять порядок', (v) => { b.title = v; });
     const says = [a.crashed && 'страница несколько раз падала', a.proxy_dead && 'прокси не пускает к Gem Space', a.restart_needed && 'прокси включится после перезапуска',
@@ -828,6 +828,7 @@ const MENU_ICONS = {
   sleep: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/>',
   pin: '<path fill-rule="evenodd" d="M21.678 10.778a1 1 0 0 1-1.415 0L14.9 16.142v2.207a1.5 1.5 0 0 1-.439 1.06l-.914.915a1.5 1.5 0 0 1-2.121 0l-3.182-3.182-3.536 3.536a1 1 0 0 1-1.414-1.414l3.535-3.536-3.182-3.182a1.5 1.5 0 0 1 0-2.121l.915-.915a1.5 1.5 0 0 1 1.06-.439h2.207l5.364-5.364a1 1 0 0 1 1.415-1.414l7.07 7.071a1 1 0 0 1 0 1.414m-13.021.293 5.95-5.95 4.242 4.243-5.95 5.95v2.828l-.414.414-7.07-7.07.413-.415z"/>',
   mic: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3"/>',
+  vpn: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6zM9 12l2 2 4-4"/>',
   person: '<path fill-rule="evenodd" d="M4.016 19.432c.125-2.203.98-4.022 2.347-5.315C7.84 12.722 9.845 12 12 12a9 9 0 0 1 1.194.076c1.695.218 3.244.907 4.443 2.04C19.12 15.52 20 17.542 20 20a1 1 0 1 1-2 0c0-1.96-.689-3.439-1.737-4.43a5 5 0 0 0-.417-.355C14.828 14.436 13.498 14 12 14c-1.712 0-3.205.57-4.263 1.57a5 5 0 0 0-.375.394C6.527 16.94 6 18.284 6 20a1 1 0 1 1-2 0 10 10 0 0 1 .016-.568M16.7 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M12.2 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/>',
   people: '<path fill-rule="evenodd" d="M7.5 12C3.4 12 0 15.4 0 19.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-4.1-3.4-7.5-7.5-7.5m0-1C5 11 3 9 3 6.5S5 2 7.5 2 12 4 12 6.5 10 11 7.5 11m0-7C6.1 4 5 5.1 5 6.5S6.1 9 7.5 9 10 7.9 10 6.5 8.9 4 7.5 4m10 8c-1.9 0-3.5-1.6-3.5-3.5S15.6 5 17.5 5 21 6.6 21 8.5 19.4 12 17.5 12m0-5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5S19 9.3 19 8.5 18.3 7 17.5 7m.4 6c2.9 0 5.4 2 5.9 4.8 0 1.024-.8 1.2-.8 1.2s-1.234.198-1.5-1c-.4-1.8-1.7-3-3.6-3-.326 0-.72.1-1.07.218-.526.177-1.131-.02-1.38-.518-.248-.497-.048-1.106.474-1.297.588-.215 1.301-.403 1.976-.403"/>',
   up: '<g transform="rotate(90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
@@ -891,6 +892,16 @@ async function accountMenu(a, i) {
     id: 'calls', text: 'Микрофон и камера', on: !a.no_calls,
     action: () => invoke('set_calls', { id: a.id, on: !!a.no_calls }).catch(alertErr),
   }, 'mic']);
+  // «Пул VPN»: the account goes online through an exit of the pool, a different one every few days
+  if ((state.pool && state.pool.exits.length) || a.pool) {
+    rows.push([{
+      id: 'pool', text: 'Пул VPN', on: !!a.pool,
+      action: () => invoke('pool_account', { id: a.id, on: !a.pool }).then((restart) => { if (restart) toast(RESTART_TEXT); }).catch(alertErr),
+    }, 'vpn']);
+    if (a.pool && a.pool_badge && a.pool_badge.exit) {
+      rows.push([{ id: 'pool-rotate', text: 'Сменить выход VPN сейчас', action: () => invoke('pool_rotate', { id: a.id }).catch(alertErr) }, 'reload']);
+    }
+  }
   if (state.accounts.length > 1) {
     rows.push([{
       id: 'personal-all', text: allPersonal ? 'Группы и каналы снова у всех аккаунтов' : 'Только личные у всех аккаунтов',
@@ -1009,6 +1020,23 @@ function chatSortCmp(cs, cl) {
   };
   const on = (cfg.rules || []).filter((x) => x.on && keys[x.id]).map((x) => keys[x.id]);
   return (a, b) => { for (const k of on) { const d = k(a) - k(b); if (d) return d; } return 0; };
+}
+// «Пул VPN» (lib.rs pool_*): the account's exit now and when it changes, for its tooltip
+const COUNTRY_RU = { de: 'Германия', nl: 'Нидерланды', us: 'США', gb: 'Великобритания', fr: 'Франция', fi: 'Финляндия', se: 'Швеция', pl: 'Польша', ru: 'Россия', ua: 'Украина', kz: 'Казахстан', tr: 'Турция', ch: 'Швейцария', es: 'Испания', it: 'Италия', ca: 'Канада', jp: 'Япония', sg: 'Сингапур' };
+const countryName = (c) => (c ? COUNTRY_RU[c] || c.toUpperCase() : 'страна неизвестна');
+function poolLine(a) {
+  const b = a.pool_badge || {};
+  if (!b.exit) return b.short === 'none_in_country' ? 'Пул VPN: свободных выходов в этой стране нет' : b.short === 'none_free' ? 'Пул VPN: все выходы заняты' : 'Пул VPN: ждёт выхода';
+  const next = b.next ? `, смена ${new Date(b.next * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}` : '';
+  return `Пул VPN: ${b.name} (${countryName(b.country)})${next}${b.waiting ? `, ждёт: ${b.waiting}` : ''}`;
+}
+function paintPool() {
+  const box = $('#s-pool-list'); if (!box) return;
+  const p = state.pool || { exits: [] };
+  const name = (id) => (state.accounts.find((x) => x.id === id) || {}).name || '';
+  box.innerHTML = p.exits.length
+    ? p.exits.map((e) => `<div class="pool-row"><span class="pool-c">${esc((e.country || '?').toUpperCase())}</span><span class="pool-n"><b>${esc(e.name)}</b><small>${esc(e.kind === 'wg' ? 'WireGuard' : 'прокси')} · ${e.taken_by ? `у аккаунта «${esc(name(e.taken_by))}»` : 'свободен'}</small></span><button type="button" class="sort-mv" data-pool-rm="${esc(e.id)}" aria-label="Убрать выход ${esc(e.name)}">✕</button></div>`).join('')
+    : '<div class="pool-empty">Выходов пока нет</div>';
 }
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -1505,6 +1533,16 @@ async function openOverlay(kind, a) {
         ${row(SORT_PATH, 's-sort', !!(s.chat_sort || {}).enabled, 'Сортировать «Все чаты» по правилам', 'Выключено: сверху чаты с самыми новыми сообщениями')}
         <div class="sort-rules" id="s-sort-rules" role="list" aria-label="Правила сортировки"></div>
       </div>
+      <div class="set-label">Пул VPN</div>
+      <div class="af-card set-card" id="s-pool">
+        <div class="set-row"><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Выходы VPN и прокси</b><small>${nb('Конфиги WireGuard (например, Surfshark) или список прокси. Каждый аккаунт из пула получает свой выход, ни с кем не общий, и через заданное число дней — другой. Аккаунт включается в пул из его меню (правый клик)')}</small></span></div>
+        <div class="pool-list" id="s-pool-list"></div>
+        <div class="set-row set-btns"><button class="btn small" id="s-pool-files">Добавить конфиги…</button><button class="btn small" id="s-pool-paste">Вставить список прокси…</button><button class="btn small ghost" id="s-pool-clear">Убрать все</button></div>
+        <div class="set-row set-col pool-paste" id="s-pool-paste-box" hidden><textarea id="s-pool-text" rows="4" spellcheck="false" aria-label="Список прокси" placeholder="socks5://логин:пароль@хост:порт или хост:порт:логин:пароль — по одному в строке, страну можно дописать в конце: … DE"></textarea><div class="set-btns"><button class="btn small" id="s-pool-text-add">Добавить</button><button class="btn small ghost" id="s-pool-text-cancel">Отмена</button></div></div>
+        <div class="set-row set-col"><div class="set-head"><span class="af-txt"><b>Менять выход раз в</b><small>«Никогда» — только из меню аккаунта</small></span></div>
+          <div class="seg" id="s-pool-days" role="radiogroup" aria-label="Менять выход раз в">${[[0, 'Никогда'], [3, '3 дня'], [7, '7 дней'], [14, '14 дней'], [30, '30 дней']].map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === ((state.pool || {}).every_days ?? 7) ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
+        ${row(GLOBE, 's-pool-country', (state.pool || {}).same_country !== false, 'Только та же страна', 'Новый IP в другой стране чаще всего заставляет войти заново')}
+      </div>
       <div class="set-label">Резервная копия</div>
       <div class="af-card set-card">
         <div class="set-row"><span class="af-ic">${icon(SAVE_PATH)}</span><span class="af-txt"><b>Файл резервной копии</b><small id="s-backup-res">${nb('Аккаунты с прокси, метки, статусы, заметки, напоминания, шаблоны и настройки. Входы не сохраняются: на новом компьютере войдите в аккаунты заново')}</small></span></div>
@@ -1536,7 +1574,7 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer" hidden><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away'), $('#s-rp-after'), $('#s-rp-what')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away'), $('#s-rp-after'), $('#s-rp-what'), $('#s-pool-days')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
@@ -1775,6 +1813,35 @@ async function openOverlay(kind, a) {
       return true;
     };
     saveOnDismiss = save;
+    // «Пул VPN»: exits are added and removed at once; how often and the country are saved as they change
+    paintPool();
+    const poolSaved = () => paintPool();
+    $('#s-pool-list').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pool-rm]'); if (!b) return;
+      invoke('pool_remove', { exit: b.dataset.poolRm }).then(poolSaved).catch(alertErr);
+    });
+    $('#s-pool-clear').onclick = () => invoke('pool_remove', { exit: null }).then(poolSaved).catch(alertErr);
+    const poolAdded = (r) => toast(`Добавлено выходов: ${r.added}` + (r.same ? `, уже были: ${r.same}` : '') + (r.errors.length ? `. Не подошло: ${r.errors.slice(0, 3).join('; ')}` : ''));
+    $('#s-pool-files').onclick = () => {
+      const pick = document.createElement('input');
+      pick.type = 'file'; pick.multiple = true; pick.accept = '.conf,.txt,text/plain';
+      pick.onchange = async () => {
+        const files = await Promise.all([...pick.files].slice(0, 500).map(async (f) => ({ name: f.name, text: (await f.text()).slice(0, 20000) })));
+        if (files.length) invoke('pool_add', { files, list: null }).then(poolAdded).catch(alertErr);
+      };
+      pick.click();
+    };
+    const pasteBox = $('#s-pool-paste-box'), pasteText = $('#s-pool-text');
+    $('#s-pool-paste').onclick = () => { pasteBox.hidden = false; pasteText.focus(); };
+    $('#s-pool-text-cancel').onclick = () => { pasteBox.hidden = true; pasteText.value = ''; };
+    $('#s-pool-text-add').onclick = () => {
+      const list = pasteText.value;
+      if (!list.trim()) return;
+      invoke('pool_add', { files: [], list }).then((r) => { poolAdded(r); pasteText.value = ''; pasteBox.hidden = true; }).catch(alertErr);
+    };
+    const poolCfg = () => invoke('pool_config', { everyDays: Number(($('#s-pool-days .on') || {}).dataset?.v ?? 7), sameCountry: $('#s-pool-country').checked }).catch(alertErr);
+    $('#s-pool-days').addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(poolCfg, 0); });
+    $('#s-pool-country').addEventListener('change', poolCfg);
     // the sort rules: each switched on or off, moved up or down (saved as you change them)
     let sortRules = ((s.chat_sort || SORT_DEFAULT).rules || SORT_DEFAULT.rules).map((r) => ({ ...r }));
     function paintSort() {

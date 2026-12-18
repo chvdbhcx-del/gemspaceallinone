@@ -41,6 +41,9 @@ pub struct Account {
     /// microphone and camera are not given to its page (calls off), right-click menu of its tile
     #[serde(default)]
     pub no_calls: bool,
+    /// takes part in «Пул VPN» (pool.rs): goes online through an exit of the pool, a different one every few days
+    #[serde(default)]
+    pub pool: bool,
 }
 
 /// A JPEG/PNG/WebP picture as a base64 data URL of at most `max` characters (nothing that could leave the
@@ -62,12 +65,12 @@ impl Account {
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false, no_calls: false }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false, no_calls: false, pool: false }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
     pub fn wants_shared(&self) -> bool {
-        self.proxy.as_deref().is_none_or(|p| p.trim().is_empty()) && !self.own_browser
+        self.proxy.as_deref().is_none_or(|p| p.trim().is_empty()) && !self.own_browser && !self.pool
     }
 }
 
@@ -296,6 +299,8 @@ pub struct Store {
     /// «Авто-повтор» of broadcast messages (repeat.rs)
     pub repeat: crate::repeat::Config,
     pub repeat_book: crate::repeat::Book,
+    /// «Пул VPN»: the exits and which account has which (pool.rs); not in the backup file (keys of VPN services)
+    pub pool: crate::pool::Pool,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -324,6 +329,7 @@ impl Default for Store {
             ai_book: Default::default(),
             repeat: Default::default(),
             repeat_book: Default::default(),
+            pool: Default::default(),
             load_failed: false,
         }
     }

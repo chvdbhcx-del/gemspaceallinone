@@ -940,3 +940,14 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .sort-mv:hover:not(:disabled) { background: rgba(127, 127, 127, .15); }
 .sort-mv:disabled { opacity: .3; cursor: default; }
 #f-wg { margin-top: 8px; }
+
+/* «Пул VPN» */
+.pool-list { display: flex; flex-direction: column; }
+.pool-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px; }
+.pool-c { min-width: 30px; text-align: center; font-size: 12px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(127, 127, 127, .15); }
+.pool-n { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pool-n b, .pool-n small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-n small { opacity: .7; }
+.pool-empty { padding: 10px 4px; opacity: .7; }
+.pool-paste textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 8px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, .35); background: transparent; color: inherit; resize: vertical; }
+.pool-paste .set-btns { display: flex; gap: 8px; margin-top: 8px; }

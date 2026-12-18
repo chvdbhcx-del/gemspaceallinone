@@ -9,6 +9,7 @@ mod ai;
 mod aireply;
 mod repeat;
 mod net;
+mod pool;
 mod relay;
 mod store;
 mod update;
@@ -102,6 +103,10 @@ const INJECT_JS: &str = concat!(
 
 #[derive(Default)]
 pub(crate) struct Live {
+    /// «Пул VPN»: accounts that have no exit, and why (every exit taken, none in their country)
+    pool_short: HashMap<String, pool::Short>,
+    /// «Пул VPN»: accounts whose change is due but waits, and why (a broadcast, the user is in it)
+    pool_wait: HashMap<String, String>,
     unread: HashMap<String, u32>,
     /// unread messages of personal chats only (shared/forward.js __hoviPersonalUnread), for accounts set to
     /// «Только личные сообщения»; none while the page has not told it
@@ -375,6 +380,9 @@ struct AccountView {
     /// its proxy does not get through to Gem Space: why (see Live::proxy_dead)
     #[serde(skip_serializing_if = "Option::is_none")]
     proxy_dead: Option<String>,
+    /// «Пул VPN»: its exit now, when it changes, why it has none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pool_badge: Option<pool::Badge>,
 }
 
 #[derive(Serialize, Clone)]
@@ -393,6 +401,8 @@ struct StateView {
     templates: Vec<Template>,
     /// broadcast messages each account sent today (the daily limit)
     sent_today: BTreeMap<String, u32>,
+    /// «Пул VPN»: the exits (never a key or a password) and how they change
+    pool: pool::View,
     update: Option<update::UpdateView>,
     version: String,
     /// every chat picture by key: only in get_state's answer (a rail that just loaded has none)
@@ -431,6 +441,7 @@ fn snapshot(app: &AppHandle) -> StateView {
                 restart_needed: live.restart_needed.contains(&a.id),
                 crashed: live.crashed.contains(&a.id),
                 proxy_dead: live.proxy_dead.get(&a.id).cloned(),
+                pool_badge: a.pool.then(|| store.pool.badge(&a.id, live.pool_short.get(&a.id).copied(), live.pool_wait.get(&a.id).map(String::as_str))),
             }
         })
         .collect();
@@ -446,6 +457,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         meta: store.meta.clone(),
         templates: store.templates.clone(),
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
+        pool: store.pool.view(),
         update: live.update.clone(),
         version: app.package_info().version.to_string(),
         avatars: None,
@@ -711,7 +723,18 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             }
         });
     // an account whose proxy cannot be used stays closed rather than going online without it
-    let mut proxy = match account.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty() && !account.shared) {
+    // «Пул VPN»: the account's lane, with its exit of the pool behind it (none yet: the lane refuses, the account
+    // stays offline until it gets one); its exit changes behind the same port (pool_change)
+    let pooled = if account.pool && !account.shared {
+        let net = app.state::<AppState>().store.lock().unwrap().pool.net_of(&account.id).cloned();
+        let port = net::set_lane(tauri::async_runtime::handle().inner(), &account.id, net.as_ref())
+            .map_err(|e| tauri::Error::Io(std::io::Error::other(format!("Пул VPN: выход аккаунта не запустился: {e}"))))?;
+        diag(app, &account.id, &format!("vpn pool via local port {port}"));
+        Some(store::parse_proxy(&format!("socks5://127.0.0.1:{port}")).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?)
+    } else {
+        None
+    };
+    let mut proxy = match account.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty() && !account.shared && pooled.is_none()) {
         // WireGuard (net.rs, wg.rs): the account's own tunnel inside Hivo Space behind a local SOCKS5 port;
         // a tunnel that fails leaves the port refusing, so the account stays offline rather than going straight
         Some(p) if store::is_wg(p) => {
@@ -722,7 +745,7 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             Some(store::parse_proxy(&format!("socks5://127.0.0.1:{port}")).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?)
         }
         Some(p) => Some(store::parse_proxy(p).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?),
-        None => None,
+        None => pooled,
     };
     // a proxy with a login goes through a local server that logs in for the browser (relay.rs). If that
     // server cannot start, the account stays closed rather than going online without its proxy.
@@ -1397,6 +1420,228 @@ async fn set_calls(app: AppHandle, id: String, on: bool) -> Result<(), String> {
         let _ = wv.eval("location.reload()");
     }
     Ok(())
+}
+
+// ---------- «Пул VPN» (pool.rs), as in Hivo WA and Hivo Max ----------
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn roll() -> u64 {
+    let mut b = [0u8; 8];
+    let _ = getrandom::getrandom(&mut b);
+    u64::from_le_bytes(b)
+}
+
+const USER_IN_IT: &str = "вы сейчас в этом аккаунте";
+
+/// Why the account's exit must not change right now, if it must not.
+fn pool_busy(app: &AppHandle, id: &str) -> Option<&'static str> {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    let now = now_ms();
+    if store.sent_at.get(id).is_some_and(|v| v.iter().any(|t| now - *t < 3 * 60_000)) {
+        return Some("с этого аккаунта идёт рассылка");
+    }
+    let focused = main_window(app).and_then(|w| w.is_focused().ok()).unwrap_or(false);
+    if focused && store.active.as_deref() == Some(id) {
+        return Some(USER_IN_IT);
+    }
+    None
+}
+
+/// Gives a pool account its next exit (or a first one). True when it got one.
+fn pool_take(app: &AppHandle, store: &mut store::Store, id: &str) -> bool {
+    let prefer = store.pool.view().countries.into_iter().map(|(c, _)| c).find(|c| c != "?").unwrap_or_default();
+    let st = app.state::<AppState>();
+    match store.pool.choose(id, &prefer, roll()) {
+        Ok(exit) => {
+            store.pool.assign(id, &exit, now_secs());
+            st.live.lock().unwrap().pool_short.remove(id);
+            true
+        }
+        Err(short) => {
+            st.live.lock().unwrap().pool_short.insert(id.to_string(), short);
+            false
+        }
+    }
+}
+
+/// Changes the account's exit: the new one goes behind its lane (same port) and its page reloads. `asked`: the
+/// user pressed «Сменить выход» (being in the account is then no reason to wait). Ok(false) = nothing to change to.
+fn pool_change(app: &AppHandle, id: &str, asked: bool) -> Result<bool, String> {
+    let has_exit = app.state::<AppState>().store.lock().unwrap().pool.net_of(id).is_some();
+    if has_exit {
+        if let Some(why) = pool_busy(app, id).filter(|w| !(asked && *w == USER_IN_IT)) {
+            app.state::<AppState>().live.lock().unwrap().pool_wait.insert(id.to_string(), why.to_string());
+            return Err(format!("Сейчас нельзя: {why}. Смена пройдёт, когда закончится."));
+        }
+    }
+    let (net, shared) = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let Some(shared) = store.accounts.iter().find(|a| a.id == id && a.pool).map(|a| a.shared) else {
+            return Ok(false);
+        };
+        if !pool_take(app, &mut store, id) {
+            return Ok(false);
+        }
+        (store.pool.net_of(id).cloned(), shared)
+    };
+    save(app);
+    app.state::<AppState>().live.lock().unwrap().pool_wait.remove(id);
+    // an account still in the shared browser gets its lane at the restart; a running one switches now
+    if !shared {
+        if let Some(wv) = app.get_webview(&label_of(id)) {
+            net::set_lane(tauri::async_runtime::handle().inner(), id, net.as_ref())?;
+            let _ = wv.eval("location.reload()");
+        }
+    }
+    Ok(true)
+}
+
+/// Every 15 seconds: accounts whose exit is due change it, accounts without one get one.
+fn pool_tick(app: &AppHandle) {
+    let now = now_secs();
+    let todo: Vec<String> = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        store
+            .accounts
+            .iter()
+            .filter(|a| a.pool && !store.pool.exits.is_empty())
+            .filter(|a| store.pool.net_of(&a.id).is_none() || store.pool.due(&a.id, now))
+            .map(|a| a.id.clone())
+            .collect()
+    };
+    if todo.is_empty() {
+        return;
+    }
+    for id in todo {
+        let _ = pool_change(app, &id, false);
+    }
+    publish(app);
+}
+
+#[derive(Deserialize)]
+struct PoolFile {
+    name: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct PoolAdded {
+    added: usize,
+    /// already in the pool
+    same: usize,
+    errors: Vec<String>,
+}
+
+/// Adds exits: WireGuard config files and / or a list of proxies.
+#[tauri::command]
+async fn pool_add(app: AppHandle, files: Vec<PoolFile>, list: Option<String>) -> Result<PoolAdded, String> {
+    let mut exits = Vec::new();
+    let mut errors = Vec::new();
+    for f in files.iter().take(500) {
+        let (ex, bad) = pool::exits_from_text(&f.name, &f.text);
+        exits.extend(ex);
+        errors.extend(bad);
+    }
+    if let Some(list) = list {
+        let (ex, bad) = pool::exits_from_text("", &list);
+        exits.extend(ex);
+        errors.extend(bad);
+    }
+    let total = exits.len();
+    let added = app.state::<AppState>().store.lock().unwrap().pool.add(exits);
+    save(&app);
+    let app2 = app.clone();
+    std::thread::spawn(move || pool_tick(&app2));
+    publish(&app);
+    Ok(PoolAdded { added, same: total - added, errors })
+}
+
+/// Removes one exit, or all of them (`exit` none). Accounts that had it get another one.
+#[tauri::command]
+async fn pool_remove(app: AppHandle, exit: Option<String>) -> Result<(), String> {
+    let lost: Vec<String> = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let ids: Vec<String> = match &exit {
+            Some(e) => vec![e.clone()],
+            None => store.pool.exits.iter().map(|e| e.id.clone()).collect(),
+        };
+        let mut lost = Vec::new();
+        for e in ids {
+            lost.extend(store.pool.remove(&e));
+        }
+        for id in &lost {
+            store.pool.leave(id);
+        }
+        lost
+    };
+    save(&app);
+    for id in &lost {
+        // another exit at once if there is one; else its lane refuses (offline rather than straight)
+        if !pool_change(&app, id, true).unwrap_or(false) {
+            let _ = net::set_lane(tauri::async_runtime::handle().inner(), id, None);
+        }
+    }
+    publish(&app);
+    Ok(())
+}
+
+/// How often exits change (days, 0 = only by hand) and whether only within the same country.
+#[tauri::command]
+async fn pool_config(app: AppHandle, every_days: u32, same_country: bool) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        store.pool.every_days = every_days.min(90);
+        store.pool.same_country = same_country;
+    }
+    save(&app);
+    publish(&app);
+    Ok(())
+}
+
+/// The account takes part in the pool (gets an exit at once), or leaves it. Returns true when Hivo Space must
+/// restart for it (the account moves between the shared browser and one of its own, as with a proxy).
+#[tauri::command]
+async fn pool_account(app: AppHandle, id: String, on: bool) -> Result<bool, String> {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let a = store.accounts.iter_mut().find(|a| a.id == id).ok_or("нет такого аккаунта")?;
+        if a.pool == on {
+            return Ok(false);
+        }
+        a.pool = on;
+        if !on {
+            store.pool.leave(&id);
+            let mut live = st.live.lock().unwrap();
+            live.pool_short.remove(&id);
+            live.pool_wait.remove(&id);
+        }
+    }
+    save(&app);
+    if on {
+        let _ = pool_change(&app, &id, true);
+    } else {
+        let _ = net::set_lane(tauri::async_runtime::handle().inner(), &id, None);
+    }
+    let restart = after_proxy_change(&app, &id);
+    publish(&app);
+    Ok(restart)
+}
+
+/// «Сменить выход сейчас».
+#[tauri::command]
+async fn pool_rotate(app: AppHandle, id: String) -> Result<bool, String> {
+    let r = pool_change(&app, &id, true);
+    publish(&app);
+    r
 }
 
 /// «Только личные сообщения» on or off for one account, or for all of them (`id` none): their red dot, count
@@ -3098,6 +3343,11 @@ pub fn run() {
             update_account,
             set_personal_only,
             set_calls,
+            pool_add,
+            pool_remove,
+            pool_config,
+            pool_account,
+            pool_rotate,
             night_get,
             night_set,
             ai_get,
@@ -3195,6 +3445,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(15));
                 remind_due(&app_remind);
                 repeat_due(&app_remind);
+                pool_tick(&app_remind);
             });
             // the memory guard and the patrol of sleeping accounts, every 5 seconds; the patrol creates
             // webviews, so not on the main thread
