@@ -1335,6 +1335,10 @@ async function openOverlay(kind, a) {
     }
   } else if (kind === 'settings') {
     const s = state.settings;
+    // «Автоответ в нерабочее время» (night.rs): its own settings, saved with the sheet
+    const nv = await invoke('night_get').catch(() => null);
+    const nc = (nv && nv.config) || { enabled: false, from: '19:00', to: '09:00', zone: 'kyiv', away_min: 10, text: '', accounts: [], texts: {} };
+    const nAccounts = new Set(nc.accounts || []);
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
@@ -1350,6 +1354,21 @@ async function openOverlay(kind, a) {
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
+      </div>
+      <div class="set-label">Работа с клиентами</div>
+      <div class="af-card set-card">
+        ${row(CLOCK_PATH, 's-night', nc.enabled, 'Автоответ в нерабочее время', 'Ночью на личное сообщение один раз уходит ваш готовый текст, если вас нет у компьютера. Как в Hivo Max и Hivo WA')}
+        <div class="night-box" id="s-night-box">
+          <div class="night-times"><label>С <input type="time" id="s-night-from" value="${esc(nc.from)}"></label><label>до <input type="time" id="s-night-to" value="${esc(nc.to)}"></label>
+            <div class="seg" id="s-night-zone" role="radiogroup" aria-label="Часовой пояс">${[['kyiv', 'Киев'], ['moscow', 'Москва']].map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === nc.zone ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
+          <div class="night-sub">Если вас нет у компьютера</div>
+          <div class="seg" id="s-night-away" role="radiogroup" aria-label="Если вас нет у компьютера">${((nv && nv.away) || [0, 5, 10, 15, 30, 60]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === nc.away_min ? 'on' : ''}">${v ? v + '\u00a0мин' : 'Всегда'}</button>`).join('')}<span class="seg-pill"></span></div>
+          <div class="night-sub">Текст ответа <small>{с} и {до} заменятся на время</small></div>
+          <textarea id="s-night-text" maxlength="1000" rows="3">${esc(nc.text || '')}</textarea>
+          <div class="night-sub">В каких аккаунтах</div>
+          <div class="chips" id="s-night-acc">${state.accounts.map((x) => `<button type="button" class="chip${nAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${nAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
+          <div class="pace-sum" id="s-night-sum"></div>
+        </div>
       </div>
       <div class="set-label">Память</div>
       <div class="af-card set-card">
@@ -1408,19 +1427,48 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer"><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view'), $('#s-pace')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
         btn.onclick = () => {
           seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill();
           if (seg.id === 's-pace') syncPace();
+          if (seg.id.startsWith('s-night')) syncNight();
           if (seg.id === 's-view') { $('#s-view-hint').textContent = VIEWS.find(([v]) => v === btn.dataset.v)[2]; syncFind(); }
         };
       });
       segSync(); segArrows(seg);
       requestAnimationFrame(movePill);
     });
+    // «Автоответ в нерабочее время»: its details open with the switch; on first use every account is in
+    const syncNight = () => {
+      const on = $('#s-night').checked;
+      $('#s-night-box').classList.toggle('open', on);
+      const n = $('#s-night-acc').querySelectorAll('.chip.on').length;
+      const away = Number(($('#s-night-away .on') || {}).dataset?.v ?? 10);
+      $('#s-night-sum').innerHTML = !n ? 'Выберите аккаунты, в которых отвечать.'
+        : `С <b>${esc($('#s-night-from').value || '19:00')}</b> до <b>${esc($('#s-night-to').value || '09:00')}</b> в ${n} ${n === 1 ? 'аккаунте' : 'аккаунтах'}${away ? `, когда Hivo Space не открыт перед вами ${away}\u00a0мин` : ''}. Один ответ в чат за ночь, только в личных чатах, только пока Hivo Space запущен.`;
+    };
+    $('#s-night').addEventListener('change', () => {
+      if ($('#s-night').checked && !$('#s-night-acc .chip.on')) $('#s-night-acc').querySelectorAll('.chip').forEach((c) => { c.classList.add('on'); c.setAttribute('aria-pressed', 'true'); });
+      syncNight();
+      if ($('#s-night').checked) requestAnimationFrame(() => ['#s-night-zone', '#s-night-away'].forEach((q) => segPill($(q))));
+    });
+    $('#s-night-acc').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { c.classList.toggle('on'); c.setAttribute('aria-pressed', String(c.classList.contains('on'))); syncNight(); }; });
+    ['#s-night-from', '#s-night-to'].forEach((q) => $(q).addEventListener('input', syncNight));
+    syncNight();
+    const formNight = () => ({
+      ...nc,
+      enabled: $('#s-night').checked,
+      from: $('#s-night-from').value || '19:00',
+      to: $('#s-night-to').value || '09:00',
+      zone: ($('#s-night-zone .on') || {}).dataset?.v || 'kyiv',
+      away_min: Number(($('#s-night-away .on') || {}).dataset?.v ?? 10),
+      text: $('#s-night-text').value,
+      accounts: [...$('#s-night-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
+    });
+    let nightSaved = JSON.stringify(formNight());
     // the list view has its own search field over the accounts: the search button is not shown there
     const syncFind = () => {
       const list = ($('#s-view .on') || {}).dataset?.v === 'list';
@@ -1524,6 +1572,11 @@ async function openOverlay(kind, a) {
     const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
       .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
+      const night = formNight();
+      if (JSON.stringify(night) !== nightSaved) {
+        try { await invoke('night_set', { config: night }); } catch (e) { alertErr(e); return false; }
+        nightSaved = JSON.stringify(night);
+      }
       const settings = formSettings();
       if (!dirty(settings)) return true;
       try { await invoke('set_settings', { settings }); } catch (e) { alertErr(e); return false; }

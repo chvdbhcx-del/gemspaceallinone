@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-night-set"
+description = "Enables the night_set command without any pre-configured scope."
+commands.allow = ["night_set"]
+
+[[permission]]
+identifier = "deny-night-set"
+description = "Denies the night_set command without any pre-configured scope."
+commands.deny = ["night_set"]

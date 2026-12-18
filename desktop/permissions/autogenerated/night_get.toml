@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-night-get"
+description = "Enables the night_get command without any pre-configured scope."
+commands.allow = ["night_get"]
+
+[[permission]]
+identifier = "deny-night-get"
+description = "Denies the night_get command without any pre-configured scope."
+commands.deny = ["night_get"]
