@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repeat-get"
+description = "Enables the repeat_get command without any pre-configured scope."
+commands.allow = ["repeat_get"]
+
+[[permission]]
+identifier = "deny-repeat-get"
+description = "Denies the repeat_get command without any pre-configured scope."
+commands.deny = ["repeat_get"]

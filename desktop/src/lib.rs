@@ -5,6 +5,9 @@
 mod crm;
 mod feed;
 mod night;
+mod ai;
+mod aireply;
+mod repeat;
 mod relay;
 mod store;
 mod update;
@@ -174,6 +177,8 @@ pub(crate) struct Live {
     /// when someone last worked in Hivo Space (window in front, keyboard or mouse used), for «Автоответ в
     /// нерабочее время»; None until the first check after the start
     present: Option<std::time::Instant>,
+    /// what «ИИ-ответы» has seen of each chat in this run
+    ai_hist: aireply::History,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -693,7 +698,10 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             if off {
                 return PermissionResponse::Deny;
             }
+            let no_calls = app_perm.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id_perm && a.no_calls);
             match kind {
+                // «Микрофон и камера» switched off for this account (right-click menu): no calls from it
+                PermissionKind::Microphone | PermissionKind::Camera if no_calls => PermissionResponse::Deny,
                 // calls; notifications as in a browser where they were allowed (Gem Space's sign-in may
                 // ask for them). Once signed in, inject.js reroutes the page's notifications to Hivo Space.
                 PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::Notifications => PermissionResponse::Allow,
@@ -1349,6 +1357,24 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
     Ok(id)
 }
 
+/// «Микрофон и камера» of one account on or off (right-click menu of its tile): off, its page gets neither.
+#[tauri::command]
+async fn set_calls(app: AppHandle, id: String, on: bool) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let a = store.accounts.iter_mut().find(|a| a.id == id).ok_or("нет такого аккаунта")?;
+        a.no_calls = !on;
+    }
+    save(&app);
+    publish(&app);
+    // the page asked already: a reload makes it ask again
+    if let Some(wv) = app.get_webview(&label_of(&id)) {
+        let _ = wv.eval("location.reload()");
+    }
+    Ok(())
+}
+
 /// «Только личные сообщения» on or off for one account, or for all of them (`id` none): their red dot, count
 /// and notifications then count personal chats only.
 #[tauri::command]
@@ -1474,6 +1500,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.meta.forget_account(&id);
         store.sent.remove(&id);
         store.sent_at.remove(&id);
+        store.repeat_book.forget_account(&id);
         let mut live = st.live.lock().unwrap();
         live.unread.remove(&id);
         live.personal.remove(&id);
@@ -1590,7 +1617,16 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 /// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
-    send_text(app, account, name, text, true).await
+    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), true).await?;
+    // «Авто-повтор»: the chat now waits for an answer
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let c = store.repeat.clone();
+        store.repeat_book.sent_by_us(&c, &account, &name, text.trim(), feed::now_ms());
+    }
+    save(&app);
+    Ok(n)
 }
 
 /// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
@@ -2180,6 +2216,20 @@ fn chrono_day() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Minutes since midnight by the computer's clock (UTC elsewhere, for tests).
+#[cfg(windows)]
+fn local_minute() -> u32 {
+    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+    let mut t = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut t) };
+    u32::from(t.wHour) * 60 + u32::from(t.wMinute)
+}
+
+#[cfg(not(windows))]
+fn local_minute() -> u32 {
+    ((feed::now_ms() / 60_000) % 1440) as u32
+}
+
 #[cfg(windows)]
 fn local_date() -> (i64, i64, i64) {
     use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
@@ -2396,7 +2446,20 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if !added {
         return;
     }
-    night_reply(&app, &id, &title, kind.as_deref().unwrap_or(""));
+    // «Авто-повтор»: the client answered
+    let answered = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let before = store.repeat_book.waiting.len();
+        store.repeat_book.answered(&id, &title);
+        store.repeat_book.waiting.len() != before
+    };
+    if answered {
+        save(&app);
+    }
+    if !night_reply(&app, &id, &title, kind.as_deref().unwrap_or("")) {
+        ai_reply(&app, &id, &title, &body, kind.as_deref().unwrap_or(""));
+    }
     let focused = main_window(&app).and_then(|w| w.is_focused().ok()).unwrap_or(false);
     if active.as_deref() != Some(id.as_str()) {
         app.state::<AppState>().live.lock().unwrap().attention.insert(id.clone());
@@ -2457,17 +2520,20 @@ fn away(app: &AppHandle, away_min: u32) -> bool {
 
 /// A new message came to a chat of an account (acc_notify): at night, with the manager away, the ready text
 /// goes to that chat once per night, in the background (never by showing the account).
-fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) {
+fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     let config = app.state::<AppState>().store.lock().unwrap().night.clone();
     if !config.enabled {
-        return;
+        return false;
     }
     let is_away = away(app, config.away_min);
     let utc = feed::now_ms() / 1000;
     let night = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
-        let Some(night) = night::decide(&config, account, chat, kind, is_away, utc, &store.night_done) else { return };
+        let Some(night) = night::decide(&config, account, chat, kind, is_away, utc, &store.night_done) else {
+            // the night text went to this chat already: the AI stays quiet in these hours too
+            return config.enabled && kind == "p2p" && config.accounts.contains(account) && config.key_at(utc).is_some();
+        };
         night::remember(&mut store.night_done, account, chat, night);
         night
     };
@@ -2489,6 +2555,135 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) {
             }
         }
     });
+    true
+}
+
+// ---------- «ИИ-ответы» (aireply.rs, ai.rs) ----------
+
+/// A new message came to a chat (acc_notify): the AI answers it after a short pause, unless more messages
+/// come meanwhile (then it answers them together).
+fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) {
+    let (config, has_key) = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        (store.ai.clone(), !store.ai_key.is_empty())
+    };
+    if !config.enabled || chat.trim().is_empty() || body.trim().is_empty() {
+        return;
+    }
+    let key = night::chat_key(account, chat);
+    let quiet = app.state::<AppState>().store.lock().unwrap().ai_book.quiet(&key, feed::now_ms());
+    let is_away = away(app, config.away_min);
+    if aireply::skip(&config, has_key, account, kind, is_away, quiet).is_some() {
+        return;
+    }
+    let turn = {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        live.ai_hist.add(&key, false, body);
+        live.ai_hist.bump(&key)
+    };
+    let (app, account, chat) = (app.clone(), account.to_string(), chat.to_string());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(u64::from(config.pause_s))).await;
+        let (history, newest) = {
+            let st = app.state::<AppState>();
+            let live = st.live.lock().unwrap();
+            (live.ai_hist.of(&key), live.ai_hist.turn.get(&key).copied() == Some(turn))
+        };
+        if !newest {
+            return; // a later message of this chat answers them all
+        }
+        let api_key = app.state::<AppState>().store.lock().unwrap().ai_key.clone();
+        let c = config.clone();
+        let asked = tauri::async_runtime::spawn_blocking(move || {
+            let t = ai::Target { provider: c.provider, base_url: &c.base_url, model: &c.model, key: &api_key };
+            ai::ask(&t, &c.persona, &c.knowledge, &history, None)
+        })
+        .await;
+        let reply = match asked {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                // what failed, never the key or the chat's text
+                diag(&app, &account, &format!("ИИ: {}", ai::explain(e)));
+                return;
+            }
+            Err(_) => return,
+        };
+        let (text, handoff) = if reply.handoff || reply.reply.trim().is_empty() {
+            (config.handoff_text.clone(), true)
+        } else {
+            (reply.reply.trim().to_string(), false)
+        };
+        {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            // still the newest message, and the limit allows it
+            if st.live.lock().unwrap().ai_hist.turn.get(&key).copied() != Some(turn) {
+                return;
+            }
+            if !store.ai_book.take(&account, &chrono_day(), config.daily_limit) {
+                return;
+            }
+            if handoff {
+                store.ai_book.hand_off(&key, feed::now_ms());
+            }
+        }
+        save(&app);
+        if send_text(app.clone(), account.clone(), chat.clone(), text.clone(), false).await.is_ok() {
+            app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text);
+        }
+    });
+}
+
+#[derive(Serialize)]
+struct AiView {
+    config: aireply::Config,
+    has_key: bool,
+    providers: Vec<ai::ProviderInfo>,
+    pauses: Vec<u32>,
+    away: Vec<u32>,
+}
+
+#[tauri::command]
+async fn ai_get(app: AppHandle) -> AiView {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    AiView {
+        config: store.ai.clone(),
+        has_key: !store.ai_key.is_empty(),
+        providers: ai::catalog(),
+        pauses: aireply::PAUSES.to_vec(),
+        away: aireply::AWAY.to_vec(),
+    }
+}
+
+/// Saves the settings; `key` = None keeps the saved key, "" removes it.
+#[tauri::command]
+async fn ai_set(app: AppHandle, config: aireply::Config, key: Option<String>) -> Result<(), String> {
+    let mut config = config.clean()?;
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let known: HashSet<String> = store.accounts.iter().map(|a| a.id.clone()).collect();
+        config.accounts.retain(|a| known.contains(a));
+        if let Some(k) = key {
+            store.ai_key = k.trim().chars().take(400).collect();
+        }
+        store.ai = config;
+    }
+    save(&app);
+    Ok(())
+}
+
+/// The models the key may use (also checks the key); `key` = None uses the saved one.
+#[tauri::command]
+async fn ai_models(app: AppHandle, provider: ai::Provider, base_url: String, key: Option<String>) -> Result<Vec<ai::Model>, String> {
+    let key = key.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| app.state::<AppState>().store.lock().unwrap().ai_key.clone());
+    tauri::async_runtime::spawn_blocking(move || ai::list_models(provider, &base_url, key.trim(), None))
+        .await
+        .map_err(|_| "Не удалось".to_string())?
+        .map_err(ai::explain)
 }
 
 #[derive(Serialize)]
@@ -2522,6 +2717,108 @@ async fn night_set(app: AppHandle, config: night::Config) -> Result<(), String> 
     }
     save(&app);
     Ok(())
+}
+
+// ---------- «Авто-повтор» (repeat.rs) ----------
+
+/// The account's chat list came: a waiting chat whose last message is no longer ours (or that has unread
+/// messages) got an answer.
+fn repeat_seen(app: &AppHandle, account: &str) {
+    let changed = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let live = st.live.lock().unwrap();
+        let Some(rows) = live.chats.get(account) else { return };
+        let gone: Vec<String> = store
+            .repeat_book
+            .waiting
+            .values()
+            .filter(|t| t.account == account)
+            .filter(|t| rows.iter().any(|r| r.name == t.chat && (r.unread > 0 || (!r.preview.is_empty() && !repeat::still_ours(&r.preview, &t.text)))))
+            .map(|t| t.chat.clone())
+            .collect();
+        for chat in &gone {
+            store.repeat_book.answered(account, chat);
+        }
+        !gone.is_empty()
+    };
+    if changed {
+        save(app);
+    }
+}
+
+/// Every 15 seconds: one due repeat goes, in the background, if the chat list still shows our message last.
+fn repeat_due(app: &AppHandle) {
+    let pick = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let c = store.repeat.clone();
+        let due = store.repeat_book.due(&c, feed::now_ms(), local_minute());
+        let live = st.live.lock().unwrap();
+        let mut pick = None;
+        for (k, t) in due {
+            // the chat must be in the list the page showed, still with our message last; else it waits
+            let Some(row) = live.chats.get(&t.account).and_then(|rows| rows.iter().find(|r| r.name == t.chat)) else { continue };
+            if row.unread > 0 || !repeat::still_ours(&row.preview, &t.text) {
+                continue; // repeat_seen drops it
+            }
+            if live.waiters.values().any(|(a, _)| a == &t.account) {
+                continue; // the account sends something else now
+            }
+            if !store.repeat_book.take(&t.account, &chrono_day(), c.daily_limit) {
+                continue;
+            }
+            store.repeat_book.waiting.remove(&k);
+            store.repeat_book.done.insert(k);
+            pick = Some((t.account.clone(), t.chat.clone(), c.text_for(&t.text)));
+            break;
+        }
+        pick
+    };
+    let Some((account, chat, text)) = pick else { return };
+    save(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = send_text(app.clone(), account.clone(), chat, text, false).await {
+            diag(&app, &account, &format!("авто-повтор: {}", e.chars().take(120).collect::<String>()));
+        }
+    });
+}
+
+#[derive(Serialize)]
+struct RepeatView {
+    config: repeat::Config,
+    after: Vec<u32>,
+    /// chats waiting for their repeat, per account
+    waiting: BTreeMap<String, u32>,
+}
+
+#[tauri::command]
+async fn repeat_get(app: AppHandle) -> RepeatView {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    let mut waiting = BTreeMap::new();
+    for t in store.repeat_book.waiting.values() {
+        *waiting.entry(t.account.clone()).or_insert(0) += 1;
+    }
+    RepeatView { config: store.repeat.clone(), after: repeat::AFTER.to_vec(), waiting }
+}
+
+#[tauri::command]
+async fn repeat_set(app: AppHandle, config: repeat::Config) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let mut config = config.clean(&store.repeat, feed::now_ms());
+        let known: HashSet<String> = store.accounts.iter().map(|a| a.id.clone()).collect();
+        config.accounts.retain(|a| known.contains(a));
+        // switched off: nothing waits any more
+        if !config.enabled {
+            store.repeat_book.waiting.clear();
+        }
+        store.repeat = config;
+    }
+    save(&app);
 }
 
 /// The chat list an account's page shows (read only, see shared/chats.js).
@@ -2558,6 +2855,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
         };
         counted_new || rows_new || proxy_ok
     };
+    repeat_seen(&app, &id);
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
         diag(&app, &id, "shared browser: still signed in, the old folder is deleted");
@@ -2772,8 +3070,14 @@ pub fn run() {
             add_account,
             update_account,
             set_personal_only,
+            set_calls,
             night_get,
             night_set,
+            ai_get,
+            ai_set,
+            ai_models,
+            repeat_get,
+            repeat_set,
             check_proxy,
             remove_account,
             move_account,
@@ -2863,6 +3167,7 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
                 remind_due(&app_remind);
+                repeat_due(&app_remind);
             });
             // the memory guard and the patrol of sleeping accounts, every 5 seconds; the patrol creates
             // webviews, so not on the main thread

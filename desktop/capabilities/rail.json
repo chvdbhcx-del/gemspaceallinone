@@ -9,6 +9,7 @@
     "allow-add-account",
     "allow-update-account",
     "allow-set-personal-only",
+    "allow-set-calls",
     "allow-check-proxy",
     "allow-remove-account",
     "allow-move-account",
@@ -38,6 +39,11 @@
     "allow-hotkey",
     "allow-restart-app",
     "allow-night-get",
-    "allow-night-set"
+    "allow-night-set",
+    "allow-ai-get",
+    "allow-ai-set",
+    "allow-ai-models",
+    "allow-repeat-get",
+    "allow-repeat-set"
   ]
 }

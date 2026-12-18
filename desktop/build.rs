@@ -42,8 +42,14 @@ fn main() {
         "set_search",
         "rail_resize",
         "restart_app",
+        "set_calls",
         "night_get",
         "night_set",
+        "ai_get",
+        "ai_set",
+        "ai_models",
+        "repeat_get",
+        "repeat_set",
     ])))
     .expect("failed to run tauri-build");
 }

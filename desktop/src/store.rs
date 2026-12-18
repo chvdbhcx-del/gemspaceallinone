@@ -38,6 +38,9 @@ pub struct Account {
     /// channels are left out (right-click menu of its tile)
     #[serde(default)]
     pub personal_only: bool,
+    /// microphone and camera are not given to its page (calls off), right-click menu of its tile
+    #[serde(default)]
+    pub no_calls: bool,
 }
 
 /// A JPEG/PNG/WebP picture as a base64 data URL of at most `max` characters (nothing that could leave the
@@ -59,7 +62,7 @@ impl Account {
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false, no_calls: false }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
@@ -240,6 +243,13 @@ pub struct Store {
     pub night: crate::night::Config,
     /// the chats it answered, by night (night::remember)
     pub night_done: crate::night::Answered,
+    /// «ИИ-ответы» (aireply.rs); the key is kept apart, never in a backup
+    pub ai: crate::aireply::Config,
+    pub ai_key: String,
+    pub ai_book: crate::aireply::Book,
+    /// «Авто-повтор» of broadcast messages (repeat.rs)
+    pub repeat: crate::repeat::Config,
+    pub repeat_book: crate::repeat::Book,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -263,6 +273,11 @@ impl Default for Store {
             templates: Vec::new(),
             night: Default::default(),
             night_done: Default::default(),
+            ai: Default::default(),
+            ai_key: String::new(),
+            ai_book: Default::default(),
+            repeat: Default::default(),
+            repeat_book: Default::default(),
             load_failed: false,
         }
     }
@@ -624,6 +639,11 @@ pub struct Backup {
     /// «Автоответ в нерабочее время» (files from before it have none)
     #[serde(default)]
     pub night: Option<crate::night::Config>,
+    /// «ИИ-ответы» without the key
+    #[serde(default)]
+    pub ai: Option<crate::aireply::Config>,
+    #[serde(default)]
+    pub repeat: Option<crate::repeat::Config>,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
@@ -642,6 +662,8 @@ impl Store {
             meta: self.meta.clone(),
             templates: self.templates.clone(),
             night: Some(self.night.clone()),
+            ai: Some(self.ai.clone()),
+            repeat: Some(self.repeat.clone()),
         }
     }
 
@@ -669,6 +691,7 @@ impl Store {
                 }
                 mine.pinned = a.pinned;
                 mine.personal_only = a.personal_only;
+                mine.no_calls = a.no_calls;
                 updated += 1;
             } else {
                 let id = if safe_id(&a.id) && !self.pending_delete.contains(&a.id) { a.id.clone() } else { new_id() };
@@ -680,6 +703,7 @@ impl Store {
                 // browser instead of a browser of its own each (dozens of browsers until the next start)
                 account.shared = account.wants_shared();
                 account.personal_only = a.personal_only;
+                account.no_calls = a.no_calls;
                 self.accounts.push(account);
                 added += 1;
             }
@@ -695,6 +719,15 @@ impl Store {
             night.accounts = night.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
             night.texts = night.texts.into_iter().map(|(a, t)| (renamed.get(&a).cloned().unwrap_or(a), t)).collect();
             self.night = night;
+        }
+        if let Some(mut ai) = b.ai.and_then(|a| a.clean().ok()) {
+            ai.accounts = ai.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
+            self.ai = ai;
+        }
+        if let Some(rp) = b.repeat {
+            let mut rp = rp.clean(&self.repeat, crate::feed::now_ms());
+            rp.accounts = rp.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
+            self.repeat = rp;
         }
         let mut labels = self.labels.clone();
         for l in b.labels {

@@ -127,6 +127,50 @@ async function main() {
     assert.ok(c.accounts.length > 0, 'every account is in by default');
   });
 
+  await step('settings: «ИИ-ответы» with a key, every account by default', async () => {
+    await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'ai_get' ? Promise.resolve({ config: { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: 'Сейчас подключу специалиста', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] }, has_key: false, providers: [{ id: 'gemini', title: 'Google Gemini', keyless: false, own_base: false, base: '', default_model: 'gemini-2.5-flash', key_hint: 'Ключ Google AI Studio' }, { id: 'ollama', title: 'Ollama', keyless: true, own_base: true, base: 'http://localhost:11434/v1', default_model: 'llama3.2', key_hint: '' }], pauses: [2, 5, 10, 20, 30], away: [0, 2, 5, 10, 30] }) : null); });
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-ai', { state: 'attached' });
+    await p.locator('#s-ai').evaluate((el) => el.closest('label').click());
+    assert.ok(await p.locator('#s-ai-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+    assert.strictEqual(await p.inputValue('#s-ai-model'), 'gemini-2.5-flash');
+    assert.ok(await p.locator('#s-ai-base').isHidden(), 'no server address for Gemini');
+    await p.selectOption('#s-ai-provider', 'ollama');
+    assert.ok(await p.locator('#s-ai-key').isHidden(), 'Ollama needs no key');
+    await p.selectOption('#s-ai-provider', 'gemini');
+    await p.fill('#s-ai-key', 'AIza-test');
+    await p.fill('#s-ai-knowledge', 'Доставка по городу 300 ₽');
+    await p.locator('#s-ai').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
+    if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-ai.png') });
+    await p.click('#ov-close'); // settings save as they change; × keeps them
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const sets = await calls('ai_set');
+    assert.ok(sets.some((x) => x.key === 'AIza-test'), 'the key is saved');
+    const a = sets.pop();
+    assert.deepStrictEqual([a.config.enabled, a.config.provider, a.config.model, a.config.knowledge], [true, 'gemini', 'gemini-2.5-flash', 'Доставка по городу 300 ₽']);
+    assert.ok(a.config.accounts.length > 0, 'every account is in by default');
+    await p.evaluate(() => { window.__answer = null; });
+  });
+
+  await step('settings: «Авто-повтор рассылки» after 48 h with a reminder', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-rp', { state: 'attached' });
+    await p.locator('#s-rp').evaluate((el) => el.closest('label').click());
+    assert.ok(await p.locator('#s-rp-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+    assert.ok(await p.locator('#s-rp-text').isHidden(), 'the same message: no text to write');
+    await p.locator('#s-rp-after [data-v="48"]').evaluate((b) => b.click());
+    await p.locator('#s-rp-what [data-v="own"]').evaluate((b) => b.click());
+    assert.ok(await p.locator('#s-rp-text').isVisible(), 'a reminder: its text');
+    await p.fill('#s-rp-text', 'Напомню о скидке');
+    await p.locator('#s-rp').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
+    if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-repeat.png') });
+    await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const c = (await calls('repeat_set')).pop().config;
+    assert.deepStrictEqual([c.enabled, c.after_h, c.what, c.text, c.night], [true, 48, 'own', 'Напомню о скидке', true]);
+    assert.ok(c.accounts.length > 0, 'every account is in by default');
+  });
+
   await step('«Все чаты» opens with rows and closes', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');
