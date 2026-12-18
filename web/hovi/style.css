@@ -274,3 +274,14 @@ body.kb .rows { padding-bottom: 0; }
 .hintx.c { text-align: center; margin: 4px 8px 12px; }
 .pane > .hintx { margin: 0 4px 14px; }
 .badge.warn { background: #ffa726; }
+
+/* the family's welcome (as Hivo Space on Windows and Android, Hivo WA, Hivo Max, Hivogram): four feature cards */
+.welcome { overflow-y: auto; justify-content: safe center; }
+.welcome h1 { font-weight: 900; letter-spacing: -.01em; }
+.welcome img { box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.wfs { width: 100%; display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.wf { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 16px; background: var(--group); text-align: left; }
+.wf-ic { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--soft); color: var(--acc); }
+.wf-ic svg { width: 20px; height: 20px; fill: currentColor; }
+.wf b { display: block; font-size: 15px; font-weight: 800; }
+.wf small { display: block; font-size: 13px; color: var(--muted); }
