@@ -36,6 +36,8 @@
     "allow-check-update",
     "allow-install-update",
     "allow-hotkey",
-    "allow-restart-app"
+    "allow-restart-app",
+    "allow-night-get",
+    "allow-night-set"
   ]
 }

@@ -236,6 +236,10 @@ pub struct Store {
     pub meta: ChatMeta,
     /// quick-reply templates
     pub templates: Vec<Template>,
+    /// «Автоответ в нерабочее время» (night.rs)
+    pub night: crate::night::Config,
+    /// the chats it answered, by night (night::remember)
+    pub night_done: crate::night::Answered,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -257,6 +261,8 @@ impl Default for Store {
             sent_at: BTreeMap::new(),
             meta: ChatMeta { statuses: default_statuses(), ..Default::default() },
             templates: Vec::new(),
+            night: Default::default(),
+            night_done: Default::default(),
             load_failed: false,
         }
     }
@@ -615,6 +621,9 @@ pub struct Backup {
     pub meta: ChatMeta,
     #[serde(default)]
     pub templates: Vec<Template>,
+    /// «Автоответ в нерабочее время» (files from before it have none)
+    #[serde(default)]
+    pub night: Option<crate::night::Config>,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
@@ -632,6 +641,7 @@ impl Store {
             chat_labels: self.chat_labels.clone(),
             meta: self.meta.clone(),
             templates: self.templates.clone(),
+            night: Some(self.night.clone()),
         }
     }
 
@@ -679,6 +689,12 @@ impl Store {
                 self.settings = s;
                 self.settings.clamp();
             }
+        }
+        if let Some(mut night) = b.night.and_then(|n| n.clean().ok()) {
+            // accounts by the ids they have here
+            night.accounts = night.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
+            night.texts = night.texts.into_iter().map(|(a, t)| (renamed.get(&a).cloned().unwrap_or(a), t)).collect();
+            self.night = night;
         }
         let mut labels = self.labels.clone();
         for l in b.labels {

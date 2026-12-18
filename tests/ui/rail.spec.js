@@ -109,6 +109,24 @@ async function main() {
     assert.deepStrictEqual([s.patrol, s.patrol_pace, s.patrol_every, s.patrol_slots, s.patrol_visit], [true, 'custom', 5, 2, 30]);
   });
 
+  await step('settings: «Автоответ в нерабочее время» on for every account', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-night', { state: 'attached' });
+    assert.ok(!(await p.locator('#s-night-box').evaluate((b) => b.classList.contains('open'))), 'closed while off');
+    await p.locator('#s-night').evaluate((el) => el.closest('label').click());
+    assert.ok(await p.locator('#s-night-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+    await p.locator('#s-night-away [data-v="30"]').evaluate((b) => b.click());
+    await p.fill('#s-night-text', 'Добрый вечер! Ответим после {до}.');
+    assert.match(await p.textContent('#s-night-sum'), /19:00/);
+    await p.locator('#s-night').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
+    if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-night.png') });
+    await p.click('#f-ok');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const c = (await calls('night_set')).pop().config;
+    assert.deepStrictEqual([c.enabled, c.away_min, c.from, c.to, c.zone, c.text], [true, 30, '19:00', '09:00', 'kyiv', 'Добрый вечер! Ответим после {до}.']);
+    assert.ok(c.accounts.length > 0, 'every account is in by default');
+  });
+
   await step('«Все чаты» opens with rows and closes', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');

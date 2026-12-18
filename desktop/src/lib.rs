@@ -4,6 +4,7 @@
 
 mod crm;
 mod feed;
+mod night;
 mod relay;
 mod store;
 mod update;
@@ -170,6 +171,9 @@ pub(crate) struct Live {
     /// accounts whose proxy does not get through to Gem Space, and why: Gem Space then shows its sign-in page
     /// (or a black page) although the account did not sign out. Until the page shows chats or the proxy changes.
     proxy_dead: HashMap<String, String>,
+    /// when someone last worked in Hivo Space (window in front, keyboard or mouse used), for «Автоответ в
+    /// нерабочее время»; None until the first check after the start
+    present: Option<std::time::Instant>,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -1586,6 +1590,12 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 /// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
+    send_text(app, account, name, text, true).await
+}
+
+/// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
+/// send in the background (a broadcast the user started may, «Автоответ в нерабочее время» never does).
+async fn send_text(app: AppHandle, account: String, name: String, text: String, visible: bool) -> Result<u32, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err("Пустой текст".into());
@@ -1627,6 +1637,9 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     ));
     // the page waits up to 15 s for the chat in its stores, then Gem Space confirms within 45 s
     let mut answer = tokio::time::timeout(std::time::Duration::from_secs(65), rx).await;
+    if !visible && matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_NOBG")) {
+        return Err("Страница не может отправить в фоне".into());
+    }
     if matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_NOBG")) {
         // the visible way: the account must be on screen, so not behind the rail's own windows
         let covered = {
@@ -2383,6 +2396,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if !added {
         return;
     }
+    night_reply(&app, &id, &title, kind.as_deref().unwrap_or(""));
     let focused = main_window(&app).and_then(|w| w.is_focused().ok()).unwrap_or(false);
     if active.as_deref() != Some(id.as_str()) {
         app.state::<AppState>().live.lock().unwrap().attention.insert(id.clone());
@@ -2403,6 +2417,111 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
             let _ = w.request_user_attention(Some(UserAttentionType::Informational));
         }
     }
+}
+
+// ---------- «Автоответ в нерабочее время» (night.rs) ----------
+
+/// Someone works in Hivo Space right now (see night::present_now).
+#[cfg(windows)]
+fn present_now(app: &AppHandle) -> bool {
+    main_window(app).and_then(|w| w.hwnd().ok()).is_some_and(|h| night::present_now(h.0 as isize))
+}
+
+#[cfg(not(windows))]
+fn present_now(app: &AppHandle) -> bool {
+    main_window(app).and_then(|w| w.is_focused().ok()).unwrap_or(false)
+}
+
+/// Notes the moment someone works in Hivo Space (every 5 s, with the patrol).
+fn mark_present(app: &AppHandle) {
+    let here = present_now(app);
+    let st = app.state::<AppState>();
+    let mut live = st.live.lock().unwrap();
+    if here || live.present.is_none() {
+        live.present = Some(std::time::Instant::now());
+    }
+}
+
+/// Nobody worked in Hivo Space for `away_min` minutes (0 = always).
+fn away(app: &AppHandle, away_min: u32) -> bool {
+    if away_min == 0 {
+        return true;
+    }
+    if present_now(app) {
+        return false;
+    }
+    let st = app.state::<AppState>();
+    let live = st.live.lock().unwrap();
+    live.present.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(u64::from(away_min) * 60))
+}
+
+/// A new message came to a chat of an account (acc_notify): at night, with the manager away, the ready text
+/// goes to that chat once per night, in the background (never by showing the account).
+fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) {
+    let config = app.state::<AppState>().store.lock().unwrap().night.clone();
+    if !config.enabled {
+        return;
+    }
+    let is_away = away(app, config.away_min);
+    let utc = feed::now_ms() / 1000;
+    let night = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let Some(night) = night::decide(&config, account, chat, kind, is_away, utc, &store.night_done) else { return };
+        night::remember(&mut store.night_done, account, chat, night);
+        night
+    };
+    save(app);
+    let (app, account, chat, text) = (app.clone(), account.to_string(), chat.to_string(), config.text_for(account));
+    tauri::async_runtime::spawn(async move {
+        // a short pause, as a person would take
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        if let Err(e) = send_text(app.clone(), account.clone(), chat.clone(), text, false).await {
+            // it did not go out (busy, limit, no such chat): the next message of this night may try again; a
+            // message that may still have gone out stays answered
+            if !e.starts_with("TIMEOUT") && !e.starts_with("GONE") && e != "Страница не ответила" {
+                let key = night::chat_key(&account, &chat);
+                let st = app.state::<AppState>();
+                let mut store = st.store.lock().unwrap();
+                if store.night_done.get(&key) == Some(&night) {
+                    store.night_done.remove(&key);
+                }
+            }
+        }
+    });
+}
+
+#[derive(Serialize)]
+struct NightView {
+    config: night::Config,
+    away: Vec<u32>,
+    /// minutes since someone last worked in Hivo Space
+    away_for: u64,
+    /// whether the after-hours window is on now
+    now_in: bool,
+}
+
+#[tauri::command]
+async fn night_get(app: AppHandle) -> NightView {
+    let config = app.state::<AppState>().store.lock().unwrap().night.clone();
+    let now_in = config.key_at(feed::now_ms() / 1000).is_some();
+    let away_for = app.state::<AppState>().live.lock().unwrap().present.map_or(0, |t| t.elapsed().as_secs() / 60);
+    NightView { config, away: night::AWAY.to_vec(), away_for, now_in }
+}
+
+#[tauri::command]
+async fn night_set(app: AppHandle, config: night::Config) -> Result<(), String> {
+    let mut config = config.clean()?;
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let known: HashSet<String> = store.accounts.iter().map(|a| a.id.clone()).collect();
+        config.accounts.retain(|a| known.contains(a));
+        config.texts.retain(|a, _| known.contains(a));
+        store.night = config;
+    }
+    save(&app);
+    Ok(())
 }
 
 /// The chat list an account's page shows (read only, see shared/chats.js).
@@ -2653,6 +2772,8 @@ pub fn run() {
             add_account,
             update_account,
             set_personal_only,
+            night_get,
+            night_set,
             check_proxy,
             remove_account,
             move_account,
@@ -2750,6 +2871,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 memory_guard(&app_patrol);
                 patrol(&app_patrol);
+                mark_present(&app_patrol);
             });
 
             let window = WindowBuilder::new(app, MAIN)
