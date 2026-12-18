@@ -130,8 +130,14 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   transition: color var(--fast) ease, border-color var(--fast) ease, transform var(--fast) var(--ease), background var(--fast) ease; }
 .tool:hover { color: var(--fg); border-color: var(--muted); background: var(--hover); }
 .tool:active { transform: scale(.92); }
-#add svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#gear { border-style: solid; margin-bottom: 4px; }
+#add svg, #gear svg { width: 22px; height: 22px; fill: currentColor; }
+/* Hivo family: every rail button is signed, as in Hivogram, Hivo WA and Hivo Max */
+.tool { position: relative; }
+body:not([data-view="list"]) #add::after, body:not([data-view="list"]) #gear::after { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%);
+  font: 600 10.5px/1.2 var(--font); letter-spacing: -.01em; color: var(--muted); white-space: nowrap; pointer-events: none; }
+body:not([data-view="list"]) #add::after { content: "Добавить"; }
+body:not([data-view="list"]) #gear::after { content: "Настройки"; }
+#gear { border-style: solid; margin-bottom: 18px; }
 /* a newer version is out: a filled accent button over the gear */
 .tool.upd { border: 0; background: var(--accent); color: #fff; margin-bottom: 8px; position: relative; animation: pop 420ms var(--ease) both; }
 .tool.upd:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
@@ -149,7 +155,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 /* the feed button sits on top of the rail, shaped like an account tile */
 .feed-tile { animation: none; }
 .feed-tile .ava { background: var(--card); color: var(--muted); border: 1px solid var(--line); transition: color var(--fast) ease, border-radius var(--mid) var(--ease), transform var(--mid) var(--ease); }
-.feed-tile .ava svg { width: 20px; height: 20px; fill: currentColor; }
+.feed-tile .ava svg { width: 24px; height: 24px; fill: currentColor; }
 .feed-tile:hover .ava, .feed-tile.active .ava { color: var(--accent); }
 .sep { width: 36px; height: 1px; background: var(--line); margin: 4px 0; flex: none; }
 
@@ -611,7 +617,7 @@ input[type=datetime-local] { width: 100%; padding: 12px 14px; border-radius: 12p
 
 /* ---------- account search and the three rail views (settings: Вид панели аккаунтов) ---------- */
 mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
-.find-tile .ava svg { width: 19px; height: 19px; }
+.find-tile .ava svg { width: 22px; height: 22px; }
 #acc-find, #acc-none, #tiles .sec { display: none; }
 .tile.filtered, #tiles .sec.filtered { display: none !important; }
 /* drag to reorder in a list that scrolls: the held tile stays above the rest */
@@ -847,3 +853,21 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .night-box textarea:focus, .night-times input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .night-times .seg { min-width: 180px; }
 .night-times .seg button { flex: 1; padding: 0 12px; }
+
+/* Hivo family settings: section titles in sentence case and grey line-weight icons without tinted tiles,
+   as Hivogram's and Hivo WA's settings rows (the brand red stays on switches and buttons) */
+.set-label { font-size: 15px; font-weight: 700; color: var(--fg); letter-spacing: 0; text-transform: none; margin: 14px 4px 2px; }
+.set-card .af-ic { width: 24px; height: 36px; border-radius: 0; background: none; color: var(--muted); }
+.set-card .af-ic svg { width: 22px; height: 22px; }
+/* the settings' section list (Hivo family layout, as Hivogram's settings) */
+#set-nav { display: none; }
+@media (min-width: 1100px) {
+  #set-nav:not([hidden]) { display: flex; flex-direction: column; gap: 2px; position: fixed; top: 0; bottom: 0; left: 0; width: 260px; z-index: 2;
+    padding: 24px 12px; overflow-y: auto; background: var(--rail); box-shadow: inset -1px 0 var(--line); }
+  #set-nav button { text-align: left; padding: 11px 14px; border: 0; border-radius: 12px; background: none; color: var(--fg); font: 600 14px/1.25 var(--font);
+    cursor: pointer; transition: background var(--fast) var(--ease); }
+  #set-nav button:hover { background: var(--hover); }
+  #set-nav button.on { background: var(--accent-soft); }
+  #set-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #set-nav:not([hidden]) ~ #ov-body, #overlay:has(#set-nav:not([hidden])) { padding-left: 260px; }
+}
