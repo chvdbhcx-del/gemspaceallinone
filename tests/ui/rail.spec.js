@@ -123,6 +123,27 @@ async function main() {
     assert.deepStrictEqual(c, { enabled: true, rules: [{ id: 'unread', on: true }, { id: 'status', on: true }, { id: 'done', on: true }, { id: 'labels', on: false }] });
   });
 
+  await step('settings: «Пул VPN» takes a pasted proxy list and the change interval', async () => {
+    await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'pool_add' ? Promise.resolve({ added: 2, same: 0, errors: [] }) : cmd === 'pool_config' ? Promise.resolve(null) : null); });
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-pool', { state: 'attached' });
+    assert.match(await p.textContent('#s-pool-list'), /Выходов пока нет/);
+    assert.ok(await p.locator('#s-pool-paste-box').evaluate((b) => b.hidden), 'paste box closed');
+    await p.locator('#s-pool-paste').evaluate((b) => b.click());
+    await p.fill('#s-pool-text', 'socks5://u:p@1.2.3.4:1080 DE\n5.6.7.8:1080:u:p NL');
+    await p.locator('#s-pool-text-add').evaluate((b) => b.click());
+    await p.waitForFunction(() => document.querySelector('#s-pool-paste-box').hidden);
+    await p.locator('#s-pool-days [data-v="14"]').evaluate((b) => b.click());
+    await p.waitForTimeout(50);
+    await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    await p.evaluate(() => { window.__answer = null; });
+    const add = (await calls('pool_add')).pop();
+    assert.deepStrictEqual(add, { files: [], list: 'socks5://u:p@1.2.3.4:1080 DE\n5.6.7.8:1080:u:p NL' });
+    const cfg = (await calls('pool_config')).pop();
+    assert.deepStrictEqual(cfg, { everyDays: 14, sameCountry: true });
+  });
+
   await step('settings: «Автоответ в нерабочее время» on for every account', async () => {
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) #s-night', { state: 'attached' });
