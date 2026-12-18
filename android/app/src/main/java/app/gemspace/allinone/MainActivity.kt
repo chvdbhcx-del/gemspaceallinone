@@ -253,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         shownConfig = configKey(resources.configuration)
         updateKeepAlive()
         bcHandler.postDelayed(remindTick, 3_000)
+        bcHandler.postDelayed(repeatTick, 30_000)
         if (!demo) bcHandler.postDelayed(patrolTick, 20_000)
         openChatFrom(intent)
     }
@@ -311,16 +312,16 @@ class MainActivity : AppCompatActivity() {
 
     /** A new message in a chat of [account] (bridge "notify"): at night, with Hivo Space off the screen, the ready
      *  text goes to that chat once per night, in the background. */
-    private fun nightReply(account: String, chat: String, kind: String) {
+    private fun nightReply(account: String, chat: String, kind: String): Boolean {
         val c = store.night
-        if (!c.enabled || chat.isBlank()) return
+        if (!c.enabled || chat.isBlank()) return false
         val now = System.currentTimeMillis()
         val away = c.awayMin == 0 || (!resumed && pausedAt > 0 && now - pausedAt >= c.awayMin * 60_000L) || (!resumed && pausedAt == 0L)
         val localMin = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L)
         val key = "$account|$chat"
-        val night = nightDecide(c, kind, key, away, localMin, store.nightDone) ?: return
-        if (hourWait(sentAt[account].orEmpty(), now) > 0 || store.sentToday(account) >= store.settings.bcLimit) return
-        val wv = views[account] ?: return
+        val night = nightDecide(c, kind, key, away, localMin, store.nightDone) ?: return false
+        if (hourWait(sentAt[account].orEmpty(), now) > 0 || store.sentToday(account) >= store.settings.bcLimit) return false
+        val wv = views[account] ?: return false
         store.nightDone.entries.removeAll { it.value < night - 1 }
         store.nightDone[key] = night
         store.save()
@@ -335,11 +336,139 @@ class MainActivity : AppCompatActivity() {
         }, 4_000)
         // no answer: it may still have gone out, the chat stays answered for this night
         bcHandler.postDelayed({ nightTokens.remove(token) }, 70_000)
+        return true
     }
 
     /** The page's answer for an after-hours text; false when [token] is not one. */
     private fun nightResult(token: String, ok: Boolean): Boolean {
         val account = nightTokens.remove(token) ?: return false
+        if (ok) countSent(account)
+        return true
+    }
+
+    /** Away from Hivo Space for [min] minutes (0 = always). */
+    private fun awayFor(min: Int): Boolean {
+        if (min == 0) return true
+        if (resumed) return false
+        return pausedAt == 0L || System.currentTimeMillis() - pausedAt >= min * 60_000L
+    }
+
+    /** Sends [text] to [chat] of [account] in the background; the page answers with "sent" for [token]. */
+    private fun sendBg(account: String, chat: String, text: String, token: String): Boolean {
+        val wv = views[account] ?: return false
+        val q = { v: String -> JSONObject.quote(v) }
+        wv.evaluateJavascript(
+            "if (window.__hoviSendBg) window.__hoviSendBg(${q(chat)}, ${q(text)}, ${q(token)}); " +
+                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'E_NOBG' });", null)
+        return true
+    }
+
+    // ---------- «ИИ-ответы» (AiReply.kt, Ai.kt, AiNet.kt) ----------
+
+    /** each chat's recent messages, "<account>|<chat>" → oldest first (only while the app runs) */
+    private val aiHistory = HashMap<String, MutableList<Ai.ChatMsg>>()
+    /** the newest message of each chat: a reply is only sent for it */
+    private val aiTurn = HashMap<String, Int>()
+    /** tokens of the AI's texts in flight → (account, chat, text) */
+    private val aiTokens = HashMap<String, Triple<String, String, String>>()
+    private val aiPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun aiKeyPlain(): String = store.aiKey.takeIf { it.isNotEmpty() }?.let { Secret.open(it) } ?: ""
+
+    /** A new message (bridge "notify") the after-hours text did not take: the AI answers it after a short pause. */
+    private fun aiReply(account: String, chat: String, kind: String, body: String) {
+        val c = store.ai
+        if (!c.enabled || chat.isBlank() || body.isBlank()) return
+        val key = "$account|$chat"
+        val now = System.currentTimeMillis()
+        val skip = aiSkip(c, kind, awayFor(c.awayMin), store.aiKey.isNotEmpty(), store.aiHandoff[key], now)
+        if (skip != null) return
+        aiRemember(aiHistory.getOrPut(key) { mutableListOf() }, Ai.ChatMsg(false, body))
+        val turn = (aiTurn[key] ?: 0) + 1
+        aiTurn[key] = turn
+        bcHandler.postDelayed({ aiAsk(account, chat, key, turn) }, AI_PAUSE_MS)
+    }
+
+    private fun aiAsk(account: String, chat: String, key: String, turn: Int) {
+        if (isDestroyed || aiTurn[key] != turn) return
+        val c = store.ai
+        val provider = Ai.Provider.of(c.provider) ?: return
+        if (hourWait(sentAt[account].orEmpty(), System.currentTimeMillis()) > 0 || store.sentToday(account) >= store.settings.bcLimit) return
+        val history = aiHistory[key]?.toList() ?: return
+        val target = Ai.Target(provider, c.baseUrl, c.model, aiKeyPlain())
+        val persona = c.persona; val knowledge = c.knowledge
+        aiPool.execute {
+            val r = runCatching { AiNet.ask(target, persona, knowledge, history) }
+            bcHandler.post {
+                if (isDestroyed || aiTurn[key] != turn) return@post
+                val reply = r.getOrElse { e ->
+                    android.util.Log.w("HivoSpace", "AI: ${e.message}")
+                    return@post
+                }
+                val handoff = reply.handoff || reply.reply.isBlank()
+                val text = if (handoff) store.ai.handoffText.ifBlank { Ai.HANDOFF_TEXT } else reply.reply
+                if (handoff) {
+                    store.aiHandoff[key] = System.currentTimeMillis()
+                    store.save()
+                    store.find(account)?.let { a -> if (!demo) Notifier.reminder(this, a, chat, "ИИ передал диалог вам" + if (reply.reason.isNotBlank()) ": ${reply.reason}" else "") }
+                }
+                val token = "i" + store.newId()
+                aiTokens[token] = Triple(account, chat, text)
+                if (!sendBg(account, chat, text, token)) aiTokens.remove(token)
+                bcHandler.postDelayed({ aiTokens.remove(token) }, 70_000)
+            }
+        }
+    }
+
+    /** The page's answer for an AI text; false when [token] is not one. */
+    private fun aiResult(token: String, ok: Boolean): Boolean {
+        val (account, chat, text) = aiTokens.remove(token) ?: return false
+        if (ok) {
+            countSent(account)
+            aiRemember(aiHistory.getOrPut("$account|$chat") { mutableListOf() }, Ai.ChatMsg(true, text))
+        }
+        return true
+    }
+
+    // ---------- «Авто-повтор» (Repeat.kt) ----------
+
+    /** tokens of the repeats in flight → (account, chat) */
+    private val repeatTokens = HashMap<String, Pair<String, String>>()
+
+    /** Every minute: the broadcast messages nobody answered whose time came go once more, one per account a minute. */
+    private val repeatTick = object : Runnable {
+        override fun run() {
+            repeatCheck()
+            bcHandler.postDelayed(this, 60_000)
+        }
+    }
+
+    private fun repeatCheck() {
+        if (demo) return
+        val c = store.repeat
+        val now = System.currentTimeMillis()
+        val minute = Math.floorMod(Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L), 1440L).toInt()
+        val due = store.repeatBook.due(c, now, minute)
+        if (due.isEmpty()) return
+        val today = java.time.LocalDate.now().toString()
+        val busy = HashSet<String>()
+        for (t in due) {
+            if (t.account in busy || views[t.account] == null || bc != null) continue
+            if (store.find(t.account) == null) { store.repeatBook.finish(t.account, t.chat); continue }
+            if (hourWait(sentAt[t.account].orEmpty(), now) > 0 || store.sentToday(t.account) >= store.settings.bcLimit) continue
+            if (!store.repeatBook.take(t.account, today, c.dailyLimit)) continue
+            busy += t.account
+            store.repeatBook.finish(t.account, t.chat)
+            val token = "r" + store.newId()
+            repeatTokens[token] = t.account to t.chat
+            sendBg(t.account, t.chat, c.textFor(t.text), token)
+            bcHandler.postDelayed({ repeatTokens.remove(token) }, 70_000)
+        }
+        store.save()
+    }
+
+    private fun repeatResult(token: String, ok: Boolean): Boolean {
+        val (account, _) = repeatTokens.remove(token) ?: return false
         if (ok) countSent(account)
         return true
     }
@@ -380,6 +509,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         bcHandler.removeCallbacksAndMessages(null)
+        aiPool.shutdownNow()
         // answer what the pages still wait for while they exist
         pendingPermission?.deny()
         pendingPermission = null
@@ -2181,6 +2311,7 @@ class MainActivity : AppCompatActivity() {
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             countSent(account)
+            store.repeatBook.sentByUs(store.repeat, account, it.name, run.text, System.currentTimeMillis())
         } else if (skip || dup || gone) {
             it.status = "skip"; it.error = (if (dup) dupText(error) else error.removePrefix("GONE: ")).take(200)
             // it may have gone out before the page went away
@@ -2766,7 +2897,140 @@ class MainActivity : AppCompatActivity() {
             nc.text = nightText.text.toString().trim().ifEmpty { NIGHT_TEXT }
             store.save()
         }
-        listOf(fromF, toF, nightText).forEach { f -> f.setOnFocusChangeListener { _, has -> if (!has) saveNight() } }
+        listOf(fromF, toF, nightText).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveNight() } }
+
+        // «ИИ-ответы»
+        val ac = store.ai
+        val muted = ContextCompat.getColor(this, R.color.muted)
+        val fgc = ContextCompat.getColor(this, R.color.fg)
+        fun hintText(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, dp(2)) }
+        fun textField(v: String, hint: String, lines: Int = 1, max: Int = 1000) = styleField(EditText(this).apply {
+            setText(v); this.hint = hint
+            if (lines > 1) { minLines = lines; maxLines = lines + 4; gravity = Gravity.TOP or Gravity.START
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+            else isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+        })
+        val aiOn = sheet.toggle(cn, R.drawable.ic_bolt, "ИИ-ответы",
+            "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет. Как в Hivo WA и Hivo Max", ac.enabled)
+        val aiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
+        val provLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(8)) }
+        fun syncProv() { provLabel.text = "Сервис: ${Ai.Provider.of(ac.provider)?.title ?: "—"} (нажмите, чтобы изменить)" }
+        syncProv()
+        val baseF = textField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", max = 300)
+        fun syncBase() { baseF.visibility = if (Ai.Provider.of(ac.provider)?.ownBase == true) View.VISIBLE else View.GONE }
+        syncBase()
+        val keyF = textField("", "", max = 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён (вставьте новый, чтобы заменить)" else "Ключ API: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
+        syncKeyHint()
+        val modelF = textField(ac.model, "Модель, например gemini-flash-latest", max = 200)
+        val aiStatus = hintText("")
+        fun saveKey() {
+            val k = keyF.text.toString().trim()
+            if (k.isEmpty()) return
+            store.aiKey = runCatching { Secret.seal(k) }.getOrDefault("")
+            keyF.setText("")
+            // a pasted key tells which service it is from
+            Ai.detect(k).firstOrNull()?.let { if (it.id != ac.provider) { ac.provider = it.id; syncProv(); syncBase() } }
+            syncKeyHint()
+            store.save()
+        }
+        provLabel.setOnClickListener {
+            val list = Ai.Provider.entries
+            AlertDialog.Builder(this).setTitle("Сервис ИИ").setItems(list.map { it.title }.toTypedArray()) { _, i ->
+                ac.provider = list[i].id
+                if (ac.model.isBlank()) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
+                syncProv(); syncBase(); syncKeyHint(); store.save()
+            }.show()
+        }
+        val aiCheck = sheet.smallButton("Проверить ключ и выбрать модель") {
+            saveKey()
+            ac.baseUrl = baseF.text.toString().trim()
+            val provider = Ai.Provider.of(ac.provider) ?: return@smallButton
+            val key = aiKeyPlain(); val base = ac.baseUrl
+            aiStatus.text = "Проверяю…"
+            aiPool.execute {
+                val r = runCatching { AiNet.listModels(provider, base, key) }
+                bcHandler.post {
+                    if (isDestroyed) return@post
+                    r.onSuccess { models ->
+                        if (models.isEmpty()) { aiStatus.text = "Ключ подошёл, но список моделей пуст: впишите модель сами"; return@onSuccess }
+                        aiStatus.text = "Ключ подошёл, моделей: ${models.size}"
+                        val ids = models.map { m -> m.id + (if (m.recommended) " ★" else "") + (if (m.free) " · бесплатно" else "") }
+                        AlertDialog.Builder(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i ->
+                            ac.model = models[i].id; modelF.setText(ac.model); store.save()
+                        }.show()
+                    }.onFailure { e -> aiStatus.text = Ai.explain(e.message ?: "Ошибка") }
+                }
+            }
+        }
+        val personaF = textField(ac.persona, "Кто отвечает и каким тоном: «Анна, менеджер салона, на вы, коротко»", lines = 2, max = 4000)
+        val knowF = textField(ac.knowledge, "База знаний: услуги, цены, адрес, часы работы, частые вопросы", lines = 4, max = 20000)
+        val handF = textField(ac.handoffText, "Текст при передаче человеку", lines = 2)
+        val aiAway = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(0, dp(10), 0, dp(4)) }
+        fun syncAiAway() { aiAway.text = if (ac.awayMin == 0) "Отвечать всегда (нажмите, чтобы изменить)" else "Если Hivo Space не открыт ${ac.awayMin} мин (нажмите, чтобы изменить)" }
+        syncAiAway()
+        aiAway.setOnClickListener { ac.awayMin = AI_AWAY[(AI_AWAY.indexOf(ac.awayMin) + 1) % AI_AWAY.size]; store.save(); syncAiAway() }
+        aiBox.addView(provLabel); aiBox.addView(baseF); aiBox.addView(keyF)
+        aiBox.addView(modelF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        aiBox.addView(aiCheck, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        aiBox.addView(aiStatus)
+        aiBox.addView(hintText("Персона")); aiBox.addView(personaF)
+        aiBox.addView(hintText("База знаний")); aiBox.addView(knowF)
+        aiBox.addView(hintText("Когда ИИ не может помочь, он один раз пишет это, зовёт вас уведомлением и молчит в чате 12 часов")); aiBox.addView(handF)
+        aiBox.addView(aiAway)
+        aiBox.addView(hintText("Только личные чаты, для всех аккаунтов, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
+        cn.addView(aiBox)
+        aiBox.visibility = if (ac.enabled) View.VISIBLE else View.GONE
+        aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); aiBox.visibility = if (on) View.VISIBLE else View.GONE }
+        fun saveAi() {
+            saveKey()
+            ac.baseUrl = baseF.text.toString().trim()
+            ac.model = modelF.text.toString().trim()
+            ac.persona = personaF.text.toString().trim()
+            ac.knowledge = knowF.text.toString().trim()
+            ac.handoffText = handF.text.toString().trim().ifEmpty { Ai.HANDOFF_TEXT }
+            store.save()
+        }
+        listOf(baseF, keyF, modelF, personaF, knowF, handF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveAi() } }
+
+        // «Авто-повтор»
+        val rc = store.repeat
+        val repOn = sheet.toggle(cn, R.drawable.ic_refresh, "Авто-повтор",
+            "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз. Как в Hivo WA и Hivo Max", rc.enabled)
+        val repBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
+        val afterLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(6)) }
+        fun syncAfter() { afterLabel.text = "Через ${rc.afterH} ч без ответа (нажмите, чтобы изменить)" }
+        syncAfter()
+        afterLabel.setOnClickListener { rc.afterH = REPEAT_AFTER[(REPEAT_AFTER.indexOf(rc.afterH) + 1) % REPEAT_AFTER.size]; store.save(); syncAfter() }
+        val whatLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(6), 0, dp(6)) }
+        val repText = textField(rc.text, "Свой текст повтора", lines = 2)
+        fun syncWhat() {
+            whatLabel.text = if (rc.what == "own") "Отправить: свой текст (нажмите, чтобы изменить)" else "Отправить: тот же текст рассылки (нажмите, чтобы изменить)"
+            repText.visibility = if (rc.what == "own") View.VISIBLE else View.GONE
+        }
+        syncWhat()
+        whatLabel.setOnClickListener { rc.what = if (rc.what == "own") "same" else "own"; store.save(); syncWhat() }
+        val nightLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(6), 0, dp(6)) }
+        fun syncRepNight() { nightLabel.text = if (rc.night) "Не отправлять с 21:00 до 9:00 (нажмите, чтобы изменить)" else "Отправлять в любое время (нажмите, чтобы изменить)" }
+        syncRepNight()
+        nightLabel.setOnClickListener { rc.night = !rc.night; store.save(); syncRepNight() }
+        val limF = styleField(EditText(this).apply { setText(rc.dailyLimit.toString()); isSingleLine = true; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(android.text.InputFilter.LengthFilter(3)) })
+        repBox.addView(afterLabel); repBox.addView(whatLabel); repBox.addView(repText); repBox.addView(nightLabel)
+        repBox.addView(hintText("Не больше повторов в день на аккаунт")); repBox.addView(limF, LinearLayout.LayoutParams(dp(96), dp(48)))
+        repBox.addView(hintText("Один раз на чат. Ответ в чате отменяет повтор. Для рассылок после включения, пока Hivo Space работает в фоне."))
+        cn.addView(repBox)
+        repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
+        repOn.setOnCheckedChangeListener { _, on ->
+            if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
+            rc.enabled = on; store.save(); repBox.visibility = if (on) View.VISIBLE else View.GONE
+        }
+        fun saveRepeat() {
+            rc.text = repText.text.toString().trim().ifEmpty { REPEAT_TEXT }
+            rc.dailyLimit = (limF.text.toString().toIntOrNull() ?: 30).coerceIn(1, 150)
+            store.save()
+        }
+        listOf(repText, limF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveRepeat() } }
         sheet.section("Память")
         val c2 = sheet.card()
         val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Спящий режим", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
@@ -2899,6 +3163,8 @@ class MainActivity : AppCompatActivity() {
             "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет", check)
         sheet.dialog.setOnDismissListener {
             saveNight()
+            saveAi()
+            saveRepeat()
             enforceSleep()
             updateKeepAlive()
             render()
@@ -3326,6 +3592,8 @@ class MainActivity : AppCompatActivity() {
             // the page's code for two chats of that name (C5) may come apart from its words
             val err = o.optString("error").let { if (o.optString("code") == "E_DUP" && !isDup(it)) "E_DUP: $it" else it }
             if (nightResult(o.optString("token"), o.optBoolean("ok"))) return
+            if (aiResult(o.optString("token"), o.optBoolean("ok"))) return
+            if (repeatResult(o.optString("token"), o.optBoolean("ok"))) return
             if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (goneResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
             bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
@@ -3337,7 +3605,9 @@ class MainActivity : AppCompatActivity() {
         if (account.personalOnly && o.optString("kind") in setOf("group", "channel")) return
         val added = feed.push(id, o.optString("title"), o.optString("body"), o.optString("nid"), System.currentTimeMillis())
         if (!added) return
-        nightReply(id, o.optString("title"), o.optString("kind"))
+        // an answer: no repeat for this chat
+        if (store.repeatBook.waiting.containsKey(repeatKey(id, o.optString("title")))) { store.repeatBook.answered(id, o.optString("title")); store.save() }
+        if (!nightReply(id, o.optString("title"), o.optString("kind"))) aiReply(id, o.optString("title"), o.optString("kind"), o.optString("body"))
         val visible = resumed && store.active == id
         if (store.active != id) attention += id
         render()
@@ -3553,6 +3823,7 @@ class MainActivity : AppCompatActivity() {
         chats.remove(a.id)
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
+        store.repeatBook.forgetAccount(a.id)
         store.sent.remove(a.id)
         store.sentAt.remove(a.id)
         Notifier.cancel(this, a.id)

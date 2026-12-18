@@ -145,6 +145,14 @@ class Store(context: Context?) {
     /** «Автоответ в нерабочее время» (Night.kt) and the chats it answered: "<account>|<chat>" → the night */
     val night = NightConfig()
     val nightDone = mutableMapOf<String, Long>()
+    /** «ИИ-ответы» (AiReply.kt); the API key sealed by the Android keystore (Secret), so it is no use off this phone */
+    val ai = AiConfig()
+    var aiKey = ""
+    /** chats the AI handed to a person: "<account>|<chat>" → when */
+    val aiHandoff = mutableMapOf<String, Long>()
+    /** «Авто-повтор» (Repeat.kt) */
+    val repeat = RepeatConfig()
+    val repeatBook = RepeatBook()
 
     init {
         val raw = prefs?.getString("state", null)
@@ -201,6 +209,28 @@ class Store(context: Context?) {
             night.text = n.optString("text", NIGHT_TEXT).take(1000)
         }
         o.optJSONObject("nightDone")?.let { m -> m.keys().forEach { k -> nightDone[k] = m.optLong(k) } }
+        o.optJSONObject("ai")?.let { a ->
+            ai.enabled = a.optBoolean("enabled")
+            ai.provider = Ai.Provider.of(a.optString("provider"))?.id ?: Ai.Provider.GEMINI.id
+            ai.baseUrl = a.optString("baseUrl").take(300)
+            ai.model = a.optString("model").take(200)
+            ai.persona = a.optString("persona").take(4000)
+            ai.knowledge = a.optString("knowledge").take(20000)
+            ai.handoffText = a.optString("handoffText", Ai.HANDOFF_TEXT).take(1000)
+            ai.awayMin = a.optInt("awayMin", 0).takeIf { it in AI_AWAY } ?: 0
+        }
+        aiKey = o.optString("aiKey")
+        o.optJSONObject("aiHandoff")?.let { m -> m.keys().forEach { k -> aiHandoff[k] = m.optLong(k) } }
+        o.optJSONObject("repeat")?.let { r ->
+            repeat.enabled = r.optBoolean("enabled")
+            repeat.afterH = r.optInt("afterH", 24).takeIf { it in REPEAT_AFTER } ?: 24
+            repeat.what = if (r.optString("what") == "own") "own" else "same"
+            repeat.text = r.optString("text", REPEAT_TEXT).take(1000).ifBlank { REPEAT_TEXT }
+            repeat.night = r.optBoolean("night", true)
+            repeat.dailyLimit = r.optInt("dailyLimit", 30).coerceIn(1, 150)
+            repeat.enabledAt = r.optLong("enabledAt")
+        }
+        o.optJSONObject("repeatBook")?.let { runCatching { repeatBook.load(it) } }
         try {
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
@@ -278,6 +308,15 @@ class Store(context: Context?) {
         o.put("night", JSONObject().put("enabled", night.enabled).put("from", night.from).put("to", night.to)
             .put("awayMin", night.awayMin).put("text", night.text))
         o.put("nightDone", JSONObject(nightDone as Map<*, *>))
+        o.put("ai", JSONObject().put("enabled", ai.enabled).put("provider", ai.provider).put("baseUrl", ai.baseUrl)
+            .put("model", ai.model).put("persona", ai.persona).put("knowledge", ai.knowledge)
+            .put("handoffText", ai.handoffText).put("awayMin", ai.awayMin))
+        o.put("aiKey", aiKey)
+        aiHandoff.entries.removeAll { now - it.value > AI_HANDOFF_MS }
+        o.put("aiHandoff", JSONObject(aiHandoff as Map<*, *>))
+        o.put("repeat", JSONObject().put("enabled", repeat.enabled).put("afterH", repeat.afterH).put("what", repeat.what)
+            .put("text", repeat.text).put("night", repeat.night).put("dailyLimit", repeat.dailyLimit).put("enabledAt", repeat.enabledAt))
+        o.put("repeatBook", repeatBook.toJson())
         meta.write(o)
         prefs?.edit()?.putString("state", o.toString())?.apply()
     }

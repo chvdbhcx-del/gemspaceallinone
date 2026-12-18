@@ -1,0 +1,53 @@
+package app.gemspace.allinone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** «Авто-повтор», the same cases as the desktop's desktop/src/repeat.rs tests. */
+class RepeatTest {
+    private val h = 3600_000L
+    private fun on() = RepeatConfig(enabled = true, afterH = 24, enabledAt = 1000)
+
+    @Test fun waitsForItsTimeAndNotAtNight() {
+        val c = on(); val b = RepeatBook()
+        b.sentByUs(c, "a", "Иван", "Привет", 2000)
+        assertTrue(b.due(c, 2000 + 23 * h, 12 * 60).isEmpty())
+        assertEquals(listOf("Иван"), b.due(c, 2000 + 24 * h, 12 * 60).map { it.chat })
+        assertTrue(b.due(c, 2000 + 24 * h, 22 * 60).isEmpty())
+        assertTrue(b.due(c, 2000 + 24 * h, 8 * 60).isEmpty())
+        c.night = false
+        assertEquals(1, b.due(c, 2000 + 24 * h, 22 * 60).size)
+    }
+
+    @Test fun anAnswerOrAnOldBroadcastIsNeverRepeated() {
+        val c = on(); val b = RepeatBook()
+        b.sentByUs(c, "a", "До включения", "x", 500)
+        b.sentByUs(c, "a", "Иван", "x", 2000)
+        b.answered("a", "Иван")
+        b.sentByUs(c, "a", "Иван", "x", 3000)
+        assertTrue(b.due(c, 3000 + 30 * h, 12 * 60).isEmpty())
+        b.sentByUs(RepeatConfig(), "a", "Выключен", "x", 3000)
+        assertTrue(b.waiting.isEmpty())
+    }
+
+    @Test fun lateChatsAreGivenUpAndTheDayIsLimited() {
+        val c = on(); val b = RepeatBook()
+        b.sentByUs(c, "a", "Иван", "x", 2000)
+        assertTrue(b.due(c, 2000 + 24 * h + REPEAT_LATE_MS + 1, 12 * 60).isEmpty())
+        assertTrue(repeatKey("a", "Иван") in b.done)
+        assertTrue(b.take("a", "d1", 2)); assertTrue(b.take("a", "d1", 2)); assertFalse(b.take("a", "d1", 2))
+        assertTrue(b.take("a", "d2", 2))
+    }
+
+    @Test fun ownTextAndSaving() {
+        val c = on().copy(what = "own", text = "Напоминаю")
+        assertEquals("Напоминаю", c.textFor("Привет"))
+        assertEquals("Привет", on().textFor("Привет"))
+        val b = RepeatBook()
+        b.sentByUs(c, "a", "Иван", "Привет", 2000); b.take("a", "d1", 5); b.finish("a", "x")
+        val back = RepeatBook().apply { load(b.toJson()) }
+        assertEquals(b.waiting, back.waiting); assertEquals(b.done, back.done); assertEquals(1, back.sent["a"])
+    }
+}

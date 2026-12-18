@@ -1,0 +1,103 @@
+package app.gemspace.allinone
+
+import org.json.JSONObject
+
+/**
+ * «Авто-повтор», as on Windows (desktop/src/repeat.rs) and in Hivo WA and Hivo Max: a broadcast message nobody
+ * answered goes once more after [RepeatConfig.afterH] hours, the same text or the user's own, never at night when
+ * [RepeatConfig.night] is on, at most [RepeatConfig.dailyLimit] a day per account. An answer is seen from the page's
+ * notifications (a new message in that chat), so the chat is never repeated after it.
+ */
+data class RepeatConfig(
+    var enabled: Boolean = false,
+    var afterH: Int = 24,
+    /** "same": the broadcast text again; "own": [text] */
+    var what: String = "same",
+    var text: String = REPEAT_TEXT,
+    var night: Boolean = true,
+    var dailyLimit: Int = 30,
+    /** when it was switched on: broadcasts sent before it are not repeated */
+    var enabledAt: Long = 0,
+) {
+    fun textFor(sent: String) = if (what == "own") text.ifBlank { REPEAT_TEXT } else sent
+}
+
+const val REPEAT_TEXT = "Здравствуйте! Напомню о своём сообщении выше 🙂"
+val REPEAT_AFTER = listOf(12, 24, 36, 48, 72)
+const val REPEAT_NIGHT_FROM = 21 * 60
+const val REPEAT_NIGHT_TO = 9 * 60
+/** a chat still waiting this long after its time is given up (the phone was off, the account asleep) */
+const val REPEAT_LATE_MS = 3L * 24 * 3600 * 1000
+private const val REPEAT_TRACK_MAX = 2000
+
+data class RepeatTrack(val account: String, val chat: String, val text: String, val at: Long)
+
+/** The chats waiting for an answer, the ones done with, and today's count per account. */
+class RepeatBook {
+    val waiting = LinkedHashMap<String, RepeatTrack>()
+    val done = LinkedHashSet<String>()
+    var day = ""
+    val sent = HashMap<String, Int>()
+
+    fun sentByUs(c: RepeatConfig, account: String, chat: String, text: String, now: Long) {
+        val k = repeatKey(account, chat)
+        if (!c.enabled || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
+        waiting[k] = RepeatTrack(account, chat, text, now)
+    }
+
+    fun answered(account: String, chat: String) {
+        val k = repeatKey(account, chat)
+        if (waiting.remove(k) != null) done += k
+    }
+
+    fun forgetAccount(account: String) {
+        waiting.keys.removeAll { it.startsWith("$account|") }
+        done.removeAll { it.startsWith("$account|") }
+    }
+
+    /** The chats whose time came, oldest first; [minute] = minutes since midnight on the phone's clock. */
+    fun due(c: RepeatConfig, now: Long, minute: Int): List<RepeatTrack> {
+        if (!c.enabled || (c.night && minute !in REPEAT_NIGHT_TO until REPEAT_NIGHT_FROM)) return emptyList()
+        val after = c.afterH * 3600_000L
+        waiting.entries.filter { now > it.value.at + after + REPEAT_LATE_MS }.map { it.key }.forEach { waiting.remove(it); done += it }
+        return waiting.values.filter { now >= it.at + after }.sortedBy { it.at }
+    }
+
+    /** Counts one repeat of [account] today; false when the day's limit is used up. */
+    fun take(account: String, today: String, limit: Int): Boolean {
+        if (day != today) { day = today; sent.clear() }
+        val n = sent[account] ?: 0
+        if (n >= limit) return false
+        sent[account] = n + 1
+        return true
+    }
+
+    /** The chat was repeated (or cannot be): it is done with. */
+    fun finish(account: String, chat: String) {
+        val k = repeatKey(account, chat)
+        waiting.remove(k)
+        done += k
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("waiting", JSONObject().also { o ->
+            waiting.forEach { (k, t) -> o.put(k, JSONObject().put("account", t.account).put("chat", t.chat).put("text", t.text).put("at", t.at)) }
+        })
+        .put("done", org.json.JSONArray(done.toList().takeLast(REPEAT_TRACK_MAX)))
+        .put("day", day)
+        .put("sent", JSONObject(sent as Map<*, *>))
+
+    fun load(o: JSONObject) {
+        o.optJSONObject("waiting")?.let { w ->
+            w.keys().forEach { k ->
+                val t = w.optJSONObject(k) ?: return@forEach
+                waiting[k] = RepeatTrack(t.optString("account"), t.optString("chat"), t.optString("text"), t.optLong("at"))
+            }
+        }
+        o.optJSONArray("done")?.let { a -> for (i in 0 until a.length()) done += a.optString(i) }
+        day = o.optString("day")
+        o.optJSONObject("sent")?.let { s -> s.keys().forEach { k -> sent[k] = s.optInt(k) } }
+    }
+}
+
+fun repeatKey(account: String, chat: String) = "$account|$chat"
