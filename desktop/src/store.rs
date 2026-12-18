@@ -108,6 +108,50 @@ pub struct Settings {
     pub show_find: bool,
     /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
     pub grid_width: u32,
+    /// «Сортировка чатов» of «Все чаты», as in Hivogram and Hivo WA: off = by the time of the last message
+    pub chat_sort: ChatSort,
+}
+
+/// The order of «Все чаты»: rules in the user's order, each on or off; ties keep the time order.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct ChatSort {
+    pub enabled: bool,
+    pub rules: Vec<SortRule>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SortRule {
+    pub id: String,
+    pub on: bool,
+}
+
+/// unread first · by status (open, waiting, own ones, then none) · with labels first · «Готово» last
+pub const SORT_RULES: [&str; 4] = ["unread", "status", "labels", "done"];
+
+impl Default for ChatSort {
+    fn default() -> Self {
+        ChatSort { enabled: false, rules: SORT_RULES.iter().map(|id| SortRule { id: (*id).into(), on: true }).collect() }
+    }
+}
+
+impl ChatSort {
+    /// Known rules only, each once; a missing one is added at the end, switched on.
+    pub fn clean(&mut self) {
+        let mut seen = Vec::new();
+        self.rules.retain(|r| {
+            let ok = SORT_RULES.contains(&r.id.as_str()) && !seen.contains(&r.id);
+            if ok {
+                seen.push(r.id.clone());
+            }
+            ok
+        });
+        for id in SORT_RULES {
+            if !self.rules.iter().any(|r| r.id == id) {
+                self.rules.push(SortRule { id: id.into(), on: true });
+            }
+        }
+    }
 }
 
 pub const GRID_WIDTH: (u32, u32) = (76, 240);
@@ -181,6 +225,7 @@ impl Settings {
         if !RAIL_VIEWS.contains(&self.rail_view.as_str()) {
             self.rail_view = RAIL_VIEWS[0].into();
         }
+        self.chat_sort.clean();
     }
 }
 
@@ -206,6 +251,7 @@ impl Default for Settings {
             show_feed: true,
             show_find: true,
             grid_width: GRID_WIDTH.0,
+            chat_sort: ChatSort::default(),
         }
     }
 }
@@ -847,6 +893,26 @@ pub fn parse_proxy(s: &str) -> Result<Url, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_sort_keeps_known_rules_once() {
+        let mut c = ChatSort {
+            enabled: true,
+            rules: vec![
+                SortRule { id: "done".into(), on: false },
+                SortRule { id: "evil".into(), on: true },
+                SortRule { id: "done".into(), on: true },
+                SortRule { id: "unread".into(), on: true },
+            ],
+        };
+        c.clean();
+        let ids: Vec<&str> = c.rules.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["done", "unread", "status", "labels"]);
+        assert!(!c.rules[0].on);
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.chat_sort.enabled);
+        assert_eq!(old.chat_sort.rules.len(), 4);
+    }
+
     use super::*;
 
     #[test]

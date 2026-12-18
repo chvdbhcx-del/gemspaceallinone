@@ -927,3 +927,15 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .ai-hint:empty { display: none; }
 #s-ai-box.open { max-height: 1800px; }
 .rp-night { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+
+/* «Сортировка чатов»: the rules under the switch, numbered, each on or off and moved with ▲ ▼ */
+.sort-rules { display: flex; flex-direction: column; gap: 2px; padding: 0 12px 10px 52px; }
+.sort-rules.off { opacity: .5; }
+.sort-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.sort-n { width: 18px; text-align: center; font-weight: 800; opacity: .6; }
+.sort-sw { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.sort-sw span { display: flex; flex-direction: column; }
+.sort-sw small { opacity: .65; font-size: 12px; }
+.sort-mv { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.sort-mv:hover:not(:disabled) { background: rgba(127, 127, 127, .15); }
+.sort-mv:disabled { opacity: .3; cursor: default; }
