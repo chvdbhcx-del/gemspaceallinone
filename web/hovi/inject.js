@@ -84,11 +84,22 @@
   }
   window.__hoviRewrite = rw;
   var of = window.fetch, lastPx = '';
+  // Gem Space's REST client passes a Request object. Safari loses the body of a Request copied with
+  // new Request(url, request) (getClientConfig came empty, so the Telegram sign-in link never showed):
+  // the body is read first and sent again with the new address.
+  function moved(req, n, init) {
+    var o = { method: req.method, headers: req.headers, credentials: req.credentials, cache: req.cache, redirect: req.redirect, signal: req.signal };
+    if (init) for (var k in init) o[k] = init[k];
+    if (o.body !== undefined || req.method === 'GET' || req.method === 'HEAD') return Promise.resolve(of.call(window, n, o));
+    return req.clone().arrayBuffer().then(function (b) { if (b.byteLength) o.body = b; return of.call(window, n, o); });
+  }
   window.fetch = function (input, init) {
-    if (typeof input === 'string' || input instanceof URL) input = rw(input);
-    else if (input && input.url) { var n = rw(input.url); if (n !== input.url) input = new Request(n, input); }
+    var p;
+    if (typeof input === 'string' || input instanceof URL) p = of.call(window, rw(input), init);
+    else if (input && input.url && rw(input.url) !== input.url) p = moved(input, rw(input.url), init);
+    else p = of.call(window, input, init);
     // the account's proxy (the worker marks its answers): dead or alive, for the mark on the account's tile
-    return of.call(window, input, init).then(function (r) {
+    return p.then(function (r) {
       try { var px = r.headers.get('x-hovi-proxy'); if (px && px !== lastPx) { lastPx = px; post({ t: 'proxy', ok: px !== 'error' }); } } catch (e) {}
       return r;
     });
