@@ -1153,7 +1153,13 @@ async function openOverlay(kind, a) {
   saveOnDismiss = null;
   $('#overlay').hidden = false;
   // the rail and the panel stay visible under the sheet but leave the Tab order
-  $('#rail').inert = true; $('#panel').inert = true;
+  // the settings open beside the rail, as in Hivo WA, Hivo Max and Hivogram: the rail stays usable and a click there closes them
+  const setMode = kind === 'settings';
+  $('#rail').inert = !setMode; $('#panel').inert = true;
+  $('#overlay').classList.toggle('settings-mode', setMode);
+  $('#overlay').style.setProperty('--ov-left', setMode ? $('#rail').getBoundingClientRect().width + 'px' : '0px');
+  $('#gear').classList.toggle('active', setMode);
+  $('#ov-title').classList.toggle('hv-titled', setMode);
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
   const dlg = HV_DIALOG_KINDS.has(kind);
   $('#overlay').classList.toggle('form-mode', kind !== 'welcome' && !dlg);
@@ -1613,6 +1619,21 @@ async function openOverlay(kind, a) {
       };
       $('#overlay').onscroll = spy;
       nav.hidden = false; spy();
+    // a section is one card with its name and icon on top (Hivo WA / Hivo Max settings), not a caption over a card
+    $('#ov-title').textContent = 'Настройки';
+    body.querySelector('.af-hero').hidden = true;
+    for (const l of body.querySelectorAll('.set-label')) {
+      const card = l.nextElementSibling;
+      const sec = document.createElement('section');
+      sec.className = 'set-sec';
+      l.before(sec);
+      const ic = card && card.querySelector('.af-ic svg');
+      if (ic) l.prepend(ic.cloneNode(true));
+      sec.append(l);
+      if (card) sec.append(card);
+      const b = items.find((it) => it[0] === l);
+      if (b && ic) b[1].prepend(ic.cloneNode(true));
+    }
     }
     $('#s-export').onclick = async () => {
       try {
@@ -1675,6 +1696,7 @@ async function closeOverlay(restore = true) {
   ov.classList.remove('closing');
   if (overlayKind || overlayOpening) return; // another sheet opened while this one faded out
   ov.hidden = true;
+  ov.classList.remove('settings-mode'); $('#gear').classList.remove('active'); $('#ov-title').classList.remove('hv-titled');
   $('#rail').inert = qsOpen; $('#panel').inert = qsOpen;
   const back = overlayOpener; overlayOpener = null;
   if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
@@ -1689,7 +1711,9 @@ async function dismissOverlay() {
 }
 $('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
-$('#gear').onclick = () => openOverlay('settings');
+$('#gear').onclick = () => (overlayKind === 'settings' ? dismissOverlay() : openOverlay('settings'));
+// a click on the rail while the settings are open (they sit beside it) closes them first, keeping what was changed
+$('#rail').addEventListener('click', (e) => { if (overlayKind === 'settings' && !e.target.closest('#gear')) dismissOverlay(); }, true);
 $('#bcast').onclick = () => openOverlay('broadcast');
 $('#upd').onclick = () => openOverlay('update');
 $('#feed').onclick = () => setPanel(!panelOpen);

@@ -887,3 +887,33 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .hv-dialog-btns .btn { padding: 8px 16px; font-size: 14px; border-radius: var(--hv-radius-md, 8px); box-shadow: none; }
 @keyframes hv-dialog-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
 @media (prefers-reduced-motion: reduce) { #overlay.dialog-mode #ov-body > * { animation: none; } }
+
+/* ---- settings in the family layout (Hivo WA / Hivo Max / Hivogram): beside the rail, a title bar «⬢ Настройки ×»,
+   the sections with their icons on the left, each section one card with its icon and name on top ---- */
+#overlay.settings-mode { left: var(--ov-left, 0px); padding-top: 56px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); }
+#overlay.settings-mode .sheet { width: min(720px, 100%); padding: 20px 24px 40px; margin: 0; }
+#overlay.settings-mode .sheet header { position: fixed; top: 0; left: var(--ov-left, 0px); right: 0; height: 56px; margin: 0; padding: 0 16px 0 24px; z-index: 4;
+  background: var(--bg); box-shadow: inset 0 -1px var(--line); }
+#overlay.settings-mode #ov-title { font-size: 20px; font-weight: 700; margin: 0; }
+#overlay.settings-mode .sheet header .x { position: static; background: none; backdrop-filter: none; }
+#overlay.settings-mode .settings-form { gap: 12px; }
+.set-sec { background: var(--card); border-radius: var(--hv-radius-lg, 16px); box-shadow: var(--hv-elev-1, 0 1px 3px rgba(0, 0, 0, .12)); padding: 16px 0 4px; }
+.set-sec > .set-label { display: flex; align-items: center; gap: 12px; margin: 0 20px 4px; font-size: 15px; font-weight: 700; color: var(--fg); }
+.set-sec > .set-label svg { width: 20px; height: 20px; fill: var(--muted); flex: none; }
+.set-sec > .af-card { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0 20px 4px; }
+.set-sec .af-card .af-ic { display: none; } /* rows carry no icons of their own, as in Hivo WA settings */
+.set-sec .af-more summary .af-chev { margin-left: auto; }
+#gear.active { color: var(--fg); background: var(--hover); border-color: var(--muted); }
+@media (min-width: 960px) {
+  #overlay.settings-mode #set-nav:not([hidden]) { display: flex; flex-direction: column; gap: 2px; position: fixed; top: 56px; bottom: 0; left: var(--ov-left, 0px);
+    width: 272px; z-index: 2; padding: 16px 8px; overflow-y: auto; background: var(--bg); box-shadow: inset -1px 0 var(--line); }
+  #overlay.settings-mode #set-nav button { display: flex; align-items: center; gap: 16px; text-align: left; padding: 12px 16px; border: 0; border-radius: 12px;
+    background: none; color: var(--fg); font: 600 15px/1.25 var(--font); cursor: pointer; transition: background var(--fast) var(--ease); }
+  #overlay.settings-mode #set-nav button svg { width: 20px; height: 20px; fill: var(--muted); flex: none; }
+  #overlay.settings-mode #set-nav button:hover { background: var(--hover); }
+  #overlay.settings-mode #set-nav button.on { background: var(--accent-soft); }
+  #overlay.settings-mode #set-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #overlay.settings-mode:has(#set-nav:not([hidden])) { padding-left: 272px; }
+  #overlay.settings-mode .sheet { margin: 0 auto; }
+}
+.set-sec .af-txt b { font-weight: 600; font-size: 15px; }
