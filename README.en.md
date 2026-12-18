@@ -151,6 +151,17 @@ Gem Space has no open client and no public API. So "All chats" knows only what t
 - Before the Gem Space page, Hivo Space adds a small script ([Windows](desktop/src/inject.js), [Android](android/app/src/main/assets/inject.js), [iPhone](web/hovi/inject.js)) and the shared scripts from [shared/](shared). They pass notifications to the system and the feed, read the chat list for "All chats" and add the Hivo Space items to the menu. They write and send only in a broadcast and a forward that you started yourself, and a template is only inserted into the field.
 - Deleting an account in Hivo Space erases its data on the device. The Gem Space account itself stays, and you can sign in to it again.
 
+## The Hivo family
+
+All Hivo clients share one look: a honeycomb hexagon with the messenger’s symbol.
+
+<table><tr>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/hivogram-builds"><img src="docs/brand/hivogram.png" width="72" alt="Hivogram"><br><b>Hivogram</b></a><br><sub>Telegram client</sub></td>
+<td align="center" width="25%"><a href="#"><img src="docs/brand/hovi.png" width="72" alt="Hivo Space"><br><b>Hivo Space</b></a><br><sub>GemSpace client · <b>this one</b></sub></td>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/maxpatcher"><img src="docs/brand/hivomax.png" width="72" alt="Hivo Max"><br><b>Hivo Max</b></a><br><sub>Max client</sub></td>
+<td align="center" width="25%"><a href="https://github.com/chvdbhcx-del/whatsaihelper"><img src="docs/brand/hivowa.png" width="72" alt="Hivo WA"><br><b>Hivo WA</b></a><br><sub>WhatsApp client</sub></td>
+</tr></table>
+
 ## License
 
 MIT. Gem Space is a trademark of its owners, and Hivo Space is not affiliated with them.
