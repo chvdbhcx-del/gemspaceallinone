@@ -1,4 +1,4 @@
-# Builds Hovi Space (formerly Gemspace; the asset names stay for the updaters) for Windows (Tauri, NSIS installer) and Android (APK) and, on main, publishes both
+# Builds Hivo Space (formerly Gemspace; the asset names stay for the updaters) for Windows (Tauri, NSIS installer) and Android (APK) and, on main, publishes both
 # to a GitHub release. Stable file names, so .../releases/latest/download/<name> always gives the newest.
 name: Build
 
@@ -89,7 +89,7 @@ jobs:
               const [sig, version, url, notesFile] = process.argv.slice(1);
               const msg = fs.readFileSync(notesFile, "utf8").trim();
               fs.writeFileSync("../out/latest.json", JSON.stringify({
-                version, notes: msg || "Hovi Space " + version, pub_date: new Date().toISOString(),
+                version, notes: msg || "Hivo Space " + version, pub_date: new Date().toISOString(),
                 platforms: { "windows-x86_64": { signature: fs.readFileSync(sig, "utf8").trim(), url } },
               }, null, 2));
             ' "$EXE.sig" "0.1.${GEMSPACE_BUILD}" "https://github.com/${REPO}/releases/download/v0.1.${GEMSPACE_BUILD}/Gemspace-setup.exe" ../notes.txt
@@ -196,7 +196,7 @@ jobs:
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "Hovi Space 0.1.${GEMSPACE_BUILD}" --notes-file "$RUNNER_TEMP/notes.md"
+            --title "Hivo Space 0.1.${GEMSPACE_BUILD}" --notes-file "$RUNNER_TEMP/notes.md"
 
   # The rail UI and the page scripts in Chromium (tests/ui), plus the 60-account scale bench as a report only.
   ui-smoke:

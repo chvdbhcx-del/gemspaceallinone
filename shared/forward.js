@@ -1,4 +1,4 @@
-// Hovi Space: "Переслать без имени", as Telegram's "hide sender name". A menu item next to Gem Space's own
+// Hivo Space: "Переслать без имени", as Telegram's "hide sender name". A menu item next to Gem Space's own
 // "Переслать" in a message's menu opens a dialog to pick chats of this account (all personal chats in one
 // click); the message then goes to them as a NEW message from this account, without the "Переслано от ..."
 // header, one chat at a time. Gem Space's own forward has no "hide sender" option, so the content is sent
@@ -6,7 +6,7 @@
 // already uploaded file), never by typing or by new uploads.
 // Ban safety comes first: only chats that already have messages, never channels, bots or new contacts; a
 // random pause between messages, a longer break after every few, a limit per hour and per day for the
-// account (shared with the broadcast, counted by Hovi Space), it stops at once on any limit or spam answer
+// account (shared with the broadcast, counted by Hivo Space), it stops at once on any limit or spam answer
 // from Gem Space and after two failures in a row, and the user can stop it at any moment.
 // It relies on Gem Space's webpack bundle (its messaging service and stores) and data-test="menu-item-forward";
 // if those change, the item simply does not show.
@@ -15,9 +15,9 @@
   window.__hoviForward = true;
   if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
-  // the limits, as Hovi Space gives them with the menus' data (__hoviMeta(...).send)
+  // the limits, as Hivo Space gives them with the menus' data (__hoviMeta(...).send)
   var S = { limit: 50, min: 25, max: 70, today: 0, recent: [], hour: 30, every: 10, rest_min: 180, rest_max: 360, warned: false };
-  var known = false; // the real limits and today's count have come from Hovi Space (not only the defaults above)
+  var known = false; // the real limits and today's count have come from Hivo Space (not only the defaults above)
   var prevMeta = window.__hoviMeta;
   window.__hoviMeta = function (m) {
     if (prevMeta) { try { prevMeta(m); } catch (e) {} }
@@ -283,8 +283,8 @@
     var M = jsons.length;
     var msg = msgs[0], json = jsons[0];
     if (run && !run.done) return toast('Предыдущая пересылка ещё идёт');
-    // without today's count from Hovi Space the daily limit could be passed: ask for it and try again
-    if (!known) { edit({ get: true }); return toast('Hovi Space ещё передаёт лимиты аккаунта, попробуйте через пару секунд'); }
+    // without today's count from Hivo Space the daily limit could be passed: ask for it and try again
+    if (!known) { edit({ get: true }); return toast('Hivo Space ещё передаёт лимиты аккаунта, попробуйте через пару секунд'); }
     var pv = preview(msg, json);
     if (M > 1) {
       var firstText = '';
@@ -623,11 +623,11 @@
   }
 
   // ---------- one broadcast message, in the background ----------
-  // Hovi Space's broadcast (рассылка: lib.rs broadcast_send, Android bcStep, shared/chats.js __gemspaceSend):
+  // Hivo Space's broadcast (рассылка: lib.rs broadcast_send, Android bcStep, shared/chats.js __gemspaceSend):
   // the text goes to the chat of this exact name through Gem Space's own messaging service, as the forward
   // above sends, so the chat is never opened (nor marked read), nothing is typed and the screen stays as it is.
   // Answers with __gemspaceSent({token, ok, error}), or calls `token` back when it is a function; "E_NOBG"
-  // when Gem Space's services are not available here, so Hovi Space sends it the visible way instead.
+  // when Gem Space's services are not available here, so Hivo Space sends it the visible way instead.
   function norm(v) { return String(v == null ? '' : v).replace(/[\s​]+/g, ' ').trim(); }
   // the chats of this account with this name, as the chat list shows it (shared/chats.js: at most 80 characters)
   function groupsNamed(name) {
@@ -984,7 +984,7 @@
     el.style.display = over ? 'none' : '';
   }
 
-  // the page is closed or reloaded in the middle: Hovi Space may put the account to sleep again
+  // the page is closed or reloaded in the middle: Hivo Space may put the account to sleep again
   window.addEventListener('pagehide', function () { if (run && !run.done) edit({ busy: false }); });
 
   function css() {

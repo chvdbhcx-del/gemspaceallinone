@@ -106,7 +106,7 @@ class ChatMeta {
      * A change made in the page of [account] (shared/crm.js, bridge "meta"): the note, status or reminder of
      * one of its chats ("" or 0 removes it), or the statuses or templates. Statuses and templates from a page
      * are only added or renamed by id, never deleted: a page with an old list must not wipe the user's
-     * (deleting is for Hovi Space's own dialogs). The same as crm::MetaEdit on Windows.
+     * (deleting is for Hivo Space's own dialogs). The same as crm::MetaEdit on Windows.
      */
     fun apply(account: String, e: JSONObject) {
         val chat = e.optString("chat").trim()

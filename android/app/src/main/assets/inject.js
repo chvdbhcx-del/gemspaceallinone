@@ -1,5 +1,5 @@
-// Hovi Space: runs in every account WebView before the Gem Space page. It does not read or change
-// the page: it only reroutes web notifications to Hovi Space (so they carry the account name, fill
+// Hivo Space: runs in every account WebView before the Gem Space page. It does not read or change
+// the page: it only reroutes web notifications to Hivo Space (so they carry the account name, fill
 // the shared feed and arrive as Android notifications, which a WebView cannot show by itself).
 (function () {
   if (window.__gemspace) return;
@@ -29,7 +29,7 @@
     } catch (e) {}
   }
 
-  // The page's recent notifications by id, so a row of Hovi Space's feed can "click" one: that runs the
+  // The page's recent notifications by id, so a row of Hivo Space's feed can "click" one: that runs the
   // page's own click handler, which in Gem Space opens the chat. Nothing else is kept.
   var recent = {};
   var order = [];
@@ -43,7 +43,7 @@
     (n._click || []).forEach(function (f) { try { f.call(n, ev); } catch (e) {} });
   };
 
-  // Until the account is signed in, Hovi Space leaves the page exactly as in a browser: Gem Space's sign-in
+  // Until the account is signed in, Hivo Space leaves the page exactly as in a browser: Gem Space's sign-in
   // (Telegram bot, QR) must see the real Notification and permission APIs, not ours. shared/chats.js calls
   // __gemspaceInstall once the chat list shows (signed in) and remembers it for this account.
   var installed = false;
@@ -104,7 +104,7 @@
   };
   try { if (localStorage.getItem('hovi-signed-in') === '1') window.__gemspaceInstall(); } catch (e) {}
 
-  // the chat list read by chats.js goes to Hovi Space's "Все чаты"
+  // the chat list read by chats.js goes to Hivo Space's "Все чаты"
   window.__gemspaceSendChats = function (chats, personal) {
     var p = typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1;
     try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chats', chats: chats, personal: p })); } catch (e) {}

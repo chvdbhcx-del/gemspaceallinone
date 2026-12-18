@@ -1,4 +1,4 @@
-// Hovi Space rail: account tiles, account editor and settings. Talks to the Rust side through Tauri commands.
+// Hivo Space rail: account tiles, account editor and settings. Talks to the Rust side through Tauri commands.
 'use strict';
 
 const { invoke } = window.__TAURI__.core;
@@ -760,7 +760,7 @@ function renderFeedNow() {
   const note = $('#feed-note');
   note.hidden = false;
   note._html = null;
-  note.textContent = nb('Лента собирается из уведомлений, пока Hovi Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
+  note.textContent = nb('Лента собирается из уведомлений, пока Hivo Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
@@ -894,7 +894,7 @@ async function accountMenu(a, i) {
   if (i > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) }, 'up']);
   if (i < state.accounts.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) }, 'down']);
   rows.push([{ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) }, 'trash', true]);
-  if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hovi Space', action: () => invoke('restart_app').catch(alertErr) }, 'reload']);
+  if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hivo Space', action: () => invoke('restart_app').catch(alertErr) }, 'reload']);
   const items = await Promise.all(rows.map((r) => (r === sep ? sep : iconItem(r[0], r[1], r[2]))));
   const menu = await Menu.new({ items });
   await menu.popup();
@@ -1154,7 +1154,7 @@ async function openOverlay(kind, a) {
     const f = (icon, title, text) => `<div class="feature"><span class="f-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg></span><b>${title}</b><span>${nb(text)}</span></div>`;
     body.innerHTML = `<div class="welcome">
       <div class="w-logo"><img src="logo.png" alt=""></div>
-      <h1>Hovi Space</h1>
+      <h1>Hivo Space</h1>
       <p class="w-sub">Все ваши аккаунты Gem Space в одном окне</p>
       <div class="features">
         ${f('M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5zm0 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 14c-2.5-.8-4.6-2.7-5.6-5.1C7.8 14.6 10 14 12 14s4.2.6 5.6 1.9c-1 2.4-3.1 4.3-5.6 5.1z', 'Отдельный вход', 'У каждого аккаунта свои данные, как в разных браузерах')}
@@ -1165,7 +1165,7 @@ async function openOverlay(kind, a) {
       <button class="btn primary big" id="w-add">Добавить первый аккаунт</button>
       <button class="btn ghost" id="w-restore">Восстановить из резервной копии</button>
       <div class="err" role="alert"></div>
-      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой&nbsp;же, как в&nbsp;браузере.<br>Hovi Space ничего не отправляет на свои серверы.</p>
+      <p class="w-note">Откроется обычная веб-версия Gem Space, вход такой&nbsp;же, как в&nbsp;браузере.<br>Hivo Space ничего не отправляет на свои серверы.</p>
     </div>`;
     $('#w-add').onclick = () => openOverlay('add');
     $('#w-restore').onclick = async () => {
@@ -1297,7 +1297,7 @@ async function openOverlay(kind, a) {
     body.innerHTML = `<div class="acc-form">
       <div class="af-hero">${heroAva(a)}
         <h1>Удалить аккаунт «${esc(String(a.name).replace(/«/g, '„').replace(/»/g, '“'))}»?</h1>
-        <p>Аккаунт исчезнет из Hovi Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
+        <p>Аккаунт исчезнет из Hivo Space, а его данные на этом компьютере будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.</p></div>
       <div class="err"></div>
       <button class="btn danger-fill big wide" id="f-ok">Удалить</button>
       <button class="btn ghost wide" id="f-cancel">Отмена</button></div>`;
@@ -1313,14 +1313,14 @@ async function openOverlay(kind, a) {
     const notes = u && u.notes && !/^\s*(gemspace|hovi space)\s+v?[\d.]+\s*$/i.test(u.notes) ? u.notes : '';
     body.innerHTML = u ? `<div class="acc-form">
       <div class="af-hero"><span class="af-ava set-ava">${icon(UPDATE_PATH)}</span>
-        <h1>Доступна версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hovi Space скачает и установит обновление, затем перезапустится. Аккаунты и входы сохранятся.</p></div>
+        <h1>Доступна версия ${esc(u.version)}</h1><p>Сейчас у вас ${esc(state.version || '')}. Hivo Space скачает и установит обновление, затем перезапустится. Аккаунты и входы сохранятся.</p></div>
       ${notes ? `<div class="af-card notes">${esc(notes)}</div>` : ''}
       <div class="progress" hidden><span></span></div>
       <div class="err"></div>
       <button class="btn primary big wide" id="f-ok">Обновить сейчас</button>
       <button class="btn ghost wide" id="f-cancel">Позже</button></div>`
       : `<div class="acc-form"><div class="af-hero"><span class="af-ava set-ava ok">${icon(CHECK_PATH)}</span>
-        <h1>Обновлений нет</h1><p>У вас последняя версия Hovi Space ${esc(state.version || '')}.</p></div>
+        <h1>Обновлений нет</h1><p>У вас последняя версия Hivo Space ${esc(state.version || '')}.</p></div>
         <button class="btn primary big wide" id="f-cancel">Понятно</button></div>`;
     if (u) {
       $('#f-ok').onclick = async () => {
@@ -1343,7 +1343,7 @@ async function openOverlay(kind, a) {
       <div class="af-hero">
         <span class="af-ava set-ava">${icon(GEAR_PATH)}</span>
         <h1>Настройки</h1>
-        <p>Внутри обычная веб-версия Gem Space, Hovi Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
+        <p>Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
       </div>
       <div class="set-label">Уведомления</div>
       <div class="af-card set-card">
@@ -1389,7 +1389,7 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Обновления</div>
       <div class="af-card set-card">
-        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hovi Space проверяет обновления автоматически каждые несколько часов</small></span>
+        <div class="set-row"><span class="af-ic">${icon(REFRESH_PATH)}</span><span class="af-txt"><b>Версия ${esc(state.version || '')}</b><small id="s-check-res">Hivo Space проверяет обновления автоматически каждые несколько часов</small></span>
           <button class="btn small" id="s-check">Проверить</button></div>
       </div>
       <div class="set-label">Клавиатура</div>

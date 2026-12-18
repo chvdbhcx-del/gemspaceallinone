@@ -114,14 +114,14 @@ object Notifier {
     private fun hidden(ctx: Context, channel: String, text: String) =
         NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Hovi Space")
+            .setContentTitle("Hivo Space")
             .setContentText(text)
             .build()
 
     fun serviceNotification(ctx: Context) =
         NotificationCompat.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Hovi Space")
+            .setContentTitle("Hivo Space")
             .setContentText(keepAliveText(awake, total, unread))
             .setOngoing(true)
             .setShowWhen(false)

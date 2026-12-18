@@ -1,5 +1,5 @@
-// Hovi Space for iPhone: Cloudflare Pages worker (deployed as _worker.js).
-// /hovi/*            the Hovi Space shell (static files of web/hovi, the home-screen web app)
+// Hivo Space for iPhone: Cloudflare Pages worker (deployed as _worker.js).
+// /hovi/*            the Hivo Space shell (static files of web/hovi, the home-screen web app)
 // /__gs/<sub>/<path> https://<sub>.gemspace.com/<path>: Gem Space's servers (REST, WebSocket) on this origin,
 //                    so the page needs no CORS from them; they see Origin web.gemspace.com, as in a browser.
 //                    /__gs/<sub>@<account>/... is the same for one account: through its proxy when it has one

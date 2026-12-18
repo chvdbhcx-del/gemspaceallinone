@@ -1,4 +1,4 @@
-//! Hovi Space desktop: one window, an account rail on the left and one isolated webview per
+//! Hivo Space desktop: one window, an account rail on the left and one isolated webview per
 //! Gem Space account (its own WebView2 data folder, so its own cookies and storage, and its own proxy).
 //! The Gem Space web app itself is loaded unmodified from https://web.gemspace.com/.
 
@@ -73,7 +73,7 @@ fn apply_scale(app: &AppHandle) {
 const ACC_PREFIX: &str = "acc-";
 
 /// Injected into every account webview before the page's own scripts. It reroutes the page's web
-/// notifications to Hovi Space (so they carry the account name), forwards account hotkeys and reads the
+/// notifications to Hivo Space (so they carry the account name), forwards account hotkeys and reads the
 /// chat list the page shows for "Все чаты" (shared/chats.js). It sends or types only when the user asks: a
 /// broadcast (`__hoviSendBg`, `__gemspaceSend`) or a template put into the message field without sending
 /// (`__gemspaceInsert`).
@@ -81,17 +81,17 @@ const ACC_PREFIX: &str = "acc-";
 const INJECT_JS: &str = concat!(
     "try {\n",
     include_str!("inject.js"),
-    "\n} catch (e) { console.error('Hovi Space: inject.js', e); }\ntry {\n",
+    "\n} catch (e) { console.error('Hivo Space: inject.js', e); }\ntry {\n",
     include_str!("../../shared/chats.js"),
-    "\n} catch (e) { console.error('Hovi Space: chats.js', e); }\ntry {\n",
+    "\n} catch (e) { console.error('Hivo Space: chats.js', e); }\ntry {\n",
     include_str!("../../shared/crm.js"),
-    "\n} catch (e) { console.error('Hovi Space: crm.js', e); }\ntry {\n",
+    "\n} catch (e) { console.error('Hivo Space: crm.js', e); }\ntry {\n",
     include_str!("../../shared/forward.js"),
-    "\n} catch (e) { console.error('Hovi Space: forward.js', e); }\ntry {\n",
+    "\n} catch (e) { console.error('Hivo Space: forward.js', e); }\ntry {\n",
     include_str!("../../shared/folders.js"),
-    "\n} catch (e) { console.error('Hovi Space: folders.js', e); }\ntry {\n",
+    "\n} catch (e) { console.error('Hivo Space: folders.js', e); }\ntry {\n",
     include_str!("../../shared/motion.js"),
-    "\n} catch (e) { console.error('Hovi Space: motion.js', e); }\n"
+    "\n} catch (e) { console.error('Hivo Space: motion.js', e); }\n"
 );
 
 #[derive(Default)]
@@ -163,7 +163,7 @@ pub(crate) struct Live {
     chats_seen: HashSet<String>,
     /// accounts whose page is not on Gem Space (see is_gem): they get no permissions, data or scripts
     off_gem: HashSet<String>,
-    /// accounts whose new proxy applies only after a restart of Hovi Space (the rail offers it)
+    /// accounts whose new proxy applies only after a restart of Hivo Space (the rail offers it)
     restart_needed: HashSet<String>,
     /// accounts put to sleep because their page failed again and again; until they are opened again
     crashed: HashSet<String>,
@@ -357,7 +357,7 @@ struct AccountView {
     unread: u32,
     attention: bool,
     awake: bool,
-    /// its new proxy applies after a restart of Hovi Space
+    /// its new proxy applies after a restart of Hivo Space
     restart_needed: bool,
     /// put to sleep because its page failed again and again
     crashed: bool,
@@ -469,15 +469,15 @@ fn publish_now(app: &AppHandle) {
     let view = snapshot(app);
     let _ = app.emit_to(RAIL, "state", &view);
     push_meta(app);
-    let title = if view.total_unread > 0 { format!("({}) Hovi Space", view.total_unread) } else { "Hovi Space".into() };
+    let title = if view.total_unread > 0 { format!("({}) Hivo Space", view.total_unread) } else { "Hivo Space".into() };
     if let Some(w) = main_window(app) {
         let _ = w.set_title(&title);
     }
     if let Some(tray) = app.tray_by_id("tray") {
         let tip = if view.total_unread > 0 {
-            format!("Hovi Space: {} непрочитанных", view.total_unread)
+            format!("Hivo Space: {} непрочитанных", view.total_unread)
         } else {
-            "Hovi Space".into()
+            "Hivo Space".into()
         };
         let _ = tray.set_tooltip(Some(tip));
     }
@@ -590,7 +590,7 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
     // each account its own profile, so its own cookies and storage); an account with a proxy has its own,
     // since the proxy is set for a whole browser
     if account.shared && !account.wants_shared() {
-        return Err(tauri::Error::Io(std::io::Error::other("Перезапустите Hovi Space, чтобы аккаунт открылся со своим прокси")));
+        return Err(tauri::Error::Io(std::io::Error::other("Перезапустите Hivo Space, чтобы аккаунт открылся со своим прокси")));
     }
     if app.state::<AppState>().live.lock().unwrap().relocating.contains(&account.id) {
         return Err(tauri::Error::Io(std::io::Error::other("Вход аккаунта переносится, подождите несколько секунд")));
@@ -691,7 +691,7 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             }
             match kind {
                 // calls; notifications as in a browser where they were allowed (Gem Space's sign-in may
-                // ask for them). Once signed in, inject.js reroutes the page's notifications to Hovi Space.
+                // ask for them). Once signed in, inject.js reroutes the page's notifications to Hivo Space.
                 PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::Notifications => PermissionResponse::Allow,
                 _ => PermissionResponse::Default,
             }
@@ -846,7 +846,7 @@ fn recovery_for(kind: i32, recent_failures: usize, short_of_memory: bool) -> Rec
     if recent_failures > MAX_FAILURES || (short_of_memory && base == Recovery::Reload) { Recovery::Sleep } else { base }
 }
 
-/// Without this a crashed or hung account page stays white or frozen until the user restarts Hovi Space;
+/// Without this a crashed or hung account page stays white or frozen until the user restarts Hivo Space;
 /// under memory pressure with many accounts Windows kills such page processes.
 #[cfg(windows)]
 fn watch_process_failures(app: &AppHandle, wv: &Webview, id: &str) {
@@ -1418,7 +1418,7 @@ async fn update_account(
 
 /// After an account's proxy was set, changed or removed: its local proxy server stops (relay.rs); an account
 /// of the shared browser that now has a proxy sleeps until the restart (it would stay online there without it,
-/// and cannot be opened before the restart, see create_account_webview). Returns whether Hovi Space must
+/// and cannot be opened before the restart, see create_account_webview). Returns whether Hivo Space must
 /// restart for the new proxy: it moves between the shared browser and one of its own at the next start
 /// (store::prepare_profiles), and WebView2 takes a proxy when the account's browser starts, so a running
 /// account keeps the old one. The rail shows it (AccountView::restart_needed).
@@ -1635,7 +1635,7 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
             live.overlay || live.search
         };
         if covered {
-            return Err("E_VIEW: этот аккаунт отправляет только на экране, закройте окно Hovi Space".into());
+            return Err("E_VIEW: этот аккаунт отправляет только на экране, закройте окно Hivo Space".into());
         }
         let mut rx = reserved.renew();
         switch_to(&app, &account)?;
@@ -2106,8 +2106,8 @@ async fn backup_export(app: AppHandle) -> Result<Option<String>, String> {
         .dialog()
         .file()
         .set_title("Сохранить резервную копию")
-        .set_file_name(format!("Hovi Space {day}.json"))
-        .add_filter("Резервная копия Hovi Space", &["json"])
+        .set_file_name(format!("Hivo Space {day}.json"))
+        .add_filter("Резервная копия Hivo Space", &["json"])
         .blocking_save_file()
     else {
         return Ok(None);
@@ -2126,7 +2126,7 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
         .dialog()
         .file()
         .set_title("Восстановить из резервной копии")
-        .add_filter("Резервная копия Hovi Space", &["json"])
+        .add_filter("Резервная копия Hivo Space", &["json"])
         .blocking_pick_file()
     else {
         return Ok(None);
@@ -2134,10 +2134,10 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
     let path = path.into_path().map_err(|e| e.to_string())?;
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     if meta.len() > 5_000_000 {
-        return Err("Файл слишком большой для резервной копии Hovi Space".into());
+        return Err("Файл слишком большой для резервной копии Hivo Space".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-    let backup: store::Backup = serde_json::from_str(&text).map_err(|_| "Это не резервная копия Hovi Space".to_string())?;
+    let backup: store::Backup = serde_json::from_str(&text).map_err(|_| "Это не резервная копия Hivo Space".to_string())?;
     let (added, updated, proxies) = app.state::<AppState>().store.lock().unwrap().restore(backup)?;
     save(&app);
     // a changed proxy is handled as in the account editor
@@ -2155,7 +2155,7 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
         (a, u) => format!("Добавлено аккаунтов: {a}, обновлено: {u}. В новые нужно войти заново."),
     };
     if restart {
-        text.push_str(" Новый прокси включится после перезапуска Hovi Space.");
+        text.push_str(" Новый прокси включится после перезапуска Hivo Space.");
     }
     Ok(Some(text))
 }
@@ -2593,7 +2593,7 @@ async fn login_report(app: AppHandle) -> Result<Option<String>, String> {
         .dialog()
         .file()
         .set_title("Сохранить отчёт о входе")
-        .set_file_name(format!("Hovi Space вход {}.txt", chrono_day()))
+        .set_file_name(format!("Hivo Space вход {}.txt", chrono_day()))
         .add_filter("Текст", &["txt"])
         .blocking_save_file()
     else {
@@ -2606,7 +2606,7 @@ async fn login_report(app: AppHandle) -> Result<Option<String>, String> {
         store.accounts.iter().map(|a| format!("[{}] {}{}", a.id, a.name, if a.proxy.is_some() { " (прокси)" } else { "" })).collect()
     };
     let mut text = format!(
-        "Hovi Space {} · {} · WebView2 {}\nВремя в отчёте UTC.\n{}\n\n",
+        "Hivo Space {} · {} · WebView2 {}\nВремя в отчёте UTC.\n{}\n\n",
         app.package_info().version,
         std::env::consts::OS,
         tauri::webview_version().unwrap_or_default(),
@@ -2630,7 +2630,7 @@ async fn acc_hotkey(app: AppHandle, webview: Webview, key: String) {
     handle_hotkey(&app, &key);
 }
 
-/// Restarts Hovi Space (the rail offers it when a new proxy waits for it, AccountView::restart_needed).
+/// Restarts Hivo Space (the rail offers it when a new proxy waits for it, AccountView::restart_needed).
 #[tauri::command]
 async fn restart_app(app: AppHandle) {
     save(&app);
@@ -2737,7 +2737,7 @@ pub fn run() {
                 }
             }
             update::start_checks(handle.clone());
-            // reminders of chats: checked every 15 seconds while Hovi Space runs, and at once after a start
+            // reminders of chats: checked every 15 seconds while Hivo Space runs, and at once after a start
             let app_remind = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
@@ -2753,7 +2753,7 @@ pub fn run() {
             });
 
             let window = WindowBuilder::new(app, MAIN)
-                .title("Hovi Space")
+                .title("Hivo Space")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(760.0, 480.0)
                 .build()?;
@@ -2771,10 +2771,10 @@ pub fn run() {
                 let _ = rail.set_zoom(z);
             }
 
-            let show = MenuItem::with_id(app, "show", "Открыть Hovi Space", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Открыть Hivo Space", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("tray").tooltip("Hovi Space").menu(&menu).show_menu_on_left_click(false);
+            let mut tray = TrayIconBuilder::with_id("tray").tooltip("Hivo Space").menu(&menu).show_menu_on_left_click(false);
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray = tray.icon(icon);
             }
@@ -2850,7 +2850,7 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Hovi Space");
+        .expect("error while running Hivo Space");
 }
 
 #[cfg(test)]

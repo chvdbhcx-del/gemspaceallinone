@@ -1,4 +1,4 @@
-# Hovi Space for iPhone: the home-screen web app on Cloudflare Pages (web/, plus the shared scripts).
+# Hivo Space for iPhone: the home-screen web app on Cloudflare Pages (web/, plus the shared scripts).
 # A pull request checks that it builds and that the proxy serves Gem Space with each account apart;
 # main deploys it when the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set.
 name: Web (iPhone)

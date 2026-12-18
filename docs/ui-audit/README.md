@@ -1,6 +1,6 @@
 # UI audit
 
-A loop of design reviews and fixes of Hovi Space on every platform (Windows rail UI, the menus Hovi Space
+A loop of design reviews and fixes of Hivo Space on every platform (Windows rail UI, the menus Hivo Space
 adds to Gem Space's page, Android), in dark and light themes. Each cycle: a reviewer looks at fresh
 screenshots as a UI/UX designer and lists defects; a fixer fixes them; the build and tests run again.
 The log of cycles is [LOG.md](LOG.md).

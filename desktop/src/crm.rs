@@ -201,7 +201,7 @@ pub fn due(reminders: &BTreeMap<String, i64>, told: &BTreeMap<String, i64>, now:
 /// page's account, or the statuses or templates. `get` is a page that has just loaded and asks for them.
 /// Statuses and templates from a page are only added or changed, never deleted (a page with an old copy
 /// must not take away what the rail added); the ban-risk warning is read only in the rail or a dialog of
-/// Hovi Space, so a page's `warned` is not taken (unknown fields are ignored).
+/// Hivo Space, so a page's `warned` is not taken (unknown fields are ignored).
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct MetaEdit {

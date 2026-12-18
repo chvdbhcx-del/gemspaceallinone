@@ -1,5 +1,5 @@
 // Builds web/dist for Cloudflare Pages: the worker as _worker.js/ (index.js, proxy.js), the shell in hovi/, and the shared scripts
-// of Hovi Space (../shared, the same files Windows and Android inject) in hovi/shared/.
+// of Hivo Space (../shared, the same files Windows and Android inject) in hovi/shared/.
 import { cpSync, mkdirSync, rmSync, copyFileSync, readdirSync } from 'node:fs';
 const here = new URL('.', import.meta.url).pathname;
 const dist = here + 'dist/';

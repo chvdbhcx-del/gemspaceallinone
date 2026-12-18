@@ -1,8 +1,8 @@
-// Hovi Space: shared chat list. Runs in every account page after inject.js. It only READS the chat list
+// Hivo Space: shared chat list. Runs in every account page after inject.js. It only READS the chat list
 // that the page already shows (name, time, preview, unread count, avatar of the rows in the DOM) and
-// hands it to Hovi Space for the "Все чаты" list across accounts. Nothing is sent anywhere else. It relies
+// hands it to Hivo Space for the "Все чаты" list across accounts. Nothing is sent anywhere else. It relies
 // on Gem Space's data-test="group-link" rows; if their markup changes, the list simply stays empty and
-// Hovi Space shows a hint instead. It acts in Gem Space only when the user asks: __gemspaceSend below for a
+// Hivo Space shows a hint instead. It acts in Gem Space only when the user asks: __gemspaceSend below for a
 // broadcast (рассылка) to chats they picked (in the background when it can, else typed), and __gemspaceInsert
 // for a template, which is only put into the message field and never sent.
 (function () {
@@ -67,8 +67,8 @@
     return out.map(function (c) { delete c.place; return c; });
   }
 
-  // The signed-in account's own picture (the "my profile" button over the chat list) for its tile in Hovi Space's
-  // rail. It is shrunk here to a small JPEG, loaded through this page's own connection (its proxy), so Hovi Space
+  // The signed-in account's own picture (the "my profile" button over the chat list) for its tile in Hivo Space's
+  // rail. It is shrunk here to a small JPEG, loaded through this page's own connection (its proxy), so Hivo Space
   // keeps it while the account sleeps and never loads it itself; if the picture's server does not allow that,
   // nothing is sent (the rail shows no address). No picture (Gem Space's letter avatar): '' and the tile keeps
   // its initials. Nothing is reported while the button is not on the page.
@@ -105,7 +105,7 @@
   }
 
   // Chat pictures of the list, for "Все чаты": shrunk here to 64 px JPEGs, loaded through this page's own
-  // connection (its proxy), so Hovi Space never loads anything itself. Kept by address; a picture not ready
+  // connection (its proxy), so Hivo Space never loads anything itself. Kept by address; a picture not ready
   // yet (or one that cannot be loaded) goes as '' and the row shows its initials.
   var AVA_MAX = 16000;
   var avaCache = Object.create(null);
@@ -162,7 +162,7 @@
     timer = null;
     var list;
     try { list = read(); } catch (e) { return; }
-    // a chat list means the account is signed in: from now on Hovi Space reroutes its notifications (inject.js)
+    // a chat list means the account is signed in: from now on Hivo Space reroutes its notifications (inject.js)
     if (list.length && window.__gemspaceInstall) {
       try { localStorage.setItem('hovi-signed-in', '1'); } catch (e) {}
       window.__gemspaceInstall();
@@ -388,7 +388,7 @@
   window.__gemspaceInsert = function (name, body, names, token) {
     function answer(ok, error) {
       try {
-        // from the page itself (shared/crm.js): a callback instead of a token for Hovi Space
+        // from the page itself (shared/crm.js): a callback instead of a token for Hivo Space
         if (typeof token === 'function') token(ok, error || '');
         else if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' });
       } catch (e) {}

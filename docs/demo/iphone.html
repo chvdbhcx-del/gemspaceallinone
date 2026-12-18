@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hovi Space iPhone mock</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hivo Space iPhone mock</title>
 <!-- Layout mock for the iPhone web app (not built yet). ?v=A top strip, ?v=B bottom strip, ?v=C account list, ?v=C2 account opened from the list. ?dark -->
 <style>
 @font-face { font-family: "Nunito"; src: url("../../desktop/ui/fonts/Nunito.woff2") format("woff2"); font-weight: 200 1000; }
@@ -62,7 +62,7 @@ const page='<iframe src="chat.html?phone"></iframe>', home='<div class="home"><s
 let html='';
 if(v==='A')html=status+strip('')+page+home;
 if(v==='B'){A.length=5;html=status+page.replace('<iframe','<iframe style="border-bottom:0"')+strip('bottom')+home}
-if(v==='C'){html=status+`<div class="lt"><div class="big"><h1>Hovi Space</h1><span class="gear">${GEAR}</span></div><div class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>Поиск по аккаунтам и чатам</div>`+
+if(v==='C'){html=status+`<div class="lt"><div class="big"><h1>Hivo Space</h1><span class="gear">${GEAR}</span></div><div class="srch"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>Поиск по аккаунтам и чатам</div>`+
  `<div class="row u"><div class="a feed">${CHAT}</div><div class="m"><div class="t"><span class="n">Все чаты</span><span class="tm">12:42</span></div><div class="b"><span class="p">Чаты всех аккаунтов одним списком</span><b>19</b></div></div></div>`+
  A.map(([n,c,u,att,on,aw,p,t])=>`<div class="row${u||att?' u':''}${aw?'':' sleep'}"><div class="a" style="background:${c}">${ini(n)}</div><div class="m"><div class="t"><span class="n">${n}</span><span class="tm">${t}</span></div><div class="b"><span class="p">${p}</span>${u?`<b>${u}</b>`:att?'<b style="min-width:12px;height:12px;padding:0"></b>':aw?'':'<span class="z">☾</span>'}</div></div></div>`).join('')+
  `<div class="addb">+ Добавить аккаунт</div></div>`+home.replace('class="home"','class="home" style="background:var(--page)"')}

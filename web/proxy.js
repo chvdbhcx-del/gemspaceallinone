@@ -1,4 +1,4 @@
-// Hovi Space for iPhone: Gem Space's servers through the user's own proxy (SOCKS5 or HTTP CONNECT, with or
+// Hivo Space for iPhone: Gem Space's servers through the user's own proxy (SOCKS5 or HTTP CONNECT, with or
 // without a login). A web app on iPhone cannot pick a proxy itself, so the Pages worker opens the connection:
 // a TCP socket to the proxy, the proxy's handshake to <host>:443, then TLS to the Gem Space server inside it.
 // Plain requests are sent as HTTP/1.1 and read whole; WebSockets are relayed frame by frame.

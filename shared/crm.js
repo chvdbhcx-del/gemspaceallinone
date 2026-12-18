@@ -1,8 +1,8 @@
-// Hovi Space: statuses, reminders, notes and quick-reply templates inside Gem Space's own page, as in
+// Hivo Space: statuses, reminders, notes and quick-reply templates inside Gem Space's own page, as in
 // Hivogram. Extra items go into the menu of a chat (right click on it in the list) and into the "⋮" menu of
 // the open chat, the open chat's header shows its status, reminder and note, the chat list shows them next to
 // the names, and a templates button sits next to the attach button of the message field.
-// What the user keeps is stored by Hovi Space on this computer or phone, never by Gem Space: the page gets it
+// What the user keeps is stored by Hivo Space on this computer or phone, never by Gem Space: the page gets it
 // with __hoviMeta(...) and hands each change back with __gemspaceMeta(edit) (inject.js). A template is only
 // put into the message field (shared/chats.js, __gemspaceInsert), never sent. It relies on Gem Space's
 // data-test="group-link", "chat-header", "attach-button" and "menu-item-*"; if those change, the items
@@ -90,7 +90,7 @@
     return d.getDate() + '.' + two(d.getMonth() + 1) + ' ' + hm;
   }
 
-  // the user's changes are shown at once and handed to Hovi Space, which sends the tidied state back
+  // the user's changes are shown at once and handed to Hivo Space, which sends the tidied state back
   function setNote(chat, note) {
     note = String(note || '').trim().slice(0, 1000);
     if (note) M.notes[chat] = note; else delete M.notes[chat];
@@ -429,7 +429,7 @@
   function noteDialog(chat) {
     modal(function (box, close) {
       var had = M.notes[chat] || '';
-      box.innerHTML = '<h3>Заметка</h3><p class="hovi-hint">' + esc(chat) + ' · видна только вам, в Hovi Space</p>' +
+      box.innerHTML = '<h3>Заметка</h3><p class="hovi-hint">' + esc(chat) + ' · видна только вам, в Hivo Space</p>' +
         '<textarea rows="6" maxlength="1000" placeholder="Например: хочет скидку, перезвонить после 15:00"></textarea>';
       var ta = box.querySelector('textarea');
       ta.value = had;
@@ -450,7 +450,7 @@
   function timeDialog(chat) {
     modal(function (box, close) {
       var start = M.reminders[chat] && M.reminders[chat] > Date.now() ? M.reminders[chat] : Math.ceil(at(1) / 9e5) * 9e5;
-      box.innerHTML = '<h3>Напомнить</h3><p class="hovi-hint">' + esc(chat) + ' · Hovi Space покажет уведомление в это время</p>' +
+      box.innerHTML = '<h3>Напомнить</h3><p class="hovi-hint">' + esc(chat) + ' · Hivo Space покажет уведомление в это время</p>' +
         '<input type="datetime-local">';
       var inp = box.querySelector('input');
       inp.value = localInput(start);

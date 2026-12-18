@@ -1,6 +1,6 @@
 {
-  "name": "Hovi Space",
-  "short_name": "Hovi Space",
+  "name": "Hivo Space",
+  "short_name": "Hivo Space",
   "start_url": "/hovi/",
   "scope": "/",
   "display": "standalone",

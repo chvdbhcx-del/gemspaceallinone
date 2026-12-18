@@ -60,8 +60,8 @@ object Backup {
         json: String, accounts: MutableList<Account>, s: Settings, labels: MutableList<Label>,
         chatLabels: MutableMap<String, MutableList<String>>, meta: ChatMeta? = null, newId: () -> String,
     ): Pair<Int, Int> {
-        val o = try { JSONObject(json) } catch (e: Exception) { throw IllegalArgumentException("Это не резервная копия Hovi Space") }
-        if (o.optString("app") != "hovi-space" || o.optInt("format") != 1) throw IllegalArgumentException("Это не резервная копия Hovi Space")
+        val o = try { JSONObject(json) } catch (e: Exception) { throw IllegalArgumentException("Это не резервная копия Hivo Space") }
+        if (o.optString("app") != "hovi-space" || o.optInt("format") != 1) throw IllegalArgumentException("Это не резервная копия Hivo Space")
         var added = 0
         var updated = 0
         val renamed = HashMap<String, String>()
