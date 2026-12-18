@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the README screenshot grids from docs/screens (made by docs/make-screens.js).
+"""Build the README screenshot grids from docs/screens (made by docs/make-screens.js and docs/make-iphone-screens.js).
 
 Every desktop tile and every phone tile lands at the same pixel size with its caption baked in
 as a pill, so GitHub can't stretch columns by caption length.
@@ -41,6 +41,17 @@ GRIDS = {
         ('android-notify', 'Уведомления'),
         ('android-settings', 'Настройки'),
         ('android-welcome', 'Первый запуск'),
+    ]),
+    # node docs/make-iphone-screens.js
+    'grid-iphone': ('phone', 4, [
+        ('iphone-account', 'Аккаунты сверху'),
+        ('iphone-chats', 'Все чаты'),
+        ('iphone-chat-menu', 'Меню чата'),
+        ('iphone-feed', 'Лента'),
+        ('iphone-list', 'Вид «Список»'),
+        ('iphone-acc-menu', 'Меню аккаунта'),
+        ('iphone-broadcast', 'Рассылка'),
+        ('iphone-proxy', 'Прокси'),
     ]),
 }
 
