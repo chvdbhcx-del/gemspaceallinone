@@ -268,3 +268,8 @@ body.kb .rows { padding-bottom: 0; }
 .sheet .inp, .sheet .num, .sheet .sbtn, .sheet .stp { background: var(--sheet); }
 .mi + .mi::before { border-color: var(--line); }
 @media (prefers-color-scheme: dark) { .mi + .mi::before { border-color: #38373c; } .sheet .scard .inp { background: #1c1b1e; } }
+.pxv { font: 500 16px "Nunito", system-ui; padding: 4px 0 2px; word-break: break-all; }
+.pxerr { color: var(--acc); font-size: 14px; font-weight: 600; margin: 8px 2px 0; }
+.hintx.c { text-align: center; margin: 4px 8px 12px; }
+.pane > .hintx { margin: 0 4px 14px; }
+.badge.warn { background: #ffa726; }

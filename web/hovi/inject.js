@@ -79,15 +79,19 @@
       if (!h) return u;
       if (h[1] === 'web') return location.origin + x.pathname + x.search + x.hash;
       var base = (x.protocol === 'wss:' || x.protocol === 'ws:') ? location.origin.replace(/^http/, 'ws') : location.origin;
-      return base + '/__gs/' + h[1] + x.pathname + x.search + x.hash;
+      return base + '/__gs/' + h[1] + (acc !== 'default' ? '@' + acc : '') + x.pathname + x.search + x.hash;
     } catch (e) { return u; }
   }
   window.__hoviRewrite = rw;
-  var of = window.fetch;
+  var of = window.fetch, lastPx = '';
   window.fetch = function (input, init) {
     if (typeof input === 'string' || input instanceof URL) input = rw(input);
     else if (input && input.url) { var n = rw(input.url); if (n !== input.url) input = new Request(n, input); }
-    return of.call(window, input, init);
+    // the account's proxy (the worker marks its answers): dead or alive, for the mark on the account's tile
+    return of.call(window, input, init).then(function (r) {
+      try { var px = r.headers.get('x-hovi-proxy'); if (px && px !== lastPx) { lastPx = px; post({ t: 'proxy', ok: px !== 'error' }); } } catch (e) {}
+      return r;
+    });
   };
   var xo = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (meth, u) {
