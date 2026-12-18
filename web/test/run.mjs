@@ -3,6 +3,7 @@
 // Run from web/: node test/run.mjs (needs wrangler and playwright installed).
 import { spawn } from 'node:child_process';
 import { startProxies } from './proxy.mjs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -98,7 +99,19 @@ try {
     s.onclose = (e) => { clearTimeout(t); ok('close ' + e.code); };
   }), base.replace('http', 'ws') + '/__gs/dotgem@t3/websocket/v3/subscribe');
   console.log('websocket through the proxy:', ws);
+  // the handshake's answer, direct and through the proxy, must be the same
+  const hs = (acc, cookie) => new Promise((ok) => {
+    const rq = http.request(base + '/__gs/dotgem@' + acc + '/websocket/v3/subscribe', { headers: { Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: base, Cookie: cookie } });
+    rq.on('upgrade', (res, sock) => { sock.destroy(); ok(String(res.statusCode)); });
+    rq.on('response', (res) => { ok(res.statusCode + ' ' + (res.headers['x-hovi-proxy'] || '')); res.resume(); });
+    rq.on('error', (e) => ok('error ' + e.message));
+    rq.setTimeout(20000, () => { rq.destroy(); ok('timeout'); });
+    rq.end();
+  });
+  const direct = await hs('t9', ''), via = await hs('t3', 'hovi_px_t3=' + encodeURIComponent(px.socks));
+  console.log('websocket handshake: direct', direct, '| through the proxy', via);
   check(px.seen.some((x) => x === 'socks dotgem.gemspace.com') && ws !== 'timeout', 'WebSocket goes through the account proxy');
+  check(direct.split(' ')[0] === via.split(' ')[0], 'WebSocket handshake through the proxy answers like the direct one');
   px.close();
   await b.close();
 } catch (e) {
