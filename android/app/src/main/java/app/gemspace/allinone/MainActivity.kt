@@ -299,6 +299,49 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        pausedAt = System.currentTimeMillis()
+    }
+
+    // ---------- «Автоответ в нерабочее время» (Night.kt) ----------
+
+    /** when Hivo Space last left the screen (0 = on screen since the start) */
+    private var pausedAt = 0L
+    /** tokens of the after-hours texts in flight → their account (bridge "sent") */
+    private val nightTokens = HashMap<String, String>()
+
+    /** A new message in a chat of [account] (bridge "notify"): at night, with Hivo Space off the screen, the ready
+     *  text goes to that chat once per night, in the background. */
+    private fun nightReply(account: String, chat: String, kind: String) {
+        val c = store.night
+        if (!c.enabled || chat.isBlank()) return
+        val now = System.currentTimeMillis()
+        val away = c.awayMin == 0 || (!resumed && pausedAt > 0 && now - pausedAt >= c.awayMin * 60_000L) || (!resumed && pausedAt == 0L)
+        val localMin = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L)
+        val key = "$account|$chat"
+        val night = nightDecide(c, kind, key, away, localMin, store.nightDone) ?: return
+        if (hourWait(sentAt[account].orEmpty(), now) > 0 || store.sentToday(account) >= store.settings.bcLimit) return
+        val wv = views[account] ?: return
+        store.nightDone.entries.removeAll { it.value < night - 1 }
+        store.nightDone[key] = night
+        store.save()
+        val token = "n" + store.newId()
+        nightTokens[token] = account
+        val q = { v: String -> JSONObject.quote(v) }
+        // a short pause, as a person would take
+        bcHandler.postDelayed({
+            wv.evaluateJavascript(
+                "if (window.__hoviSendBg) window.__hoviSendBg(${q(chat)}, ${q(nightText(c))}, ${q(token)}); " +
+                    "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'E_NOBG' });", null)
+        }, 4_000)
+        // no answer: it may still have gone out, the chat stays answered for this night
+        bcHandler.postDelayed({ nightTokens.remove(token) }, 70_000)
+    }
+
+    /** The page's answer for an after-hours text; false when [token] is not one. */
+    private fun nightResult(token: String, ok: Boolean): Boolean {
+        val account = nightTokens.remove(token) ?: return false
+        if (ok) countSent(account)
+        return true
     }
 
     /** The night mode and the font scale the bar was built for (the activity handles these changes itself). */
@@ -2681,6 +2724,49 @@ class MainActivity : AppCompatActivity() {
         }
         preview.setOnCheckedChangeListener { _, on -> s.notifyPreview = on; store.save() }
         keep.setOnCheckedChangeListener { _, on -> s.keepAlive = on; store.save(); updateKeepAlive() }
+        sheet.section("Работа с клиентами")
+        val cn = sheet.card()
+        val nc = store.night
+        val nightOn = sheet.toggle(cn, R.drawable.ic_clock, "Автоответ в нерабочее время",
+            "Ночью на личное сообщение один раз уходит ваш готовый текст, если Hivo Space не открыт. Как в Hivo Max и Hivo WA", nc.enabled)
+        val nightBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
+        fun timeField(v: String) = styleField(EditText(this).apply {
+            setText(v); isSingleLine = true; gravity = Gravity.CENTER; inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+        })
+        val fromF = timeField(nc.from); val toF = timeField(nc.to)
+        nightBox.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply { text = "С"; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(0, 0, dp(8), 0) })
+            addView(fromF, LinearLayout.LayoutParams(dp(84), dp(48)))
+            addView(TextView(context).apply { text = "до"; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(dp(12), 0, dp(8), 0) })
+            addView(toF, LinearLayout.LayoutParams(dp(84), dp(48)))
+        })
+        val awayLabel = TextView(this).apply { textSize = 13f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(10), 0, dp(4)) }
+        fun syncAway() { awayLabel.text = if (nc.awayMin == 0) "Отвечать всегда в эти часы (нажмите, чтобы изменить)" else "Если Hivo Space не открыт ${nc.awayMin} мин (нажмите, чтобы изменить)" }
+        syncAway()
+        awayLabel.setOnClickListener { nc.awayMin = NIGHT_AWAY[(NIGHT_AWAY.indexOf(nc.awayMin) + 1) % NIGHT_AWAY.size]; store.save(); syncAway() }
+        nightBox.addView(awayLabel)
+        val nightText = styleField(EditText(this).apply {
+            setText(nc.text); minLines = 2; maxLines = 5; gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(android.text.InputFilter.LengthFilter(1000))
+        })
+        nightBox.addView(nightText)
+        nightBox.addView(TextView(this).apply {
+            text = "{с} и {до} заменятся на время. Для всех аккаунтов, только в личных чатах, пока Hivo Space работает в фоне."
+            textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
+        })
+        cn.addView(nightBox)
+        nightBox.visibility = if (nc.enabled) View.VISIBLE else View.GONE
+        nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); nightBox.visibility = if (on) View.VISIBLE else View.GONE }
+        fun saveNight() {
+            parseHm(fromF.text.toString())?.let { nc.from = hm(it) }
+            parseHm(toF.text.toString())?.let { nc.to = hm(it) }
+            nc.text = nightText.text.toString().trim().ifEmpty { NIGHT_TEXT }
+            store.save()
+        }
+        listOf(fromF, toF, nightText).forEach { f -> f.setOnFocusChangeListener { _, has -> if (!has) saveNight() } }
         sheet.section("Память")
         val c2 = sheet.card()
         val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Спящий режим", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
@@ -2812,6 +2898,7 @@ class MainActivity : AppCompatActivity() {
         sheet.row(c3, R.drawable.ic_refresh, "Версия ${BuildConfig.VERSION_NAME}",
             "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет", check)
         sheet.dialog.setOnDismissListener {
+            saveNight()
             enforceSleep()
             updateKeepAlive()
             render()
@@ -3238,6 +3325,7 @@ class MainActivity : AppCompatActivity() {
         if (o.optString("t") == "sent") {
             // the page's code for two chats of that name (C5) may come apart from its words
             val err = o.optString("error").let { if (o.optString("code") == "E_DUP" && !isDup(it)) "E_DUP: $it" else it }
+            if (nightResult(o.optString("token"), o.optBoolean("ok"))) return
             if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (goneResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
             bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
@@ -3249,6 +3337,7 @@ class MainActivity : AppCompatActivity() {
         if (account.personalOnly && o.optString("kind") in setOf("group", "channel")) return
         val added = feed.push(id, o.optString("title"), o.optString("body"), o.optString("nid"), System.currentTimeMillis())
         if (!added) return
+        nightReply(id, o.optString("title"), o.optString("kind"))
         val visible = resumed && store.active == id
         if (store.active != id) attention += id
         render()

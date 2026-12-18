@@ -142,6 +142,9 @@ class Store(context: Context?) {
     val sentAt = mutableMapOf<String, MutableList<Long>>()
     /** notes, statuses, reminders and templates (Crm.kt) */
     val meta = ChatMeta()
+    /** «Автоответ в нерабочее время» (Night.kt) and the chats it answered: "<account>|<chat>" → the night */
+    val night = NightConfig()
+    val nightDone = mutableMapOf<String, Long>()
 
     init {
         val raw = prefs?.getString("state", null)
@@ -190,6 +193,14 @@ class Store(context: Context?) {
         }
         settings.clampBroadcast()
         settings.clampPatrol()
+        o.optJSONObject("night")?.let { n ->
+            night.enabled = n.optBoolean("enabled")
+            night.from = n.optString("from", "19:00").takeIf { parseHm(it) != null } ?: "19:00"
+            night.to = n.optString("to", "09:00").takeIf { parseHm(it) != null } ?: "09:00"
+            night.awayMin = n.optInt("awayMin", 10).takeIf { it in NIGHT_AWAY } ?: 10
+            night.text = n.optString("text", NIGHT_TEXT).take(1000)
+        }
+        o.optJSONObject("nightDone")?.let { m -> m.keys().forEach { k -> nightDone[k] = m.optLong(k) } }
         try {
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
@@ -264,6 +275,9 @@ class Store(context: Context?) {
         val at = JSONObject()
         sentAt.forEach { (k, v) -> v.filter { now - it < 3_600_000L }.takeIf { it.isNotEmpty() }?.let { at.put(k, JSONArray(it)) } }
         o.put("sentAt", at)
+        o.put("night", JSONObject().put("enabled", night.enabled).put("from", night.from).put("to", night.to)
+            .put("awayMin", night.awayMin).put("text", night.text))
+        o.put("nightDone", JSONObject(nightDone as Map<*, *>))
         meta.write(o)
         prefs?.edit()?.putString("state", o.toString())?.apply()
     }
