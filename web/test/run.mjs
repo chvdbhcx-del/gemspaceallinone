@@ -120,9 +120,15 @@ try {
     try {
       const pg = await (await br.newContext(opts)).newPage();
       await pg.goto(base + '/hovi/');
-      await pg.evaluate(() => { document.body.innerHTML = '<iframe name="hovi:tg" src="/login/telegram" style="width:390px;height:700px"></iframe>'; });
+      await pg.evaluate(() => { document.body.innerHTML = '<iframe name="hovi:tg" src="/" style="width:390px;height:700px"></iframe>'; });
       const f = await (async () => { for (let i = 0; i < 40; i++) { const x = pg.frames().find((y) => y.name() === 'hovi:tg'); if (x) return x; await pg.waitForTimeout(250); } })();
-      return await f.waitForSelector('a[href*="t.me/"]', { timeout: 30000 }).then(() => 'link', () => 'no link');
+      // the sign-in page first (QR), then its Telegram option, as a person would open it
+      await f.waitForSelector('canvas, svg', { timeout: 30000 }).catch(() => {});
+      await pg.waitForTimeout(3000);
+      await f.evaluate(() => { history.pushState({}, '', '/login/telegram'); dispatchEvent(new PopStateEvent('popstate', { state: {} })); });
+      const res = await f.waitForSelector('a[href*="t.me/"]', { timeout: 30000 }).then(() => 'link', () => 'no link');
+      if (res !== 'link') console.log('  ' + type.name() + ' frame at', await f.evaluate(() => location.pathname + ' | ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 200)).catch((e) => String(e)));
+      return res;
     } finally { await br.close(); }
   };
   check(await tgLink(chromium, {}) === 'link', 'Telegram sign-in link appears (Chromium)');
