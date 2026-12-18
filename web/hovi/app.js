@@ -7,7 +7,7 @@
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
 (function () {
   'use strict';
-  var VERSION = '0.3.0';
+  var VERSION = '0.3.1';
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
   var KEY = 'hovi-shell';
@@ -295,6 +295,7 @@
         save(); renderStrip(); renderList();
         return;
       }
+      if (o.t === 'log') { addLog(id, o.lines); return; }
       if (o.t === 'proxy') {
         var ap = acc(id), dead = !o.ok;
         if (!!ap.proxyDead !== dead) {
@@ -1138,6 +1139,28 @@
     if (editing && mode === 'own') setTimeout(function () { var i = box.querySelector('#pxin'); if (i) i.focus(); }, 320);
   }
 
+  // ---- sign-in report («Отчёт о входе»), as on Windows: what each account's page did until it signed in ----
+  var LOGKEY = 'hovi-log';
+  function readLog() { try { var v = JSON.parse(localStorage.getItem(LOGKEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function addLog(id, lines) {
+    if (!Array.isArray(lines) || !lines.length) return;
+    var a = acc(id), d = new Date(), tm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+    var all = readLog().concat(lines.slice(0, 300).map(function (l) { return tm + ' [' + (a ? a.name : id) + '] ' + String(l).slice(0, 500); }));
+    try { localStorage.setItem(LOGKEY, JSON.stringify(all.slice(-3000))); } catch (e) {}
+  }
+  function reportText() {
+    var lines = readLog();
+    return 'Hovi Space ' + VERSION + ' для iPhone, отчёт о входе ' + new Date().toLocaleString('ru') + '\n' + navigator.userAgent + '\n' +
+      'Аккаунты: ' + S.accounts.map(function (a) { return a.name + (a.signed ? ' (вошёл)' : ' (не вошёл)') + (proxyOf(a) ? ', прокси ' + proxyHost(proxyOf(a)) : ''); }).join('; ') + '\n\n' +
+      (lines.length ? lines.join('\n') : 'Записей нет: отчёт пишется, пока аккаунт не вошёл. Попробуйте войти и сохраните отчёт снова.') + '\n';
+  }
+  function shareReport() {
+    var name = 'hovi-space-otchet-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
+    var file = new File([reportText()], name, { type: 'text/plain' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(function () {}); return; }
+    var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+
   // ---- settings ----
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
@@ -1156,6 +1179,9 @@
       '<div class="slbl">Резервная копия</div><div class="mgroup">' +
       '<button class="mi" data-go="save">' + ico('save') + '<span>Сохранить в файл<em>Без входа в аккаунты</em></span></button>' +
       '<label class="mi">' + ico('open') + '<span>Загрузить из файла<em>Подходит и копия с ПК или Android</em></span><input type="file" id="bfile" accept="application/json,.json" hidden></label></div>' +
+      '<div class="slbl">Если вход не проходит</div><div class="mgroup">' +
+      '<button class="mi" data-go="report">' + ico('note') + '<span>Отчёт о входе<em>Попробуйте войти, затем отправьте файл. Только адреса запросов и ошибки, без переписки</em></span><small>' + readLog().length + '</small></button>' +
+      (readLog().length ? '<button class="mi red" data-go="report-clear">' + ico('trash') + '<span>Очистить отчёт</span></button>' : '') + '</div>' +
       '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
       'Поэтому о новых сообщениях Hovi Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
@@ -1169,7 +1195,7 @@
         return;
       }
       var g = e.target.closest('[data-go]');
-      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); return; }
+      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
       var b = e.target.closest('[data-s]'); if (!b) return; tap();
       if (b.dataset.s === '-') S.maxAwake = Math.max(1, S.maxAwake - 1);
       if (b.dataset.s === '+') S.maxAwake = Math.min(8, S.maxAwake + 1);
