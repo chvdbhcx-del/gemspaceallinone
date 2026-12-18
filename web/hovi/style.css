@@ -272,3 +272,4 @@ body.kb .rows { padding-bottom: 0; }
 .pxerr { color: var(--acc); font-size: 14px; font-weight: 600; margin: 8px 2px 0; }
 .hintx.c { text-align: center; margin: 4px 8px 12px; }
 .pane > .hintx { margin: 0 4px 14px; }
+.badge.warn { background: #ffa726; }

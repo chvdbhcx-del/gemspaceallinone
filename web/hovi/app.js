@@ -295,6 +295,14 @@
         save(); renderStrip(); renderList();
         return;
       }
+      if (o.t === 'proxy') {
+        var ap = acc(id), dead = !o.ok;
+        if (!!ap.proxyDead !== dead) {
+          ap.proxyDead = dead; save(); renderStrip();
+          if (dead) banner(ap, { title: 'Прокси не отвечает', body: 'Вход в аккаунт сохранён. Замените прокси или выберите «Без прокси»' }, function () { proxySheet(id); });
+        }
+        return;
+      }
       if (o.t === 'avatar') {
         var v = /^data:image\/(jpeg|png|webp);base64,/.test(o.avatar || '') ? String(o.avatar).slice(0, 60000) : '';
         var aa = acc(id); if (aa.avatar !== v) { aa.avatar = v; save(); renderStrip(); }
@@ -349,7 +357,7 @@
       h += '<button class="tile' + (S.active === a.id ? ' on' : '') + (asleep ? ' sleep' : '') + '" data-id="' + a.id + '" data-hold="acc" aria-label="' + esc(a.name) + '"><span class="ring"></span>' +
         '<span class="ava" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span><span class="moon">' + ico('moon') + '</span>' +
         (a.pinned ? '<span class="pinm">' + ico('pin') + '</span>' : '') +
-        '<span class="lbl">' + esc(a.name) + '</span>' + (u ? '<span class="badge">' + (u > 999 ? '999+' : u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
+        '<span class="lbl">' + esc(a.name) + '</span>' + (a.proxyDead && proxyOf(a) ? '<span class="badge warn">!</span>' : u ? '<span class="badge">' + (u > 999 ? '999+' : u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
     });
     h += '<button class="tile" data-act="add" aria-label="Добавить аккаунт"><span class="ic">' + ico('plus') + '</span><span class="lbl">Добавить</span></button>';
     h += '<button class="tile" data-act="settings" aria-label="Настройки"><span class="ic">' + ico('gear') + '</span><span class="lbl">Настройки</span></button>';
@@ -1063,6 +1071,7 @@
   }
   function proxyOf(a) { return a.proxy === '-' ? '' : a.proxy || S.proxy || ''; }
   function proxyHint(a) {
+    if (a.proxyDead && proxyOf(a)) return 'Не отвечает: ' + proxyHost(proxyOf(a));
     if (a.proxy === '-') return 'Без прокси';
     if (a.proxy) return 'Свой: ' + proxyHost(a.proxy);
     return S.proxy ? 'Общий: ' + proxyHost(S.proxy) : 'Нет';
@@ -1085,7 +1094,7 @@
       return '<div class="grab"></div><h2>Прокси</h2><p class="sub">' + (a ? esc(a.name) : 'Для всех аккаунтов, у которых нет своего') + '</p>' +
         (a ? '<div class="seg3" id="pxmode"><button data-m="all"' + (mode === 'all' ? ' class="on"' : '') + '>Общий</button><button data-m="own"' + (mode === 'own' ? ' class="on"' : '') + '>Свой</button><button data-m="none"' + (mode === 'none' ? ' class="on"' : '') + '>Без прокси</button></div>' : '') +
         field + info +
-        '<p class="hintx">Сообщения, счётчики и вход в Gem Space пойдут через прокси. Звонки идут напрямую с iPhone. Если Gem Space привязал вход к адресу, после смены прокси может понадобиться войти заново.</p>' +
+        '<p class="hintx">Сообщения, счётчики и вход в Gem Space пойдут через прокси. Звонки идут напрямую с iPhone. Вход в аккаунт хранится на iPhone и при смене прокси не сбрасывается.</p>' +
         '<button class="pbtn" id="pxok">' + (mode === 'own' && editing ? 'Проверить и сохранить' : 'Готово') + '</button>' +
         (!a && cur ? '<button class="gbtn red" id="pxdel">Убрать прокси</button>' : '') + '<button class="gbtn" data-act="close">Отмена</button>';
     }
@@ -1094,6 +1103,7 @@
     function apply(v) {
       var before = S.accounts.map(proxyOf);
       if (a) a.proxy = v; else S.proxy = v;
+      S.accounts.forEach(function (x) { x.proxyDead = false; });
       save(); syncProxy();
       reloadFor(S.accounts.filter(function (x, i) { return proxyOf(x) !== before[i]; }).map(function (x) { return x.id; }));
       closeSheet();
