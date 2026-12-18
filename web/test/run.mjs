@@ -119,6 +119,9 @@ try {
     const br = await type.launch();
     try {
       const pg = await (await br.newContext(opts)).newPage();
+      const seen = [];
+      pg.on('request', (rq) => { if (/getClientConfig/.test(rq.url())) seen.push('sent ' + rq.method() + ' body ' + (rq.postData() || '').length); });
+      pg.on('response', async (r) => { if (/getClientConfig/.test(r.url())) seen.push(r.status() + ' ' + (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)); });
       await pg.goto(base + '/hovi/');
       await pg.evaluate(() => { document.body.innerHTML = '<iframe name="hovi:tg" src="/" style="width:390px;height:700px"></iframe>'; });
       const f = await (async () => { for (let i = 0; i < 40; i++) { const x = pg.frames().find((y) => y.name() === 'hovi:tg'); if (x) return x; await pg.waitForTimeout(250); } })();
@@ -128,6 +131,7 @@ try {
       await f.evaluate(() => { history.pushState({}, '', '/login/telegram'); dispatchEvent(new PopStateEvent('popstate', { state: {} })); });
       const res = await f.waitForSelector('a[href*="t.me/"]', { timeout: 30000 }).then(() => 'link', () => 'no link');
       if (res !== 'link') console.log('  ' + type.name() + ' frame at', await f.evaluate(() => location.pathname + ' | ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 200)).catch((e) => String(e)));
+      console.log('  ' + type.name() + ' getClientConfig:', seen.join(' || ') || '(none)');
       return res;
     } finally { await br.close(); }
   };
