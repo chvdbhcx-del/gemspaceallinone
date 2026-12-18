@@ -698,7 +698,10 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
             if off {
                 return PermissionResponse::Deny;
             }
+            let no_calls = app_perm.state::<AppState>().store.lock().unwrap().accounts.iter().any(|a| a.id == id_perm && a.no_calls);
             match kind {
+                // «Микрофон и камера» switched off for this account (right-click menu): no calls from it
+                PermissionKind::Microphone | PermissionKind::Camera if no_calls => PermissionResponse::Deny,
                 // calls; notifications as in a browser where they were allowed (Gem Space's sign-in may
                 // ask for them). Once signed in, inject.js reroutes the page's notifications to Hivo Space.
                 PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::Notifications => PermissionResponse::Allow,
@@ -1352,6 +1355,24 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
     save(&app);
     switch_to(&app, &id)?;
     Ok(id)
+}
+
+/// «Микрофон и камера» of one account on or off (right-click menu of its tile): off, its page gets neither.
+#[tauri::command]
+async fn set_calls(app: AppHandle, id: String, on: bool) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let a = store.accounts.iter_mut().find(|a| a.id == id).ok_or("нет такого аккаунта")?;
+        a.no_calls = !on;
+    }
+    save(&app);
+    publish(&app);
+    // the page asked already: a reload makes it ask again
+    if let Some(wv) = app.get_webview(&label_of(&id)) {
+        let _ = wv.eval("location.reload()");
+    }
+    Ok(())
 }
 
 /// «Только личные сообщения» on or off for one account, or for all of them (`id` none): their red dot, count
@@ -3049,6 +3070,7 @@ pub fn run() {
             add_account,
             update_account,
             set_personal_only,
+            set_calls,
             night_get,
             night_set,
             ai_get,

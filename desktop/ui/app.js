@@ -826,6 +826,7 @@ const MENU_ICONS = {
   reload: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.34-5.66"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 4v4.5h-4.5"/>',
   sleep: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/>',
   pin: '<path fill-rule="evenodd" d="M21.678 10.778a1 1 0 0 1-1.415 0L14.9 16.142v2.207a1.5 1.5 0 0 1-.439 1.06l-.914.915a1.5 1.5 0 0 1-2.121 0l-3.182-3.182-3.536 3.536a1 1 0 0 1-1.414-1.414l3.535-3.536-3.182-3.182a1.5 1.5 0 0 1 0-2.121l.915-.915a1.5 1.5 0 0 1 1.06-.439h2.207l5.364-5.364a1 1 0 0 1 1.415-1.414l7.07 7.071a1 1 0 0 1 0 1.414m-13.021.293 5.95-5.95 4.242 4.243-5.95 5.95v2.828l-.414.414-7.07-7.07.413-.415z"/>',
+  mic: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3"/>',
   person: '<path fill-rule="evenodd" d="M4.016 19.432c.125-2.203.98-4.022 2.347-5.315C7.84 12.722 9.845 12 12 12a9 9 0 0 1 1.194.076c1.695.218 3.244.907 4.443 2.04C19.12 15.52 20 17.542 20 20a1 1 0 1 1-2 0c0-1.96-.689-3.439-1.737-4.43a5 5 0 0 0-.417-.355C14.828 14.436 13.498 14 12 14c-1.712 0-3.205.57-4.263 1.57a5 5 0 0 0-.375.394C6.527 16.94 6 18.284 6 20a1 1 0 1 1-2 0 10 10 0 0 1 .016-.568M16.7 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M12.2 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/>',
   people: '<path fill-rule="evenodd" d="M7.5 12C3.4 12 0 15.4 0 19.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-4.1-3.4-7.5-7.5-7.5m0-1C5 11 3 9 3 6.5S5 2 7.5 2 12 4 12 6.5 10 11 7.5 11m0-7C6.1 4 5 5.1 5 6.5S6.1 9 7.5 9 10 7.9 10 6.5 8.9 4 7.5 4m10 8c-1.9 0-3.5-1.6-3.5-3.5S15.6 5 17.5 5 21 6.6 21 8.5 19.4 12 17.5 12m0-5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5S19 9.3 19 8.5 18.3 7 17.5 7m.4 6c2.9 0 5.4 2 5.9 4.8 0 1.024-.8 1.2-.8 1.2s-1.234.198-1.5-1c-.4-1.8-1.7-3-3.6-3-.326 0-.72.1-1.07.218-.526.177-1.131-.02-1.38-.518-.248-.497-.048-1.106.474-1.297.588-.215 1.301-.403 1.976-.403"/>',
   up: '<g transform="rotate(90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
@@ -884,6 +885,11 @@ async function accountMenu(a, i) {
     id: 'personal', text: 'Только личные сообщения', on: !!a.personal_only,
     action: () => invoke('set_personal_only', { id: a.id, on: !a.personal_only }).catch(alertErr),
   }, 'person']);
+  // «Микрофон и камера»: calls from this account; off, its page gets neither (it reloads to ask again)
+  rows.push([{
+    id: 'calls', text: 'Микрофон и камера', on: !a.no_calls,
+    action: () => invoke('set_calls', { id: a.id, on: !!a.no_calls }).catch(alertErr),
+  }, 'mic']);
   if (state.accounts.length > 1) {
     rows.push([{
       id: 'personal-all', text: allPersonal ? 'Группы и каналы снова у всех аккаунтов' : 'Только личные у всех аккаунтов',

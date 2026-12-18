@@ -38,6 +38,9 @@ pub struct Account {
     /// channels are left out (right-click menu of its tile)
     #[serde(default)]
     pub personal_only: bool,
+    /// microphone and camera are not given to its page (calls off), right-click menu of its tile
+    #[serde(default)]
+    pub no_calls: bool,
 }
 
 /// A JPEG/PNG/WebP picture as a base64 data URL of at most `max` characters (nothing that could leave the
@@ -59,7 +62,7 @@ impl Account {
     }
 
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false, no_calls: false }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
@@ -688,6 +691,7 @@ impl Store {
                 }
                 mine.pinned = a.pinned;
                 mine.personal_only = a.personal_only;
+                mine.no_calls = a.no_calls;
                 updated += 1;
             } else {
                 let id = if safe_id(&a.id) && !self.pending_delete.contains(&a.id) { a.id.clone() } else { new_id() };
@@ -699,6 +703,7 @@ impl Store {
                 // browser instead of a browser of its own each (dozens of browsers until the next start)
                 account.shared = account.wants_shared();
                 account.personal_only = a.personal_only;
+                account.no_calls = a.no_calls;
                 self.accounts.push(account);
                 added += 1;
             }

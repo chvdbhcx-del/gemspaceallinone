@@ -42,6 +42,7 @@ fn main() {
         "set_search",
         "rail_resize",
         "restart_app",
+        "set_calls",
         "night_get",
         "night_set",
         "ai_get",
