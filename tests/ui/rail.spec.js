@@ -68,7 +68,7 @@ async function main() {
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) #s-view');
     await p.click(`#s-view button[data-v="${v}"]`);
-    await p.click('#f-ok');
+    await p.click('#ov-close'); // settings save as they change; × keeps them
     await p.waitForSelector('#overlay', { state: 'hidden' });
     await p.waitForFunction((v) => document.body.dataset.view === v, v);
   };
@@ -87,7 +87,7 @@ async function main() {
     await p.locator('#s-personal').evaluate((el) => el.closest('label').click());
     await p.waitForFunction(() => window.__calls.some((x) => x[0] === 'set_personal_only'));
     assert.deepStrictEqual((await calls('set_personal_only')).pop(), { id: null, on: true });
-    await p.click('#f-ok');
+    await p.click('#ov-close'); // settings save as they change; × keeps them
     await p.waitForSelector('#overlay', { state: 'hidden' });
     await p.evaluate(() => { window.__answer = null; });
   });
@@ -103,7 +103,7 @@ async function main() {
     await p.locator('#s-patrol').evaluate((el) => el.closest('label').click());
     assert.ok(await p.locator('#s-pace-row').evaluate((r) => r.classList.contains('off')), 'no patrol: the pace row is dimmed');
     await p.locator('#s-patrol').evaluate((el) => el.closest('label').click());
-    await p.click('#f-ok');
+    await p.click('#ov-close'); // settings save as they change; × keeps them
     await p.waitForSelector('#overlay', { state: 'hidden' });
     const s = (await calls('set_settings')).pop().settings;
     assert.deepStrictEqual([s.patrol, s.patrol_pace, s.patrol_every, s.patrol_slots, s.patrol_visit], [true, 'custom', 5, 2, 30]);
@@ -120,7 +120,7 @@ async function main() {
     assert.match(await p.textContent('#s-night-sum'), /19:00/);
     await p.locator('#s-night').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
     if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-night.png') });
-    await p.click('#f-ok');
+    await p.click('#ov-close'); // settings save as they change; × keeps them
     await p.waitForSelector('#overlay', { state: 'hidden' });
     const c = (await calls('night_set')).pop().config;
     assert.deepStrictEqual([c.enabled, c.away_min, c.from, c.to, c.zone, c.text], [true, 30, '19:00', '09:00', 'kyiv', 'Добрый вечер! Ответим после {до}.']);
