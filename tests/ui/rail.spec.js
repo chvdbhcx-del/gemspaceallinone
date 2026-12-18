@@ -152,6 +152,25 @@ async function main() {
     await p.evaluate(() => { window.__answer = null; });
   });
 
+  await step('settings: «Авто-повтор рассылки» after 48 h with a reminder', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-rp', { state: 'attached' });
+    await p.locator('#s-rp').evaluate((el) => el.closest('label').click());
+    assert.ok(await p.locator('#s-rp-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+    assert.ok(await p.locator('#s-rp-text').isHidden(), 'the same message: no text to write');
+    await p.locator('#s-rp-after [data-v="48"]').evaluate((b) => b.click());
+    await p.locator('#s-rp-what [data-v="own"]').evaluate((b) => b.click());
+    assert.ok(await p.locator('#s-rp-text').isVisible(), 'a reminder: its text');
+    await p.fill('#s-rp-text', 'Напомню о скидке');
+    await p.locator('#s-rp').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
+    if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-repeat.png') });
+    await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const c = (await calls('repeat_set')).pop().config;
+    assert.deepStrictEqual([c.enabled, c.after_h, c.what, c.text, c.night], [true, 48, 'own', 'Напомню о скидке', true]);
+    assert.ok(c.accounts.length > 0, 'every account is in by default');
+  });
+
   await step('«Все чаты» opens with rows and closes', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');

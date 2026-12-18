@@ -41,6 +41,8 @@
     "allow-night-set",
     "allow-ai-get",
     "allow-ai-set",
-    "allow-ai-models"
+    "allow-ai-models",
+    "allow-repeat-get",
+    "allow-repeat-set"
   ]
 }

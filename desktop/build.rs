@@ -47,6 +47,8 @@ fn main() {
         "ai_get",
         "ai_set",
         "ai_models",
+        "repeat_get",
+        "repeat_set",
     ])))
     .expect("failed to run tauri-build");
 }

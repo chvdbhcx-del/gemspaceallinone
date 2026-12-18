@@ -7,6 +7,7 @@ mod feed;
 mod night;
 mod ai;
 mod aireply;
+mod repeat;
 mod relay;
 mod store;
 mod update;
@@ -1478,6 +1479,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.meta.forget_account(&id);
         store.sent.remove(&id);
         store.sent_at.remove(&id);
+        store.repeat_book.forget_account(&id);
         let mut live = st.live.lock().unwrap();
         live.unread.remove(&id);
         live.personal.remove(&id);
@@ -1594,7 +1596,16 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 /// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
-    send_text(app, account, name, text, true).await
+    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), true).await?;
+    // «Авто-повтор»: the chat now waits for an answer
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let c = store.repeat.clone();
+        store.repeat_book.sent_by_us(&c, &account, &name, text.trim(), feed::now_ms());
+    }
+    save(&app);
+    Ok(n)
 }
 
 /// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
@@ -2184,6 +2195,20 @@ fn chrono_day() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Minutes since midnight by the computer's clock (UTC elsewhere, for tests).
+#[cfg(windows)]
+fn local_minute() -> u32 {
+    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+    let mut t = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut t) };
+    u32::from(t.wHour) * 60 + u32::from(t.wMinute)
+}
+
+#[cfg(not(windows))]
+fn local_minute() -> u32 {
+    ((feed::now_ms() / 60_000) % 1440) as u32
+}
+
 #[cfg(windows)]
 fn local_date() -> (i64, i64, i64) {
     use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
@@ -2399,6 +2424,17 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     };
     if !added {
         return;
+    }
+    // «Авто-повтор»: the client answered
+    let answered = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let before = store.repeat_book.waiting.len();
+        store.repeat_book.answered(&id, &title);
+        store.repeat_book.waiting.len() != before
+    };
+    if answered {
+        save(&app);
     }
     if !night_reply(&app, &id, &title, kind.as_deref().unwrap_or("")) {
         ai_reply(&app, &id, &title, &body, kind.as_deref().unwrap_or(""));
@@ -2662,6 +2698,108 @@ async fn night_set(app: AppHandle, config: night::Config) -> Result<(), String> 
     Ok(())
 }
 
+// ---------- «Авто-повтор» (repeat.rs) ----------
+
+/// The account's chat list came: a waiting chat whose last message is no longer ours (or that has unread
+/// messages) got an answer.
+fn repeat_seen(app: &AppHandle, account: &str) {
+    let changed = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let live = st.live.lock().unwrap();
+        let Some(rows) = live.chats.get(account) else { return };
+        let gone: Vec<String> = store
+            .repeat_book
+            .waiting
+            .values()
+            .filter(|t| t.account == account)
+            .filter(|t| rows.iter().any(|r| r.name == t.chat && (r.unread > 0 || (!r.preview.is_empty() && !repeat::still_ours(&r.preview, &t.text)))))
+            .map(|t| t.chat.clone())
+            .collect();
+        for chat in &gone {
+            store.repeat_book.answered(account, chat);
+        }
+        !gone.is_empty()
+    };
+    if changed {
+        save(app);
+    }
+}
+
+/// Every 15 seconds: one due repeat goes, in the background, if the chat list still shows our message last.
+fn repeat_due(app: &AppHandle) {
+    let pick = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let c = store.repeat.clone();
+        let due = store.repeat_book.due(&c, feed::now_ms(), local_minute());
+        let live = st.live.lock().unwrap();
+        let mut pick = None;
+        for (k, t) in due {
+            // the chat must be in the list the page showed, still with our message last; else it waits
+            let Some(row) = live.chats.get(&t.account).and_then(|rows| rows.iter().find(|r| r.name == t.chat)) else { continue };
+            if row.unread > 0 || !repeat::still_ours(&row.preview, &t.text) {
+                continue; // repeat_seen drops it
+            }
+            if live.waiters.values().any(|(a, _)| a == &t.account) {
+                continue; // the account sends something else now
+            }
+            if !store.repeat_book.take(&t.account, &chrono_day(), c.daily_limit) {
+                continue;
+            }
+            store.repeat_book.waiting.remove(&k);
+            store.repeat_book.done.insert(k);
+            pick = Some((t.account.clone(), t.chat.clone(), c.text_for(&t.text)));
+            break;
+        }
+        pick
+    };
+    let Some((account, chat, text)) = pick else { return };
+    save(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = send_text(app.clone(), account.clone(), chat, text, false).await {
+            diag(&app, &account, &format!("авто-повтор: {}", e.chars().take(120).collect::<String>()));
+        }
+    });
+}
+
+#[derive(Serialize)]
+struct RepeatView {
+    config: repeat::Config,
+    after: Vec<u32>,
+    /// chats waiting for their repeat, per account
+    waiting: BTreeMap<String, u32>,
+}
+
+#[tauri::command]
+async fn repeat_get(app: AppHandle) -> RepeatView {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    let mut waiting = BTreeMap::new();
+    for t in store.repeat_book.waiting.values() {
+        *waiting.entry(t.account.clone()).or_insert(0) += 1;
+    }
+    RepeatView { config: store.repeat.clone(), after: repeat::AFTER.to_vec(), waiting }
+}
+
+#[tauri::command]
+async fn repeat_set(app: AppHandle, config: repeat::Config) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let mut config = config.clean(&store.repeat, feed::now_ms());
+        let known: HashSet<String> = store.accounts.iter().map(|a| a.id.clone()).collect();
+        config.accounts.retain(|a| known.contains(a));
+        // switched off: nothing waits any more
+        if !config.enabled {
+            store.repeat_book.waiting.clear();
+        }
+        store.repeat = config;
+    }
+    save(&app);
+}
+
 /// The chat list an account's page shows (read only, see shared/chats.js).
 #[tauri::command]
 async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, personal: Option<u32>) {
@@ -2696,6 +2834,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
         };
         counted_new || rows_new || proxy_ok
     };
+    repeat_seen(&app, &id);
     if moved_ok {
         // its sign-in came along to the shared browser: the old folder can go
         diag(&app, &id, "shared browser: still signed in, the old folder is deleted");
@@ -2915,6 +3054,8 @@ pub fn run() {
             ai_get,
             ai_set,
             ai_models,
+            repeat_get,
+            repeat_set,
             check_proxy,
             remove_account,
             move_account,
@@ -3004,6 +3145,7 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
                 remind_due(&app_remind);
+                repeat_due(&app_remind);
             });
             // the memory guard and the patrol of sleeping accounts, every 5 seconds; the patrol creates
             // webviews, so not on the main thread

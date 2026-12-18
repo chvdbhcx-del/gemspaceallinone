@@ -1352,6 +1352,11 @@ async function openOverlay(kind, a) {
     const ac = (av && av.config) || { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: '', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] };
     const aProviders = (av && av.providers) || [];
     const aAccounts = new Set(ac.accounts || []);
+    // «Авто-повтор» of broadcast messages (repeat.rs)
+    const rv = await invoke('repeat_get').catch(() => null);
+    const rc = (rv && rv.config) || { enabled: false, after_h: 24, what: 'same', text: 'Здравствуйте! Напомню о своём сообщении выше 🙂', night: true, daily_limit: 30, accounts: [], enabled_at: 0 };
+    const rAccounts = new Set(rc.accounts || []);
+    const rWaiting = Object.values((rv && rv.waiting) || {}).reduce((a, b) => a + b, 0);
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
@@ -1402,7 +1407,19 @@ async function openOverlay(kind, a) {
           <div class="seg" id="s-ai-away" role="radiogroup" aria-label="Если вас нет у компьютера">${((av && av.away) || [0, 2, 5, 10, 30]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === ac.away_min ? 'on' : ''}">${v ? v + '\u00a0мин' : 'Всегда'}</button>`).join('')}<span class="seg-pill"></span></div>
           <div class="night-sub">В каких аккаунтах</div>
           <div class="chips" id="s-ai-acc">${state.accounts.map((x) => `<button type="button" class="chip${aAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${aAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
-          <div class="pace-sum">ИИ видит то, что было в уведомлениях этого чата, и свои ответы. Не больше ${esc(String(ac.daily_limit || 100))} ответов в день с аккаунта, только в личных чатах, только пока Hivo Space запущен. Переданный вам чат ИИ не трогает 12 часов.</div>
+          <div class="pace-sum ai-sum">ИИ видит то, что было в уведомлениях этого чата, и свои ответы. Не больше ${esc(String(ac.daily_limit || 100))} ответов в день с аккаунта, только в личных чатах, только пока Hivo Space запущен. Переданный вам чат ИИ не трогает 12 часов.</div>
+        </div>
+        ${row(REFRESH_PATH, 's-rp', rc.enabled, 'Авто-повтор рассылки', 'Если на сообщение рассылки не ответили, через заданное время оно уходит в чат ещё раз. Один раз на чат. Как в Hivo WA и Hivo Max')}
+        <div class="night-box" id="s-rp-box">
+          <div class="night-sub">Повторить, если не ответили за</div>
+          <div class="seg" id="s-rp-after" role="radiogroup" aria-label="Повторить через">${((rv && rv.after) || [12, 24, 36, 48, 72]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === rc.after_h ? 'on' : ''}">${v}\u00a0ч</button>`).join('')}<span class="seg-pill"></span></div>
+          <div class="night-sub">Что отправить</div>
+          <div class="seg" id="s-rp-what" role="radiogroup" aria-label="Что отправить">${[['same', 'То же сообщение'], ['own', 'Напоминание']].map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === rc.what ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div>
+          <textarea id="s-rp-text" rows="2" maxlength="1000">${esc(rc.text || '')}</textarea>
+          <label class="rp-night"><input type="checkbox" id="s-rp-night" ${rc.night ? 'checked' : ''}> Не отправлять ночью (21:00–9:00), дождаться утра</label>
+          <div class="night-sub">В каких аккаунтах</div>
+          <div class="chips" id="s-rp-acc">${state.accounts.map((x) => `<button type="button" class="chip${rAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${rAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
+          <div class="pace-sum">Повторяется только то, что ушло рассылкой из Hivo Space после включения. Ответ клиента виден по уведомлению или по списку чатов. ${rWaiting ? `Сейчас ждут повтора: <b>${rWaiting}</b>.` : 'Сейчас ничего не ждёт повтора.'} Не больше ${esc(String(rc.daily_limit || 30))} повторов в день с аккаунта.</div>
         </div>
       </div>
       <div class="set-label">Спящий режим</div>
@@ -1462,7 +1479,7 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer" hidden><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away'), $('#s-rp-after'), $('#s-rp-what')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
@@ -1470,6 +1487,7 @@ async function openOverlay(kind, a) {
           seg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); btn.classList.add('on'); segSync(); movePill();
           if (seg.id === 's-pace') syncPace();
           if (seg.id.startsWith('s-night')) syncNight();
+          if (seg.id === 's-rp-what') syncRp();
           if (seg.id === 's-view') { $('#s-view-hint').textContent = VIEWS.find(([v]) => v === btn.dataset.v)[2]; syncFind(); }
         };
       });
@@ -1547,6 +1565,27 @@ async function openOverlay(kind, a) {
       accounts: [...$('#s-ai-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
     });
     let aiSaved = JSON.stringify(formAi());
+    const syncRp = () => {
+      $('#s-rp-box').classList.toggle('open', $('#s-rp').checked);
+      $('#s-rp-text').hidden = (($('#s-rp-what .on') || {}).dataset?.v || 'same') !== 'own';
+    };
+    $('#s-rp').addEventListener('change', () => {
+      if ($('#s-rp').checked && !$('#s-rp-acc .chip.on')) $('#s-rp-acc').querySelectorAll('.chip').forEach((c) => { c.classList.add('on'); c.setAttribute('aria-pressed', 'true'); });
+      syncRp();
+      if ($('#s-rp').checked) requestAnimationFrame(() => ['#s-rp-after', '#s-rp-what'].forEach((q) => segPill($(q))));
+    });
+    $('#s-rp-acc').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { c.classList.toggle('on'); c.setAttribute('aria-pressed', String(c.classList.contains('on'))); }; });
+    syncRp();
+    const formRp = () => ({
+      ...rc,
+      enabled: $('#s-rp').checked,
+      after_h: Number(($('#s-rp-after .on') || {}).dataset?.v ?? 24),
+      what: ($('#s-rp-what .on') || {}).dataset?.v || 'same',
+      text: $('#s-rp-text').value,
+      night: $('#s-rp-night').checked,
+      accounts: [...$('#s-rp-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
+    });
+    let rpSaved = JSON.stringify(formRp());
     let aiKeySaved = '';
     $('#s-ai-key').addEventListener('input', () => { if (av) av.has_key = av.has_key || !!$('#s-ai-key').value.trim(); syncAi(); });
     // the list view has its own search field over the accounts: the search button is not shown there
@@ -1659,6 +1698,11 @@ async function openOverlay(kind, a) {
         aiSaved = JSON.stringify(aiNow);
         if (aiKey) aiKeySaved = aiKey;
       }
+      const rpNow = formRp();
+      if (JSON.stringify(rpNow) !== rpSaved) {
+        try { await invoke('repeat_set', { config: rpNow }); } catch (e) { alertErr(e); return false; }
+        rpSaved = JSON.stringify(rpNow);
+      }
       const night = formNight();
       if (JSON.stringify(night) !== nightSaved) {
         try { await invoke('night_set', { config: night }); } catch (e) { alertErr(e); return false; }
@@ -1675,7 +1719,7 @@ async function openOverlay(kind, a) {
     // Hivo family: settings save as you change them, as in Hivogram, Hivo WA and Hivo Max (no «Сохранить»)
     const autoSave = () => { clearTimeout(autoSave.t); autoSave.t = setTimeout(() => { if ($('#s-notif')) save(); }, 400); };
     $('#ov-body').onchange = () => { if ($('#s-notif')) autoSave(); };
-    $('#ov-body').onclick = (e) => { if ($('#s-notif') && e.target.closest('.seg button, .stepper button, #s-night-acc .chip, #s-ai-acc .chip')) autoSave(); };
+    $('#ov-body').onclick = (e) => { if ($('#s-notif') && e.target.closest('.seg button, .stepper button, #s-night-acc .chip, #s-ai-acc .chip, #s-rp-acc .chip')) autoSave(); };
     // Hivo family layout: on a wide window the sections are listed on the left, as in Hivogram's settings
     {
       let nav = $('#set-nav');

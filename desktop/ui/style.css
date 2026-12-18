@@ -926,3 +926,4 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .ai-hint { color: var(--muted); font-size: var(--fs-sm); line-height: 1.4; }
 .ai-hint:empty { display: none; }
 #s-ai-box.open { max-height: 1800px; }
+.rp-night { display: flex; align-items: center; gap: 8px; font-weight: 600; }

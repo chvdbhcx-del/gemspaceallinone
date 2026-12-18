@@ -244,6 +244,9 @@ pub struct Store {
     pub ai: crate::aireply::Config,
     pub ai_key: String,
     pub ai_book: crate::aireply::Book,
+    /// «Авто-повтор» of broadcast messages (repeat.rs)
+    pub repeat: crate::repeat::Config,
+    pub repeat_book: crate::repeat::Book,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -270,6 +273,8 @@ impl Default for Store {
             ai: Default::default(),
             ai_key: String::new(),
             ai_book: Default::default(),
+            repeat: Default::default(),
+            repeat_book: Default::default(),
             load_failed: false,
         }
     }
@@ -634,6 +639,8 @@ pub struct Backup {
     /// «ИИ-ответы» without the key
     #[serde(default)]
     pub ai: Option<crate::aireply::Config>,
+    #[serde(default)]
+    pub repeat: Option<crate::repeat::Config>,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
@@ -653,6 +660,7 @@ impl Store {
             templates: self.templates.clone(),
             night: Some(self.night.clone()),
             ai: Some(self.ai.clone()),
+            repeat: Some(self.repeat.clone()),
         }
     }
 
@@ -710,6 +718,11 @@ impl Store {
         if let Some(mut ai) = b.ai.and_then(|a| a.clean().ok()) {
             ai.accounts = ai.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
             self.ai = ai;
+        }
+        if let Some(rp) = b.repeat {
+            let mut rp = rp.clean(&self.repeat, crate::feed::now_ms());
+            rp.accounts = rp.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
+            self.repeat = rp;
         }
         let mut labels = self.labels.clone();
         for l in b.labels {
