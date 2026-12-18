@@ -1347,6 +1347,11 @@ async function openOverlay(kind, a) {
     const nv = await invoke('night_get').catch(() => null);
     const nc = (nv && nv.config) || { enabled: false, from: '19:00', to: '09:00', zone: 'kyiv', away_min: 10, text: '', accounts: [], texts: {} };
     const nAccounts = new Set(nc.accounts || []);
+    // «ИИ-ответы» (aireply.rs): the key never comes back to the page, only whether one is saved
+    const av = await invoke('ai_get').catch(() => null);
+    const ac = (av && av.config) || { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: '', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] };
+    const aProviders = (av && av.providers) || [];
+    const aAccounts = new Set(ac.accounts || []);
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
@@ -1376,6 +1381,28 @@ async function openOverlay(kind, a) {
           <div class="night-sub">В каких аккаунтах</div>
           <div class="chips" id="s-night-acc">${state.accounts.map((x) => `<button type="button" class="chip${nAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${nAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
           <div class="pace-sum" id="s-night-sum"></div>
+        </div>
+        ${row(TEXT_PATH, 's-ai', ac.enabled, 'ИИ-ответы', 'ИИ отвечает на личные сообщения по вашей базе знаний, а сложные вопросы передаёт вам. Как в Hivo Max и Hivo WA')}
+        <div class="night-box" id="s-ai-box">
+          <div class="night-sub">Сервис ИИ</div>
+          <select id="s-ai-provider" aria-label="Сервис ИИ">${aProviders.map((x) => `<option value="${esc(x.id)}"${x.id === ac.provider ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
+          <input type="text" id="s-ai-base" placeholder="Адрес сервера, например http://localhost:11434/v1" value="${esc(ac.base_url || '')}" spellcheck="false">
+          <input type="password" id="s-ai-key" placeholder="${av && av.has_key ? 'Ключ сохранён. Вставьте новый, чтобы заменить' : 'Ключ API'}" autocomplete="off" spellcheck="false">
+          <small class="ai-hint" id="s-ai-hint"></small>
+          <div class="night-sub">Модель</div>
+          <div class="ai-model"><input type="text" id="s-ai-model" list="s-ai-models" value="${esc(ac.model || '')}" spellcheck="false"><datalist id="s-ai-models"></datalist><button type="button" class="btn small" id="s-ai-check">Проверить ключ</button></div>
+          <small class="ai-hint" id="s-ai-res"></small>
+          <div class="night-sub">Кто отвечает и как</div>
+          <textarea id="s-ai-persona" rows="3" maxlength="8000" placeholder="Например: вы — менеджер магазина «Цветы у дома», отвечаете вежливо и коротко">${esc(ac.persona || '')}</textarea>
+          <div class="night-sub">База знаний <small>цены, часы работы, адреса, частые вопросы</small></div>
+          <textarea id="s-ai-knowledge" rows="5" maxlength="60000">${esc(ac.knowledge || '')}</textarea>
+          <div class="night-sub">Когда передаёт вам чат, пишет</div>
+          <textarea id="s-ai-handoff" rows="2" maxlength="500">${esc(ac.handoff_text || '')}</textarea>
+          <div class="night-sub">Если вас нет у компьютера</div>
+          <div class="seg" id="s-ai-away" role="radiogroup" aria-label="Если вас нет у компьютера">${((av && av.away) || [0, 2, 5, 10, 30]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === ac.away_min ? 'on' : ''}">${v ? v + '\u00a0мин' : 'Всегда'}</button>`).join('')}<span class="seg-pill"></span></div>
+          <div class="night-sub">В каких аккаунтах</div>
+          <div class="chips" id="s-ai-acc">${state.accounts.map((x) => `<button type="button" class="chip${aAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${aAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
+          <div class="pace-sum">ИИ видит то, что было в уведомлениях этого чата, и свои ответы. Не больше ${esc(String(ac.daily_limit || 100))} ответов в день с аккаунта, только в личных чатах, только пока Hivo Space запущен. Переданный вам чат ИИ не трогает 12 часов.</div>
         </div>
       </div>
       <div class="set-label">Спящий режим</div>
@@ -1435,7 +1462,7 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer" hidden><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
@@ -1477,6 +1504,51 @@ async function openOverlay(kind, a) {
       accounts: [...$('#s-night-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
     });
     let nightSaved = JSON.stringify(formNight());
+    // «ИИ-ответы»: details open with the switch; the server address only for Ollama and «свой»
+    const aiInfo = () => aProviders.find((x) => x.id === $('#s-ai-provider').value) || {};
+    const syncAi = () => {
+      $('#s-ai-box').classList.toggle('open', $('#s-ai').checked);
+      const p = aiInfo();
+      $('#s-ai-base').hidden = !p.own_base;
+      $('#s-ai-key').hidden = !!p.keyless;
+      const noKey = !p.keyless && !(av && av.has_key) && !$('#s-ai-key').value.trim();
+      $('#s-ai-hint').textContent = noKey && $('#s-ai').checked ? 'Вставьте ключ: без него ИИ не отвечает. ' + (p.key_hint || '') : p.key_hint || '';
+      if (!$('#s-ai-model').value && p.default_model) $('#s-ai-model').value = p.default_model;
+    };
+    $('#s-ai').addEventListener('change', () => {
+      if ($('#s-ai').checked && !$('#s-ai-acc .chip.on')) $('#s-ai-acc').querySelectorAll('.chip').forEach((c) => { c.classList.add('on'); c.setAttribute('aria-pressed', 'true'); });
+      syncAi();
+      if ($('#s-ai').checked) requestAnimationFrame(() => segPill($('#s-ai-away')));
+    });
+    $('#s-ai-provider').addEventListener('change', () => { $('#s-ai-model').value = aiInfo().default_model || ''; $('#s-ai-models').innerHTML = ''; syncAi(); });
+    $('#s-ai-acc').querySelectorAll('.chip').forEach((c) => { c.onclick = () => { c.classList.toggle('on'); c.setAttribute('aria-pressed', String(c.classList.contains('on'))); }; });
+    $('#s-ai-check').onclick = async () => {
+      const res = $('#s-ai-res');
+      res.textContent = 'Проверяю…';
+      try {
+        const list = await invoke('ai_models', { provider: $('#s-ai-provider').value, baseUrl: $('#s-ai-base').value, key: $('#s-ai-key').value || null });
+        $('#s-ai-models').innerHTML = list.map((m) => `<option value="${esc(m.id)}">${m.recommended ? 'рекомендуем' : m.free ? 'бесплатно' : ''}</option>`).join('');
+        const rec = list.find((m) => m.recommended);
+        if (rec && !list.some((m) => m.id === $('#s-ai-model').value)) $('#s-ai-model').value = rec.id;
+        res.textContent = `Ключ работает, моделей: ${list.length}`;
+      } catch (e) { res.textContent = typeof e === 'string' ? e : (e && e.message) || String(e); }
+    };
+    syncAi();
+    const formAi = () => ({
+      ...ac,
+      enabled: $('#s-ai').checked,
+      provider: $('#s-ai-provider').value || ac.provider,
+      base_url: $('#s-ai-base').value,
+      model: $('#s-ai-model').value,
+      persona: $('#s-ai-persona').value,
+      knowledge: $('#s-ai-knowledge').value,
+      handoff_text: $('#s-ai-handoff').value,
+      away_min: Number(($('#s-ai-away .on') || {}).dataset?.v ?? 2),
+      accounts: [...$('#s-ai-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
+    });
+    let aiSaved = JSON.stringify(formAi());
+    let aiKeySaved = '';
+    $('#s-ai-key').addEventListener('input', () => { if (av) av.has_key = av.has_key || !!$('#s-ai-key').value.trim(); syncAi(); });
     // the list view has its own search field over the accounts: the search button is not shown there
     const syncFind = () => {
       const list = ($('#s-view .on') || {}).dataset?.v === 'list';
@@ -1580,6 +1652,13 @@ async function openOverlay(kind, a) {
     const dirty = (v) => ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
       .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
+      const aiNow = formAi();
+      const aiKey = $('#s-ai-key').value.trim();
+      if (JSON.stringify(aiNow) !== aiSaved || (aiKey && aiKey !== aiKeySaved)) {
+        try { await invoke('ai_set', { config: aiNow, key: aiKey && aiKey !== aiKeySaved ? aiKey : null }); } catch (e) { alertErr(e); return false; }
+        aiSaved = JSON.stringify(aiNow);
+        if (aiKey) aiKeySaved = aiKey;
+      }
       const night = formNight();
       if (JSON.stringify(night) !== nightSaved) {
         try { await invoke('night_set', { config: night }); } catch (e) { alertErr(e); return false; }
@@ -1596,7 +1675,7 @@ async function openOverlay(kind, a) {
     // Hivo family: settings save as you change them, as in Hivogram, Hivo WA and Hivo Max (no «Сохранить»)
     const autoSave = () => { clearTimeout(autoSave.t); autoSave.t = setTimeout(() => { if ($('#s-notif')) save(); }, 400); };
     $('#ov-body').onchange = () => { if ($('#s-notif')) autoSave(); };
-    $('#ov-body').onclick = (e) => { if ($('#s-notif') && e.target.closest('.seg button, .stepper button, #s-night-acc .chip')) autoSave(); };
+    $('#ov-body').onclick = (e) => { if ($('#s-notif') && e.target.closest('.seg button, .stepper button, #s-night-acc .chip, #s-ai-acc .chip')) autoSave(); };
     // Hivo family layout: on a wide window the sections are listed on the left, as in Hivogram's settings
     {
       let nav = $('#set-nav');

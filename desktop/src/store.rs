@@ -240,6 +240,10 @@ pub struct Store {
     pub night: crate::night::Config,
     /// the chats it answered, by night (night::remember)
     pub night_done: crate::night::Answered,
+    /// «ИИ-ответы» (aireply.rs); the key is kept apart, never in a backup
+    pub ai: crate::aireply::Config,
+    pub ai_key: String,
+    pub ai_book: crate::aireply::Book,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -263,6 +267,9 @@ impl Default for Store {
             templates: Vec::new(),
             night: Default::default(),
             night_done: Default::default(),
+            ai: Default::default(),
+            ai_key: String::new(),
+            ai_book: Default::default(),
             load_failed: false,
         }
     }
@@ -624,6 +631,9 @@ pub struct Backup {
     /// «Автоответ в нерабочее время» (files from before it have none)
     #[serde(default)]
     pub night: Option<crate::night::Config>,
+    /// «ИИ-ответы» without the key
+    #[serde(default)]
+    pub ai: Option<crate::aireply::Config>,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
@@ -642,6 +652,7 @@ impl Store {
             meta: self.meta.clone(),
             templates: self.templates.clone(),
             night: Some(self.night.clone()),
+            ai: Some(self.ai.clone()),
         }
     }
 
@@ -695,6 +706,10 @@ impl Store {
             night.accounts = night.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
             night.texts = night.texts.into_iter().map(|(a, t)| (renamed.get(&a).cloned().unwrap_or(a), t)).collect();
             self.night = night;
+        }
+        if let Some(mut ai) = b.ai.and_then(|a| a.clean().ok()) {
+            ai.accounts = ai.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
+            self.ai = ai;
         }
         let mut labels = self.labels.clone();
         for l in b.labels {

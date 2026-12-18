@@ -917,3 +917,12 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   #overlay.settings-mode .sheet { margin: 0 auto; }
 }
 .set-sec .af-txt b { font-weight: 600; font-size: 15px; }
+/* «ИИ-ответы»: the service, its key and model */
+.night-box select, .night-box input[type=text], .night-box input[type=password] { width: 100%; box-sizing: border-box; font: 600 14px var(--font); padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.night-box select:focus, .night-box input[type=text]:focus, .night-box input[type=password]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.night-box [hidden] { display: none; }
+.ai-model { display: flex; gap: 8px; align-items: center; }
+.ai-model input { flex: 1; }
+.ai-hint { color: var(--muted); font-size: var(--fs-sm); line-height: 1.4; }
+.ai-hint:empty { display: none; }
+#s-ai-box.open { max-height: 1800px; }

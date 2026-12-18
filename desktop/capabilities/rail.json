@@ -38,6 +38,9 @@
     "allow-hotkey",
     "allow-restart-app",
     "allow-night-get",
-    "allow-night-set"
+    "allow-night-set",
+    "allow-ai-get",
+    "allow-ai-set",
+    "allow-ai-models"
   ]
 }

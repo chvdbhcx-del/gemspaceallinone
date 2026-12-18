@@ -5,6 +5,8 @@
 mod crm;
 mod feed;
 mod night;
+mod ai;
+mod aireply;
 mod relay;
 mod store;
 mod update;
@@ -174,6 +176,8 @@ pub(crate) struct Live {
     /// when someone last worked in Hivo Space (window in front, keyboard or mouse used), for «Автоответ в
     /// нерабочее время»; None until the first check after the start
     present: Option<std::time::Instant>,
+    /// what «ИИ-ответы» has seen of each chat in this run
+    ai_hist: aireply::History,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -2396,7 +2400,9 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if !added {
         return;
     }
-    night_reply(&app, &id, &title, kind.as_deref().unwrap_or(""));
+    if !night_reply(&app, &id, &title, kind.as_deref().unwrap_or("")) {
+        ai_reply(&app, &id, &title, &body, kind.as_deref().unwrap_or(""));
+    }
     let focused = main_window(&app).and_then(|w| w.is_focused().ok()).unwrap_or(false);
     if active.as_deref() != Some(id.as_str()) {
         app.state::<AppState>().live.lock().unwrap().attention.insert(id.clone());
@@ -2457,17 +2463,20 @@ fn away(app: &AppHandle, away_min: u32) -> bool {
 
 /// A new message came to a chat of an account (acc_notify): at night, with the manager away, the ready text
 /// goes to that chat once per night, in the background (never by showing the account).
-fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) {
+fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     let config = app.state::<AppState>().store.lock().unwrap().night.clone();
     if !config.enabled {
-        return;
+        return false;
     }
     let is_away = away(app, config.away_min);
     let utc = feed::now_ms() / 1000;
     let night = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
-        let Some(night) = night::decide(&config, account, chat, kind, is_away, utc, &store.night_done) else { return };
+        let Some(night) = night::decide(&config, account, chat, kind, is_away, utc, &store.night_done) else {
+            // the night text went to this chat already: the AI stays quiet in these hours too
+            return config.enabled && kind == "p2p" && config.accounts.contains(account) && config.key_at(utc).is_some();
+        };
         night::remember(&mut store.night_done, account, chat, night);
         night
     };
@@ -2489,6 +2498,135 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) {
             }
         }
     });
+    true
+}
+
+// ---------- «ИИ-ответы» (aireply.rs, ai.rs) ----------
+
+/// A new message came to a chat (acc_notify): the AI answers it after a short pause, unless more messages
+/// come meanwhile (then it answers them together).
+fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) {
+    let (config, has_key) = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        (store.ai.clone(), !store.ai_key.is_empty())
+    };
+    if !config.enabled || chat.trim().is_empty() || body.trim().is_empty() {
+        return;
+    }
+    let key = night::chat_key(account, chat);
+    let quiet = app.state::<AppState>().store.lock().unwrap().ai_book.quiet(&key, feed::now_ms());
+    let is_away = away(app, config.away_min);
+    if aireply::skip(&config, has_key, account, kind, is_away, quiet).is_some() {
+        return;
+    }
+    let turn = {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        live.ai_hist.add(&key, false, body);
+        live.ai_hist.bump(&key)
+    };
+    let (app, account, chat) = (app.clone(), account.to_string(), chat.to_string());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(u64::from(config.pause_s))).await;
+        let (history, newest) = {
+            let st = app.state::<AppState>();
+            let live = st.live.lock().unwrap();
+            (live.ai_hist.of(&key), live.ai_hist.turn.get(&key).copied() == Some(turn))
+        };
+        if !newest {
+            return; // a later message of this chat answers them all
+        }
+        let api_key = app.state::<AppState>().store.lock().unwrap().ai_key.clone();
+        let c = config.clone();
+        let asked = tauri::async_runtime::spawn_blocking(move || {
+            let t = ai::Target { provider: c.provider, base_url: &c.base_url, model: &c.model, key: &api_key };
+            ai::ask(&t, &c.persona, &c.knowledge, &history, None)
+        })
+        .await;
+        let reply = match asked {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                // what failed, never the key or the chat's text
+                diag(&app, &account, &format!("ИИ: {}", ai::explain(e)));
+                return;
+            }
+            Err(_) => return,
+        };
+        let (text, handoff) = if reply.handoff || reply.reply.trim().is_empty() {
+            (config.handoff_text.clone(), true)
+        } else {
+            (reply.reply.trim().to_string(), false)
+        };
+        {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            // still the newest message, and the limit allows it
+            if st.live.lock().unwrap().ai_hist.turn.get(&key).copied() != Some(turn) {
+                return;
+            }
+            if !store.ai_book.take(&account, &chrono_day(), config.daily_limit) {
+                return;
+            }
+            if handoff {
+                store.ai_book.hand_off(&key, feed::now_ms());
+            }
+        }
+        save(&app);
+        if send_text(app.clone(), account.clone(), chat.clone(), text.clone(), false).await.is_ok() {
+            app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text);
+        }
+    });
+}
+
+#[derive(Serialize)]
+struct AiView {
+    config: aireply::Config,
+    has_key: bool,
+    providers: Vec<ai::ProviderInfo>,
+    pauses: Vec<u32>,
+    away: Vec<u32>,
+}
+
+#[tauri::command]
+async fn ai_get(app: AppHandle) -> AiView {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    AiView {
+        config: store.ai.clone(),
+        has_key: !store.ai_key.is_empty(),
+        providers: ai::catalog(),
+        pauses: aireply::PAUSES.to_vec(),
+        away: aireply::AWAY.to_vec(),
+    }
+}
+
+/// Saves the settings; `key` = None keeps the saved key, "" removes it.
+#[tauri::command]
+async fn ai_set(app: AppHandle, config: aireply::Config, key: Option<String>) -> Result<(), String> {
+    let mut config = config.clean()?;
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let known: HashSet<String> = store.accounts.iter().map(|a| a.id.clone()).collect();
+        config.accounts.retain(|a| known.contains(a));
+        if let Some(k) = key {
+            store.ai_key = k.trim().chars().take(400).collect();
+        }
+        store.ai = config;
+    }
+    save(&app);
+    Ok(())
+}
+
+/// The models the key may use (also checks the key); `key` = None uses the saved one.
+#[tauri::command]
+async fn ai_models(app: AppHandle, provider: ai::Provider, base_url: String, key: Option<String>) -> Result<Vec<ai::Model>, String> {
+    let key = key.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| app.state::<AppState>().store.lock().unwrap().ai_key.clone());
+    tauri::async_runtime::spawn_blocking(move || ai::list_models(provider, &base_url, key.trim(), None))
+        .await
+        .map_err(|_| "Не удалось".to_string())?
+        .map_err(ai::explain)
 }
 
 #[derive(Serialize)]
@@ -2774,6 +2912,9 @@ pub fn run() {
             set_personal_only,
             night_get,
             night_set,
+            ai_get,
+            ai_set,
+            ai_models,
             check_proxy,
             remove_account,
             move_account,
