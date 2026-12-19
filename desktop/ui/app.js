@@ -98,6 +98,28 @@ function leave(el, then) {
   a.onfinish = () => { el.remove(); if (then) then(); };
 }
 
+// a leaving element wanted again: its fold stops and it stays
+function unleave(el) {
+  el.getAnimations().forEach((a) => a.cancel());
+  delete el.dataset.leaving;
+  el.style.pointerEvents = ''; el.style.overflow = '';
+}
+// motion layer: a part of the window that was hidden and shows now (a hint, a field, a box, a section) fades up
+// into place. Elements with an animation of their own (sheets, the column, Ctrl+K, the toast) keep theirs.
+// `translate` adds to any transform the element has. Hiding stays instant: nothing waits for an animation.
+if (window.MutationObserver) {
+  new MutationObserver((ms) => {
+    if (!motionOk()) return;
+    ms.forEach((m) => {
+      const el = m.target;
+      if (m.oldValue === null || el.hidden || !el.isConnected || !el.animate) return;
+      if (el.closest('[hidden]') || el.matches('#overlay, #panel, #qs-wrap, #toast, .tile')) return;
+      if (getComputedStyle(el).animationName !== 'none') return;
+      el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
+    });
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+}
+
 // Drag an account tile up or down to reorder the rail: the tile lifts and follows the pointer, the others
 // slide aside, the list scrolls near its edges, and the drop saves the order (move_account by the distance).
 // Pointer events, not HTML drag and drop: the window takes file drops, and a drag image can't be styled.
@@ -615,6 +637,7 @@ function renderChats() {
       rowEls.set(k, w);
     }
     const el = w.el;
+    if (el.dataset.leaving) unleave(el); // back in the list while it was folding away
     const src = avaSrc(c.avatar);
     w.ak = src ? '' : c.avatar; // the key of a picture still to come
     if (w.ep !== ep || w.src !== src) {
@@ -644,7 +667,17 @@ function renderChats() {
   rows.forEach((c) => chatSeen.add(c.key));
   const keep = new Set(want);
   const was = new Map();
-  [...box.children].forEach((x) => { if (!keep.has(x)) x.remove(); else was.set(x, was.size); });
+  // a few chats gone from the list while nothing else changed (deleted, left): they fold away; a new search
+  // or filter swaps the rows at once
+  const gone = [...box.children].filter((x) => !keep.has(x) && !x.dataset.leaving);
+  const fsig = [q, feedFilter, chatUnreadOnly, labelFilter, statusFilter, remindOnly].join('\u0001');
+  const fold = gone.length <= 3 && box._fsig === fsig;
+  box._fsig = fsig;
+  [...box.children].forEach((x) => {
+    if (keep.has(x)) was.set(x, was.size);
+    else if (fold && x.classList.contains('gs-row')) leave(x);
+    else x.remove();
+  });
   // the rows that keep their order (the longest run in the old order) stay put, only the others move: a chat
   // that moved from the top to the middle moves alone, not the hundreds of rows it passed
   const stay = new Set(lis(want.map((el) => (was.has(el) ? was.get(el) : -1))).map((k) => want[k]));
@@ -927,6 +960,7 @@ function alertErr(e) {
     if (more) more.open = true;
     const hint = $('#f-proxy-hint');
     proxy.setAttribute('aria-invalid', 'true');
+    proxy.classList.remove('hv-m-shake'); void proxy.offsetWidth; proxy.classList.add('hv-m-shake');
     if (hint) { hint.textContent = msg; hint.classList.add('bad'); }
     proxy.focus();
     return;
@@ -948,12 +982,23 @@ function toast(msg) {
   t.dataset.msg = msg;
   t.hidden = false;
   t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  t.classList.remove('closing');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 8000);
+  toastTimer = setTimeout(hideToast, 8000);
+}
+// the note sinks and fades away (motion layer: rise), then leaves the page
+function hideToast() {
+  const t = $('#toast');
+  clearTimeout(toastTimer);
+  if (t.hidden) return;
+  if (!motionOk()) { t.hidden = true; return; }
+  t.classList.add('closing');
+  toastTimer = setTimeout(() => { t.classList.remove('closing'); t.hidden = true; }, 200);
 }
 $('#toast').onclick = () => {
   const t = $('#toast');
   clearTimeout(toastTimer);
+  t.classList.remove('closing');
   t.hidden = true;
   if (getComputedStyle(t.querySelector('.t-msg')).display === 'none' && !overlayKind) openOverlay('notice', { title: 'Не получилось', text: t.dataset.msg || '' });
 };
@@ -1034,9 +1079,11 @@ function paintPool() {
   const box = $('#s-pool-list'); if (!box) return;
   const p = state.pool || { exits: [] };
   const name = (id) => (state.accounts.find((x) => x.id === id) || {}).name || '';
-  box.innerHTML = p.exits.length
+  const html = p.exits.length
     ? p.exits.map((e) => `<div class="pool-row"><span class="pool-c">${esc((e.country || '?').toUpperCase())}</span><span class="pool-n"><b>${esc(e.name)}</b><small>${esc(e.kind === 'wg' ? 'WireGuard' : 'прокси')} · ${e.taken_by ? `у аккаунта «${esc(name(e.taken_by))}»` : 'свободен'}</small></span><button type="button" class="sort-mv" data-pool-rm="${esc(e.id)}" aria-label="Убрать выход ${esc(e.name)}">✕</button></div>`).join('')
     : '<div class="pool-empty">Выходов пока нет</div>';
+  // drawn again only when it changed: it follows every state push while the settings are open
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
 }
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -1437,6 +1484,8 @@ async function openOverlay(kind, a) {
     const rc = (rv && rv.config) || { enabled: false, after_h: 24, what: 'same', text: 'Здравствуйте! Напомню о своём сообщении выше 🙂', night: true, daily_limit: 30, accounts: [], enabled_at: 0 };
     const rAccounts = new Set(rc.accounts || []);
     const rWaiting = Object.values((rv && rv.waiting) || {}).reduce((a, b) => a + b, 0);
+    // closed, or another sheet opened, while those three answers were on their way: nothing is drawn over it
+    if (overlayKind !== 'settings') return;
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
@@ -2097,7 +2146,8 @@ $('#feed-clear').onclick = async () => {
     rows.forEach((r, i) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 200, delay: i * 18, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }));
     await wait(200 + rows.length * 18);
   }
-  invoke('feed_clear', { account: feedFilter }).catch(alertErr);
+  // not cleared: the swept rows come back (they stay drawn until the list changes)
+  invoke('feed_clear', { account: feedFilter }).catch((e) => { rows.forEach((r) => r.getAnimations().forEach((a) => a.cancel())); alertErr(e); });
 };
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
@@ -2208,6 +2258,8 @@ function apply(s) {
   // the search window is not redrawn on every state push (they come every few seconds): only its counter
   if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed(true);
+  // «Пул VPN» in the open settings: an exit added, removed or taken shows (the push comes after the command's answer)
+  if (overlayKind === 'settings') paintPool();
   if (typeof remindSchedule === 'function') remindSchedule();
   const sheet = overlayKind || overlayOpening;
   if (!state.accounts.length && sheet !== 'add' && sheet !== 'welcome') openOverlay('welcome');

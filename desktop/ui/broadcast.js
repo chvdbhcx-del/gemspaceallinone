@@ -311,7 +311,13 @@ function renderBc() {
     <button class="bc-more" id="bc-more"></button><div class="bc-items" hidden></div>`;
     $('#bc-stop').onclick = () => {
       if (!bc) return;
-      if (bc.done) { bc = null; bcPersist(); renderBc(); return; }
+      if (bc.done) {
+        // the finished card folds away before it is gone
+        const was = bc; const end = () => { if (bc === was) { bc = null; bcPersist(); renderBc(); } }; // a new run started meanwhile stays
+        if (!motionOk()) { end(); return; }
+        box.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -8px' }], { duration: 180, easing: 'cubic-bezier(.4,0,1,1)' }).finished.then(end, end);
+        return;
+      }
       bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами';
       // the waiting chats are skipped now; the one being sent finishes and is marked when it does
       bc.items.forEach((x) => { if (x.status === 'wait') { x.status = 'skip'; x.error = 'Остановлено'; } });
@@ -356,7 +362,7 @@ function renderBc() {
     const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
     const html = bc.items.map((x) => {
       const a = accounts.get(x.account);
-      return `<div class="bc-item ${x.status}" title="${esc(x.error)}"><i class="bc-st">${icon_[x.status]}</i><span class="bc-dot" style="background:${esc(a ? a.color : '#888')}"></span><span class="bc-name">${esc(x.name)}</span>${x.error ? `<small>${esc(x.error)}</small>` : ''}</div>`;
+      return `<div class="bc-item ${x.status}" title="${esc(x.error || '')}"><i class="bc-st">${icon_[x.status]}</i><span class="bc-dot" style="background:${esc(a ? a.color : '#888')}"></span><span class="bc-name">${esc(x.name)}</span>${x.error ? `<small>${esc(x.error)}</small>` : ''}</div>`;
     }).join('');
     if (items._html !== html) { const top = items.scrollTop; items.innerHTML = html; items._html = html; items.scrollTop = top; }
   }

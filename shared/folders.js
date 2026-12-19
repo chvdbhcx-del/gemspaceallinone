@@ -136,6 +136,9 @@
       '.hovi-folders{position:relative;display:flex;gap:2px;padding:0 10px;flex-shrink:0;border-bottom:1px solid var(--base-30,#e7e6e8);',
       'font:var(--font-subtitle-2,500 15px/20px Roboto,Arial,sans-serif)}',
       '.hovi-folders[hidden]{display:none}',
+      // motion layer: the strip fades down into place when it shows (the animation replays on every show)
+      '.hovi-folders{animation:hovi-fdrop .25s cubic-bezier(.22,1,.36,1) both}@keyframes hovi-fdrop{from{opacity:0;transform:translateY(-.5rem)}}',
+      '.hovi-fn{animation:hovi-fbadge .15s cubic-bezier(.34,1.32,.64,1) both}@keyframes hovi-fbadge{from{transform:scale(0);opacity:0}}',
       '.hovi-ft{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;gap:7px;padding:9px 12px 11px;cursor:pointer;',
       'color:var(--base-80,#65636b);font-weight:600;border-radius:10px 10px 0 0;transition:color .2s ease,background-color .2s ease;-webkit-tap-highlight-color:transparent}',
       '.hovi-ft:hover{color:var(--base-110,#1f1f21);background:var(--base-17,#f3f3f3)}',
@@ -149,7 +152,7 @@
       'transition:transform .28s cubic-bezier(.2,.8,.2,1),width .28s cubic-bezier(.2,.8,.2,1)}',
       '@media (prefers-color-scheme:dark){.hovi-folders{border-bottom-color:var(--base-30,#2a292d)}',
       '.hovi-ft{color:var(--base-80,#a9a8ad)}.hovi-ft:hover{color:var(--base-110,#ececee);background:var(--base-17,#2c2c30)}}',
-      '@media (prefers-reduced-motion:reduce){.hovi-fbar,.hovi-ft,.hovi-fn{transition:none}}',
+      '@media (prefers-reduced-motion:reduce){.hovi-fbar,.hovi-ft,.hovi-fn{transition:none}.hovi-folders,.hovi-fn{animation:none}}',
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
@@ -210,7 +213,15 @@
       tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
       tabs[i].tabIndex = on ? 0 : -1;
       var n = counts[f] || 0;
-      tabs[i].querySelector('.hovi-fn').textContent = n ? (n > 99 ? '99+' : String(n)) : '';
+      var fn = tabs[i].querySelector('.hovi-fn'), txt = n ? (n > 99 ? '99+' : String(n)) : '';
+      if (fn.textContent !== txt) {
+        var had = fn.textContent;
+        fn.textContent = txt;
+        // a counter that changes its value gives a small pop (badge); one that appears pops by its CSS animation
+        if (had && txt && anim && fn.animate) {
+          try { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) fn.animate([{ transform: 'scale(1.25)' }, { transform: 'none' }], { duration: 150, easing: 'cubic-bezier(.34,1.32,.64,1)' }); } catch (e) {}
+        }
+      }
     }
     moveBar(anim);
   }

@@ -1942,6 +1942,8 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
         let before = store.accounts.len();
+        // a pool account or one with its own WireGuard has a lane (net.rs) whose tunnel must stop with it
+        let had_lane = store.accounts.iter().any(|a| a.id == id && (a.pool || a.proxy.as_deref().is_some_and(store::is_wg)));
         store.accounts.retain(|a| a.id != id);
         // only the folders of an account that was here are deleted, never what an id from the rail names
         if store.accounts.len() == before {
@@ -1954,7 +1956,11 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.sent.remove(&id);
         store.sent_at.remove(&id);
         store.repeat_book.forget_account(&id);
+        // its exit of «Пул VPN» is free again for the other accounts
+        store.pool.leave(&id);
         let mut live = st.live.lock().unwrap();
+        live.pool_short.remove(&id);
+        live.pool_wait.remove(&id);
         live.unread.remove(&id);
         live.personal.remove(&id);
         live.attention.remove(&id);
@@ -1965,13 +1971,18 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         live.patrol_empty.remove(&id);
         live.restart_needed.remove(&id);
         live.crashed.remove(&id);
-        if store.active.as_deref() == Some(id.as_str()) {
+        let next = if store.active.as_deref() == Some(id.as_str()) {
             store.active = None;
             store.accounts.first().map(|a| a.id.clone())
         } else {
             None
-        }
+        };
+        (next, had_lane)
     };
+    let (next, had_lane) = next;
+    if had_lane {
+        let _ = net::set_lane(tauri::async_runtime::handle().inner(), &id, None);
+    }
     save(&app);
     // the account's browser process lets go of its files a little after the close
     let app2 = app.clone();

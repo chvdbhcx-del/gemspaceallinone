@@ -285,3 +285,31 @@ body.kb .rows { padding-bottom: 0; }
 .wf-ic svg { width: 20px; height: 20px; fill: currentColor; }
 .wf b { display: block; font-size: 15px; font-weight: 800; }
 .wf small { display: block; font-size: 13px; color: var(--muted); }
+
+/* ---- motion layer (Hivo family presets: design/MOTION.md; names as in motion.css) ----
+   «Список аккаунтов»: an account opens like an iOS push (page from the right), back shows the list under it
+   coming back (under); the strip layouts swap «Все чаты» and a page with a fade. An animation replays each time
+   its screen is shown again (display: none in between), never on a redraw. */
+body.lay-list .home { animation: hvm-under-in .3s cubic-bezier(.33,1,.68,1) both; }
+body.lay-list .pages, body.lay-list .list, body.lay-list .nav { animation: hvm-page-in .3s cubic-bezier(.33,1,.68,1) both; }
+body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .2s cubic-bezier(.33,1,.68,1) both; }
+/* another account's page: fades in over the last one */
+.pages iframe.on { animation: hvm-fade-in .2s cubic-bezier(.33,1,.68,1) both; }
+/* the bottom sheet goes down the way it came (sheet), the backdrop fades */
+.sheet.out > .pane { animation: hvm-sheet-out .25s cubic-bezier(.4,0,1,1) forwards; }
+/* the welcome page: the logo, the name, the features and the button come up one after another (rise) */
+.welcome > * { animation: hvm-rise-in .25s cubic-bezier(.22,1,.36,1) both; }
+.welcome > :nth-child(2) { animation-delay: 40ms; } .welcome > :nth-child(3) { animation-delay: 80ms; }
+.welcome > :nth-child(4) { animation-delay: 120ms; } .welcome > :nth-child(n+5) { animation-delay: 160ms; }
+/* counters that show: a small pop (badge) */
+.nav .bdg { animation: hvm-badge-in .15s cubic-bezier(.34,1.32,.64,1) both; }
+/* buttons answer the press (scale .96, 100 ms) and colours change smoothly */
+.pbtn, .seg button, .seg3 button, .chips button, .addrow, .gear, .bcb { transition: transform .1s ease, background .2s, color .2s; }
+.pbtn:active, .chips button:active, .addrow:active, .gear:active { transform: scale(.96); }
+@keyframes hvm-fade-in { from { opacity: 0; } }
+@keyframes hvm-page-in { from { transform: translate3d(100%, 0, 0); } }
+@keyframes hvm-under-in { from { transform: translate3d(-25%, 0, 0); opacity: .6; } }
+@keyframes hvm-rise-in { from { transform: translate3d(0, 1rem, 0); opacity: 0; } }
+@keyframes hvm-sheet-out { to { transform: translate3d(0, 100%, 0); } }
+@keyframes hvm-badge-in { from { transform: scale(0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

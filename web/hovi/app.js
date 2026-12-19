@@ -7,6 +7,21 @@
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
 (function () {
   'use strict';
+  // motion layer (Hivo family presets, design/MOTION.md): CSS in style.css, here only what CSS can't see
+  function reduceMotion() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
+  // a part that was hidden and shows now (a card, a hint, a field, an error) fades up into place; parts with an
+  // animation of their own (screens, the sheet, the banner) keep theirs; hiding stays instant
+  if (window.MutationObserver) {
+    new MutationObserver(function (ms) {
+      if (reduceMotion()) return;
+      ms.forEach(function (m) {
+        var el = m.target;
+        if (m.oldValue === null || el.hidden || !el.isConnected || !el.animate || el.closest('[hidden]')) return;
+        if (getComputedStyle(el).animationName !== 'none') return;
+        el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
+      });
+    }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+  }
   var VERSION = '0.3.1';
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
@@ -257,7 +272,7 @@
     save(); pushMeta();
   }
   function hourWait(id) {
-    var now = Date.now(), t = (S.sentAt[id] || []).filter(function (x) { return now - x < 3600000; }).sort();
+    var now = Date.now(), t = (S.sentAt[id] || []).filter(function (x) { return now - x < 3600000; }).sort(function (x, y) { return x - y; });
     return t.length < HOUR_MAX ? 0 : t[t.length - HOUR_MAX] + 3600000 - now;
   }
 
@@ -466,6 +481,9 @@
     tab = b.dataset.tab; tap();
     Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
     renderList();
+    // the other tab's list slides in from its side (motion layer: slide)
+    var r = $('rows');
+    if (r.animate && !reduceMotion()) r.animate([{ opacity: 0, transform: 'translateX(' + (tab === 'feed' ? '' : '-') + '24px)' }, { opacity: 1, transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.25,1,.5,1)' });
   });
   $('q').addEventListener('input', renderList);
   $('chips').addEventListener('click', function (e) {
@@ -505,7 +523,7 @@
     var all = rowsAll(), now = Date.now();
     var unread = all.filter(function (r) { return r[1].unread; }).length;
     var rem = all.filter(function (r) { return M.reminders[metaKey(r[0].id, r[1].name)]; }).length;
-    var chip = function (f, label, n, dot) { return '<button data-f="' + f + '"' + (filter === f ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + esc(label) + (n ? ' <b>' + n + '</b>' : '') + '</button>'; };
+    var chip = function (f, label, n, dot) { return '<button data-f="' + esc(f) + '"' + (filter === f ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + esc(label) + (n ? ' <b>' + n + '</b>' : '') + '</button>'; };
     $('chips').innerHTML = chip('all', 'Все') + chip('unread', 'Непрочитанные', unread) + (rem ? chip('remind', 'Напоминания', rem) : '') +
       M.statuses.map(function (s) { var n = all.filter(function (r) { return M.chat_status[metaKey(r[0].id, r[1].name)] === s.id; }).length; return n ? chip('s:' + s.id, s.name, n, s.color) : ''; }).join('') +
       S.labels.map(function (l) { var n = all.filter(function (r) { return (S.chatLabels[metaKey(r[0].id, r[1].name)] || []).indexOf(l.id) >= 0; }).length; return n ? chip('l:' + l.id, l.name, n, l.color) : ''; }).join('') +
@@ -563,11 +581,13 @@
     bannerGo = go || null;
     t.innerHTML = (a ? '<span class="a" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span>' : '') + '<span class="m">' +
       (a ? '<small>' + esc(a.name) + '</small>' : '') + '<b>' + esc(n.title) + '</b>' + (n.body ? '<p>' + esc(n.body) + '</p>' : '') + '</span>';
+    clearTimeout(bannerOutT); // a banner still sliding away must not take this one with it
     t.hidden = false; t.classList.remove('out');
     clearTimeout(bannerT);
     bannerT = setTimeout(hideBanner, a ? 4500 : 3500);
   }
-  function hideBanner() { var t = $('toast'); t.classList.add('out'); setTimeout(function () { t.hidden = true; t.classList.remove('out'); }, 200); }
+  var bannerOutT = 0;
+  function hideBanner() { var t = $('toast'); t.classList.add('out'); clearTimeout(bannerOutT); bannerOutT = setTimeout(function () { t.hidden = true; t.classList.remove('out'); }, 200); }
   function note(text) { banner(null, { title: text }); }
   (function () {
     var t = $('toast'), y0 = 0;
@@ -579,7 +599,8 @@
   // ---- sheets: bottom sheets as on iOS, pulled down or tapped outside to close ----
   function sheet(html, opts) {
     var s = $('sheet');
-    var again = !s.hidden;
+    clearTimeout(sheetOutT); // a sheet still sliding down must not empty this one at its end
+    var again = !s.hidden && !s.classList.contains('out');
     s.innerHTML = '<div class="pane' + (opts && opts.tall ? ' tall' : '') + (again ? ' swap' : '') + '"><div class="grab"></div>' + html + '</div>';
     s.hidden = false; s.classList.remove('out');
     var pane = s.firstChild;
@@ -591,8 +612,10 @@
     if (s.hidden) return;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     s.classList.add('out');
-    setTimeout(function () { s.hidden = true; s.classList.remove('out'); s.innerHTML = ''; }, 200);
+    clearTimeout(sheetOutT);
+    sheetOutT = setTimeout(function () { s.hidden = true; s.classList.remove('out'); s.innerHTML = ''; }, 200);
   }
+  var sheetOutT = 0;
   $('sheet').addEventListener('click', function (e) { if (e.target === this) closeSheet(); });
   function dragClose(pane) {
     var y0 = 0, dy = 0, on = false;
@@ -721,7 +744,7 @@
   function statusSheet(key) {
     var cur = M.chat_status[key];
     var box = sheet('<h2>Статус</h2><p class="sub">' + esc(key.slice(key.indexOf('|') + 1)) + '</p><div class="mgroup">' +
-      M.statuses.map(function (s) { return '<button class="mi" data-s="' + s.id + '"><i class="dotc" style="background:' + s.color + '"></i><span>' + esc(s.name) + '</span>' + (cur === s.id ? ico('check', 'ok') : '') + '</button>'; }).join('') +
+      M.statuses.map(function (s) { return '<button class="mi" data-s="' + esc(s.id) + '"><i class="dotc" style="background:' + s.color + '"></i><span>' + esc(s.name) + '</span>' + (cur === s.id ? ico('check', 'ok') : '') + '</button>'; }).join('') +
       '<button class="mi" data-s="+">' + ico('plus') + '<span>Новый статус…</span></button>' + (cur ? '<button class="mi red" data-s="-">' + ico('trash') + '<span>Без статуса</span></button>' : '') +
       '</div><button class="gbtn" data-act="close">Отмена</button>');
     box.addEventListener('click', function (e) {
@@ -774,7 +797,7 @@
     var draw = function () {
       var mine = S.chatLabels[key] || [];
       return '<div class="grab"></div><h2>Метки</h2><p class="sub">' + esc(name) + '. Можно несколько</p><div class="mgroup">' +
-        S.labels.map(function (l) { return '<button class="mi" data-l="' + l.id + '"><i class="dotc" style="background:' + l.color + '"></i><span>' + esc(l.name) + '</span>' + (mine.indexOf(l.id) >= 0 ? ico('check', 'ok') : '') + '</button>'; }).join('') +
+        S.labels.map(function (l) { return '<button class="mi" data-l="' + esc(l.id) + '"><i class="dotc" style="background:' + l.color + '"></i><span>' + esc(l.name) + '</span>' + (mine.indexOf(l.id) >= 0 ? ico('check', 'ok') : '') + '</button>'; }).join('') +
         '<button class="mi" data-l="+">' + ico('plus') + '<span>Новая метка…</span></button></div><button class="gbtn" data-act="close">Готово</button>';
     };
     var box = sheet(draw().replace('<div class="grab"></div>', ''));
