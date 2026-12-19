@@ -212,7 +212,7 @@ svg.mini { width: 14px; height: 14px; fill: var(--acc); margin-left: 5px; vertic
 .gr.press, .hr.press { background: var(--bar); }
 .sw { width: 51px; height: 31px; border-radius: 16px; background: var(--line); position: relative; flex: none; transition: background .2s; }
 .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: transform .2s; }
-.sw.on { background: #34c759; }
+.sw.on { background: var(--acc); }
 .sw.on::after { transform: translateX(20px); }
 .num { width: 52px; height: 38px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--fg); text-align: center; font: 600 16px "Nunito", system-ui; outline: 0; flex: none; -webkit-user-select: text; user-select: text; }
 .num:focus { border-color: var(--acc); }
@@ -313,3 +313,18 @@ body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .
 @keyframes hvm-sheet-out { to { transform: translate3d(0, 100%, 0); } }
 @keyframes hvm-badge-in { from { transform: scale(0); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/* the family confirmation (app.js confirmSheet): a small card in the middle over a dim */
+.hv-dlg { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0,0,0,.4); animation: hv-dlg-in .2s ease both; }
+.hv-dlg .dbox { display: block; width: 100%; height: auto; max-width: 340px; box-sizing: border-box; border: 0; background: var(--sheet); color: var(--fg); border-radius: 20px; box-shadow: 0 12px 40px rgba(0,0,0,.3); padding: 20px 20px 12px; animation: hv-dlg-box .2s cubic-bezier(.22,1,.36,1) both; }
+.hv-dlg b { display: block; font-size: 17px; font-weight: 700; line-height: 1.3; }
+.hv-dlg p { margin: 6px 0 0; color: var(--muted); font-size: 14.5px; line-height: 1.4; }
+.hv-dlg .b { display: flex; justify-content: flex-end; gap: 6px; margin-top: 14px; }
+.hv-dlg button { border-radius: 10px; color: var(--acc); font-weight: 700; font-size: 16px; padding: 10px 14px; transition: transform .1s ease, background .15s; }
+.hv-dlg button:active { transform: scale(.96); background: var(--group); }
+.hv-dlg button.mute { color: var(--muted); }
+.hv-dlg button.danger { color: var(--acc); }
+.hv-dlg.out { animation: hv-dlg-out .18s ease forwards; pointer-events: none; }
+@keyframes hv-dlg-in { from { opacity: 0; } }
+@keyframes hv-dlg-box { from { opacity: 0; transform: translateY(-12px); } }
+@keyframes hv-dlg-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hv-dlg, .hv-dlg .dbox, .hv-dlg.out { animation: none; } }
