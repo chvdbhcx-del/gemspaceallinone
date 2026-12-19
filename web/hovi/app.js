@@ -1307,7 +1307,7 @@
   // ---- settings ----
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
-    var box = sheet('<div class="hero"><img class="logo" src="/hovi/icons/icon-192.png" alt=""><h2>Настройки</h2><p class="sub">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p></div>' +
+    var box = sheet('<div class="sh-head"><h1 class="hv-titled">Настройки</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div>' +
       '<div class="slbl">Вид</div><div class="seg3" id="slay">' + LAY.map(function (l) { return '<button data-lay="' + l[0] + '"' + (S.layout === l[0] ? ' class="on"' : '') + '>' + l[1] + '</button>'; }).join('') + '</div>' +
       '<div class="slbl">Чаты</div><div class="mgroup">' +
       '<button class="mi" data-go="tpl">' + ico('bolt') + '<span>Шаблоны</span><small>' + M.templates.length + '</small></button>' +
@@ -1333,7 +1333,7 @@
       '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
       'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
-      '<button class="gbtn" data-act="close">Готово</button>', { tall: true });
+      '<p class="ver">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p>', { tall: true });
     box.addEventListener('click', function (e) {
       var ly = e.target.closest('[data-lay]');
       if (ly) {

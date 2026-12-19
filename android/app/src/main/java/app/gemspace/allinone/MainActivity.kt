@@ -262,7 +262,7 @@ class MainActivity : AppCompatActivity() {
         bcHandler.postDelayed(repeatTick, 30_000)
         if (!demo) bcHandler.postDelayed(patrolTick, 20_000)
         openChatFrom(intent)
-        if (safeMode) Toast.makeText(this, "Hivo Space несколько раз закрывался с ошибкой. Пока открыт только этот аккаунт, автоответы и авто-повтор на паузе до следующего запуска", Toast.LENGTH_LONG).show()
+        if (safeMode) Toast.makeText(this, "Hivo Space несколько раз закрывался с ошибкой. Пока открыт только этот аккаунт, Автоответы и Автоповтор на паузе до следующего запуска", Toast.LENGTH_LONG).show()
         if (!demo) bcRestore()
     }
 
