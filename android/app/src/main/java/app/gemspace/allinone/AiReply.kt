@@ -1,7 +1,7 @@
 package app.gemspace.allinone
 
 /**
- * «ИИ-ответы», as on Windows (desktop/src/aireply.rs) and in Hivo WA and Hivo Max: a new message in a personal chat
+ * «Ответы ИИ», as on Windows (desktop/src/aireply.rs) and in Hivo WA and Hivo Max: a new message in a personal chat
  * goes to the user's AI service (Ai, AiNet) with the chat's recent messages, and its answer goes back to that chat in
  * the background. Space never reads its pages, so the chat's history is what the notifications brought and what the
  * bot sent. When the AI hands the chat to a person, the handoff text goes once and the bot keeps quiet in that chat

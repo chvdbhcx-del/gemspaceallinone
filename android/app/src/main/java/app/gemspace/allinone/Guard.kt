@@ -18,7 +18,7 @@ class HivoApp : Application() {
  * Crashes. An uncaught exception is written to crash.log in the app's files (the previous handler, Android's,
  * still runs after it), and its time is kept. Three crashes within ten minutes are a crash loop: the next start
  * is a safe one (MainActivity.safeMode), with only the open account awake and the after-hours text, the AI
- * replies and «Авто-повтор» paused for that run, so whatever crashed it is not started again at once.
+ * replies and «Автоповтор» paused for that run, so whatever crashed it is not started again at once.
  */
 object CrashGuard {
     private const val PREFS = "crash_guard"

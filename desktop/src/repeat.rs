@@ -1,4 +1,4 @@
-//! Авто-повтор, as in Hivo WA and Hivo Max: a broadcast message that got no answer within N hours goes to
+//! Автоповтор, as in Hivo WA and Hivo Max: a broadcast message that got no answer within N hours goes to
 //! the chat once more (the same text, or a reminder the user wrote). Off by default.
 //!
 //! Hivo Space never reads the pages, so it repeats only what it sent itself (a broadcast from «Все чаты»)

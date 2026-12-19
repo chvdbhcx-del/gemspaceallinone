@@ -186,7 +186,7 @@ pub(crate) struct Live {
     /// when someone last worked in Hivo Space (window in front, keyboard or mouse used), for «Автоответ в
     /// нерабочее время»; None until the first check after the start
     present: Option<std::time::Instant>,
-    /// what «ИИ-ответы» has seen of each chat in this run
+    /// what «Ответы ИИ» has seen of each chat in this run
     ai_hist: aireply::History,
     /// when each awake account's page was created or last started loading, and its last sign of life from
     /// inject.js (acc_alive) with whether its interface showed something: the watchdog (watchdog())
@@ -2082,7 +2082,7 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 #[tauri::command]
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
     let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), true).await?;
-    // «Авто-повтор»: the chat now waits for an answer
+    // «Автоповтор»: the chat now waits for an answer
     {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
@@ -2936,7 +2936,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if !added {
         return;
     }
-    // «Авто-повтор»: the client answered
+    // «Автоповтор»: the client answered
     let answered = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
@@ -3048,7 +3048,7 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     true
 }
 
-// ---------- «ИИ-ответы» (aireply.rs, ai.rs) ----------
+// ---------- «Ответы ИИ» (aireply.rs, ai.rs) ----------
 
 /// A new message came to a chat (acc_notify): the AI answers it after a short pause, unless more messages
 /// come meanwhile (then it answers them together).
@@ -3209,7 +3209,7 @@ async fn night_set(app: AppHandle, config: night::Config) -> Result<(), String> 
     Ok(())
 }
 
-// ---------- «Авто-повтор» (repeat.rs) ----------
+// ---------- «Автоповтор» (repeat.rs) ----------
 
 /// The account's chat list came: a waiting chat whose last message is no longer ours (or that has unread
 /// messages) got an answer.

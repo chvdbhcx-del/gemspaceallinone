@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** «Авто-повтор», the same cases as the desktop's desktop/src/repeat.rs tests. */
+/** «Автоповтор», the same cases as the desktop's desktop/src/repeat.rs tests. */
 class RepeatTest {
     private val h = 3600_000L
     private fun on() = RepeatConfig(enabled = true, afterH = 24, enabledAt = 1000)

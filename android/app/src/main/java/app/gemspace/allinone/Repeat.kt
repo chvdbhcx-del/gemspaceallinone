@@ -3,7 +3,7 @@ package app.gemspace.allinone
 import org.json.JSONObject
 
 /**
- * «Авто-повтор», as on Windows (desktop/src/repeat.rs) and in Hivo WA and Hivo Max: a broadcast message nobody
+ * «Автоповтор», as on Windows (desktop/src/repeat.rs) and in Hivo WA and Hivo Max: a broadcast message nobody
  * answered goes once more after [RepeatConfig.afterH] hours, the same text or the user's own, never at night when
  * [RepeatConfig.night] is on, at most [RepeatConfig.dailyLimit] a day per account. An answer is seen from the page's
  * notifications (a new message in that chat), so the chat is never repeated after it.

@@ -145,12 +145,12 @@ class Store(context: Context?) {
     /** «Автоответ в нерабочее время» (Night.kt) and the chats it answered: "<account>|<chat>" → the night */
     val night = NightConfig()
     val nightDone = mutableMapOf<String, Long>()
-    /** «ИИ-ответы» (AiReply.kt); the API key sealed by the Android keystore (Secret), so it is no use off this phone */
+    /** «Ответы ИИ» (AiReply.kt); the API key sealed by the Android keystore (Secret), so it is no use off this phone */
     val ai = AiConfig()
     var aiKey = ""
     /** chats the AI handed to a person: "<account>|<chat>" → when */
     val aiHandoff = mutableMapOf<String, Long>()
-    /** «Авто-повтор» (Repeat.kt) */
+    /** «Автоповтор» (Repeat.kt) */
     val repeat = RepeatConfig()
     val repeatBook = RepeatBook()
     /** the broadcast as it was after its last message (MainActivity.bcPersist), "" for none: one cut short by the

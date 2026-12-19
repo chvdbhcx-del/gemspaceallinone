@@ -162,7 +162,7 @@ async function main() {
     assert.ok(c.accounts.length > 0, 'every account is in by default');
   });
 
-  await step('settings: «ИИ-ответы» with a key, every account by default', async () => {
+  await step('settings: «Ответы ИИ» with a key, every account by default', async () => {
     await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'ai_get' ? Promise.resolve({ config: { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: 'Сейчас подключу специалиста', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] }, has_key: false, providers: [{ id: 'gemini', title: 'Google Gemini', keyless: false, own_base: false, base: '', default_model: 'gemini-2.5-flash', key_hint: 'Ключ Google AI Studio' }, { id: 'ollama', title: 'Ollama', keyless: true, own_base: true, base: 'http://localhost:11434/v1', default_model: 'llama3.2', key_hint: '' }], pauses: [2, 5, 10, 20, 30], away: [0, 2, 5, 10, 30] }) : null); });
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) #s-ai', { state: 'attached' });
@@ -187,7 +187,7 @@ async function main() {
     await p.evaluate(() => { window.__answer = null; });
   });
 
-  await step('settings: «Авто-повтор рассылки» after 48 h with a reminder', async () => {
+  await step('settings: «Автоповтор» after 48 h with a reminder', async () => {
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) #s-rp', { state: 'attached' });
     await p.locator('#s-rp').evaluate((el) => el.closest('label').click());
@@ -213,6 +213,23 @@ async function main() {
     assert.ok((await calls('set_panel')).some((a) => a.open === true), 'set_panel {open:true} not sent');
     await p.click('#p-close');
     await p.waitForSelector('#panel', { state: 'hidden' });
+  });
+
+  await step('«Входящие» opens the column on «Лента», «Все чаты» switches it back; «Автоответы» opens that settings section', async () => {
+    await p.click('#inbox');
+    await p.waitForSelector('#panel:not([hidden])');
+    assert.ok(await p.$eval('#p-tabs [data-t="new"]', (b) => b.classList.contains('on')), '«Лента» is not the open tab');
+    assert.ok(await p.$eval('#inbox', (b) => b.classList.contains('active')), '#inbox is not active');
+    await p.click('#feed');
+    await p.waitForFunction(() => document.querySelector('#p-tabs [data-t="all"]').classList.contains('on') && document.querySelector('#feed').classList.contains('active') && !document.querySelector('#inbox').classList.contains('active'));
+    await p.click('#feed');
+    await p.waitForSelector('#panel', { state: 'hidden' });
+    await p.click('#autoreply');
+    await p.waitForSelector('#set-nav:not([hidden])');
+    await p.waitForFunction(() => { const l = document.querySelector('#set-auto'); return l && Math.abs(l.getBoundingClientRect().top - document.querySelector('#overlay').getBoundingClientRect().top) < 160; }, null, { timeout: 3000 });
+    assert.deepStrictEqual(await p.$$eval('#set-nav button', (b) => b.map((x) => x.textContent.trim()).filter((t) => /Авто/.test(t))), ['Автоответы', 'Автоповтор']);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
   });
 
   await step('a chat picture that comes after its row replaces the initials', async () => {

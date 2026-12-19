@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
     private var shownFeed = 0
     private var resumed = false
     /** the app crashed again and again just before this start (CrashGuard): only the open account wakes, and the
-     *  after-hours text, the AI replies, «Авто-повтор» and the patrol wait until the next start */
+     *  after-hours text, the AI replies, «Автоповтор» and the patrol wait until the next start */
     private var safeMode = false
 
     // what the bar and the page showed last time, so only real changes animate
@@ -370,7 +370,7 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // ---------- «ИИ-ответы» (AiReply.kt, Ai.kt, AiNet.kt) ----------
+    // ---------- «Ответы ИИ» (AiReply.kt, Ai.kt, AiNet.kt) ----------
 
     /** each chat's recent messages, "<account>|<chat>" → oldest first (only while the app runs) */
     private val aiHistory = HashMap<String, MutableList<Ai.ChatMsg>>()
@@ -437,7 +437,7 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // ---------- «Авто-повтор» (Repeat.kt) ----------
+    // ---------- «Автоповтор» (Repeat.kt) ----------
 
     /** tokens of the repeats in flight → (account, chat) */
     private val repeatTokens = HashMap<String, Pair<String, String>>()
@@ -2934,7 +2934,7 @@ class MainActivity : AppCompatActivity() {
         }
         preview.setOnCheckedChangeListener { _, on -> s.notifyPreview = on; store.save() }
         keep.setOnCheckedChangeListener { _, on -> s.keepAlive = on; store.save(); updateKeepAlive() }
-        sheet.section("Работа с клиентами")
+        sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
         val nightOn = sheet.toggle(cn, R.drawable.ic_clock, "Автоответ в нерабочее время",
@@ -2978,7 +2978,7 @@ class MainActivity : AppCompatActivity() {
         }
         listOf(fromF, toF, nightText).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveNight() } }
 
-        // «ИИ-ответы»
+        // «Ответы ИИ» in «Автоответы»
         val ac = store.ai
         val muted = ContextCompat.getColor(this, R.color.muted)
         val fgc = ContextCompat.getColor(this, R.color.fg)
@@ -2990,7 +2990,7 @@ class MainActivity : AppCompatActivity() {
             else isSingleLine = true
             filters = arrayOf(android.text.InputFilter.LengthFilter(max))
         })
-        val aiOn = sheet.toggle(cn, R.drawable.ic_bolt, "ИИ-ответы",
+        val aiOn = sheet.toggle(cn, R.drawable.ic_bolt, "Ответы ИИ",
             "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет. Как в Hivo WA и Hivo Max", ac.enabled)
         val aiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
         val provLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(8)) }
@@ -3073,9 +3073,11 @@ class MainActivity : AppCompatActivity() {
         }
         listOf(baseF, keyF, modelF, personaF, knowF, handF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveAi() } }
 
-        // «Авто-повтор»
+        // «Автоповтор»: its own section, as in Hivo WA and Hivo Max
+        sheet.section("Автоповтор")
+        val cr = sheet.card()
         val rc = store.repeat
-        val repOn = sheet.toggle(cn, R.drawable.ic_refresh, "Авто-повтор",
+        val repOn = sheet.toggle(cr, R.drawable.ic_refresh, "Автоповтор",
             "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз. Как в Hivo WA и Hivo Max", rc.enabled)
         val repBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
         val afterLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(6)) }
@@ -3098,7 +3100,7 @@ class MainActivity : AppCompatActivity() {
         repBox.addView(afterLabel); repBox.addView(whatLabel); repBox.addView(repText); repBox.addView(nightLabel)
         repBox.addView(hintText("Не больше повторов в день на аккаунт")); repBox.addView(limF, LinearLayout.LayoutParams(dp(96), dp(48)))
         repBox.addView(hintText("Один раз на чат. Ответ в чате отменяет повтор. Для рассылок после включения, пока Hivo Space работает в фоне."))
-        cn.addView(repBox)
+        cr.addView(repBox)
         repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
         repOn.setOnCheckedChangeListener { _, on ->
             if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
@@ -3963,7 +3965,7 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.repeatBook.forgetAccount(a.id)
-        // «ИИ-ответы» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)
+        // «Ответы ИИ» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)
         val aiPrefix = "${a.id}|"
         aiHistory.keys.removeAll { it.startsWith(aiPrefix) }
         aiTurn.keys.removeAll { it.startsWith(aiPrefix) }
