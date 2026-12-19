@@ -704,7 +704,7 @@ class MainActivity : AppCompatActivity() {
                 text = "Hivo Space"; textSize = 32f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(fg)
             })
             addView(TextView(context).apply {
-                text = "Все ваши аккаунты Gem Space в одном приложении"
+                text = "Все ваши аккаунты Gem Space в одном окне"
                 textSize = 15f; typeface = fontBold; gravity = Gravity.CENTER; setTextColor(muted)
                 setPadding(0, dp(6), 0, dp(22))
             })
@@ -2863,7 +2863,7 @@ class MainActivity : AppCompatActivity() {
         var pin: androidx.appcompat.widget.SwitchCompat? = null
         if (a != null) {
             val c2 = sheet.card()
-            pin = sheet.toggle(c2, R.drawable.ic_moon, "Не усыплять", "Аккаунт всегда загружен и присылает уведомления", a.pinned)
+            pin = sheet.toggle(c2, R.drawable.ic_bolt, "Не усыплять", "Аккаунт всегда загружен и присылает уведомления", a.pinned)
         }
         sheet.primary(if (a == null) "Добавить и войти" else "Сохранить") {
             val n = name.text.toString().trim()
@@ -2913,7 +2913,7 @@ class MainActivity : AppCompatActivity() {
             }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
         }
         sheet.hero(gearBox, "Настройки", "Уведомления, память и вид для всех аккаунтов")
-        sheet.section("Уведомления")
+        sheet.section("Общие")
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
         val preview = sheet.toggle(c1, R.drawable.ic_text, "Текст сообщения", "Показывать в уведомлении, а не только имя", s.notifyPreview)
@@ -2934,6 +2934,122 @@ class MainActivity : AppCompatActivity() {
         }
         preview.setOnCheckedChangeListener { _, on -> s.notifyPreview = on; store.save() }
         keep.setOnCheckedChangeListener { _, on -> s.keepAlive = on; store.save(); updateKeepAlive() }
+        // text size: part of «Общие», as in Hivo WA and Hivo Max
+        val c4 = sheet.card()
+        var scale = s.uiScale
+        val seg = sheet.segmented(listOf(80, 90, 100, 110, 125, 150), scale) {
+            scale = it
+            if (s.uiScale != scale) {
+                s.uiScale = scale
+                views.values.forEach { w -> w.settings.textZoom = scale }
+                store.save()
+            }
+        }
+        sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
+        c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
+        // «Спящий режим» right after «Общие»: the family order of settings sections
+        sheet.section("Спящий режим")
+        val c2 = sheet.card()
+        val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Усыплять неактивные аккаунты", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
+        var max = s.maxAwake.coerceIn(1, 30)
+        // the check summary below follows the number of accounts in memory
+        var onMax: () -> Unit = {}
+        val value = TextView(this).apply {
+            text = max.toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.fg))
+        }
+        fun stepBtn(t: String, d: Int) = TextView(this).apply {
+            text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER
+            contentDescription = if (d < 0) "Меньше аккаунтов в памяти" else "Больше аккаунтов в памяти"
+            setTextColor(ContextCompat.getColor(context, R.color.fg))
+            setOnClickListener {
+                max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
+                s.maxAwake = max; store.save(); onMax()
+            }
+            pressable(this, R_MD)
+        }
+        val stepper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = sheet.field(false)
+            addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(value, LinearLayout.LayoutParams(dp(30), dp(48)))
+            addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        // at large font scales the 126dp stepper leaves the title ~110dp; it goes under the row then
+        val bigFont = resources.configuration.fontScale > 1.15f
+        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в\u00A0памяти", "Открытый и «Не усыплять» не считаются",
+            if (bigFont) null else stepper)
+        if (bigFont) c2.addView(stepper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.START; marginStart = dp(48); bottomMargin = dp(14)
+        })
+        fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
+            if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
+            for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
+        // «Проверять спящие» and how often: «Авто» by the number of sleeping accounts, or own values
+        val patrolOn = sheet.toggle(c2, R.drawable.ic_eye, "Проверять спящие", "Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения", s.patrol)
+        val paceRow = sheet.row(c2, R.drawable.ic_refresh, "Как часто проверять", "Подбирается по числу аккаунтов и памяти телефона", null)
+        val paceHint = (paceRow.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
+        val paceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(14)) }
+        c2.addView(paceBox)
+        val own = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (s.patrolPace == "custom") View.VISIBLE else View.GONE }
+        val sum = TextView(this).apply {
+            textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = sheet.field(false); setLineSpacing(0f, 1.15f)
+        }
+        fun syncSum() {
+            val asleep = (store.accounts.size - s.maxAwake).coerceAtLeast(0)
+            val p = patrolPlan(s, asleep, false)
+            val each = maxOf(p.againMin.toDouble(), Math.ceil(asleep / p.slots.toDouble()) * minOf(p.visitSec, 15) / 60.0)
+            val gb = String.format(java.util.Locale.US, "%.1f", p.slots * 0.3).replace('.', ',')
+            sum.text = if (asleep == 0) "Сейчас все аккаунты загружены, проверять нечего."
+                else "$asleep спящих проверяются примерно раз в\u00A0${Math.round(each)}\u00A0мин, по ${p.slots} за раз. Проверка берёт до\u00A0$gb\u00A0ГБ памяти и не идёт, когда телефону её не хватает."
+            paceHint.text = if (s.patrolPace == "custom") "Свои значения" else "Подбирается по числу аккаунтов и памяти телефона"
+        }
+        val paceSeg = segmented(listOf("Авто", "Свои"), if (s.patrolPace == "custom") 1 else 0) {
+            s.patrolPace = if (it == 1) "custom" else "auto"; store.save()
+            setShown(own, it == 1)
+            syncSum()
+        }
+        paceBox.addView(paceSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
+        fun ownStep(label: String, unit: String, get: () -> Int, set: (Int) -> Unit, lo: Int, hi: Int) {
+            val v = TextView(this).apply { text = get().toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg)) }
+            fun btn(t: String, d: Int) = TextView(this).apply {
+                text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg))
+                contentDescription = "$label: " + if (d < 0) "меньше" else "больше"
+                setOnClickListener { set((get() + d).coerceIn(lo, hi)); v.text = get().toString(); sheet.pop(v); store.save(); syncSum() }
+                pressable(this, R_MD)
+            }
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(2)) }
+            r.addView(TextView(this).apply { text = label; textSize = 14f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.fg)) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; background = sheet.field(false)
+                addView(btn("−", -1), LinearLayout.LayoutParams(dp(44), dp(44)))
+                addView(v, LinearLayout.LayoutParams(dp(34), dp(44)))
+                addView(btn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
+            })
+            r.addView(TextView(this).apply { text = unit; textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(8), 0, 0, 0) },
+                LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT))
+            own.addView(r)
+        }
+        ownStep("Раз в", "мин", { s.patrolEvery }, { s.patrolEvery = it }, 1, 60)
+        ownStep("Будить сразу", "акк.", { s.patrolSlots }, { s.patrolSlots = it }, 1, 4)
+        ownStep("Держать до", "сек", { s.patrolVisit }, { s.patrolVisit = it }, 10, 120)
+        paceBox.addView(own, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        paceBox.addView(sum)
+        syncSum()
+        onMax = { syncSum() }
+        fun syncPatrol() {
+            val on = sleepOn.isChecked && patrolOn.isChecked
+            (patrolOn.parent as View).animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
+            patrolOn.isEnabled = sleepOn.isChecked
+            listOf(paceRow, paceBox).forEach { it.animate().alpha(if (on) 1f else 0.4f).setDuration(180).start() }
+            fun enable(v: View) { v.isEnabled = on; if (v is ViewGroup) for (i in 0 until v.childCount) enable(v.getChildAt(i)) }
+            enable(paceBox)
+        }
+        patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
+        sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
+        syncMax(); syncPatrol()
         sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
@@ -2990,7 +3106,7 @@ class MainActivity : AppCompatActivity() {
             else isSingleLine = true
             filters = arrayOf(android.text.InputFilter.LengthFilter(max))
         })
-        val aiOn = sheet.toggle(cn, R.drawable.ic_bolt, "Ответы ИИ",
+        val aiOn = sheet.toggle(cn, R.drawable.ic_bot, "Ответы ИИ",
             "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет. Как в Hivo WA и Hivo Max", ac.enabled)
         val aiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
         val provLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(8)) }
@@ -3077,7 +3193,7 @@ class MainActivity : AppCompatActivity() {
         sheet.section("Автоповтор")
         val cr = sheet.card()
         val rc = store.repeat
-        val repOn = sheet.toggle(cr, R.drawable.ic_refresh, "Автоповтор",
+        val repOn = sheet.toggle(cr, R.drawable.ic_repeat, "Автоповтор",
             "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз. Как в Hivo WA и Hivo Max", rc.enabled)
         val repBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
         val afterLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(6)) }
@@ -3112,124 +3228,9 @@ class MainActivity : AppCompatActivity() {
             store.save()
         }
         listOf(repText, limF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveRepeat() } }
-        sheet.section("Память")
-        val c2 = sheet.card()
-        val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Спящий режим", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
-        var max = s.maxAwake.coerceIn(1, 30)
-        // the check summary below follows the number of accounts in memory
-        var onMax: () -> Unit = {}
-        val value = TextView(this).apply {
-            text = max.toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.fg))
-        }
-        fun stepBtn(t: String, d: Int) = TextView(this).apply {
-            text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER
-            contentDescription = if (d < 0) "Меньше аккаунтов в памяти" else "Больше аккаунтов в памяти"
-            setTextColor(ContextCompat.getColor(context, R.color.fg))
-            setOnClickListener {
-                max = (max + d).coerceIn(1, 30); value.text = max.toString(); sheet.pop(value)
-                s.maxAwake = max; store.save(); onMax()
-            }
-            pressable(this, R_MD)
-        }
-        val stepper = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = sheet.field(false)
-            addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(48), dp(48)))
-            addView(value, LinearLayout.LayoutParams(dp(30), dp(48)))
-            addView(stepBtn("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
-        }
-        // at large font scales the 126dp stepper leaves the title ~110dp; it goes under the row then
-        val bigFont = resources.configuration.fontScale > 1.15f
-        val maxRow = sheet.row(c2, R.drawable.ic_layers, "Аккаунтов в\u00A0памяти", "Открытый и «Не усыплять» не считаются",
-            if (bigFont) null else stepper)
-        if (bigFont) c2.addView(stepper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.START; marginStart = dp(48); bottomMargin = dp(14)
-        })
-        fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
-            if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
-            for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
-        // «Проверять спящие» and how often: «Авто» by the number of sleeping accounts, or own values
-        val patrolOn = sheet.toggle(c2, R.drawable.ic_eye, "Проверять спящие", "Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения", s.patrol)
-        val paceRow = sheet.row(c2, R.drawable.ic_clock, "Как часто проверять", "Подбирается по числу аккаунтов и памяти телефона", null)
-        val paceHint = (paceRow.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
-        val paceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(14)) }
-        c2.addView(paceBox)
-        val own = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (s.patrolPace == "custom") View.VISIBLE else View.GONE }
-        val sum = TextView(this).apply {
-            textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = sheet.field(false); setLineSpacing(0f, 1.15f)
-        }
-        fun syncSum() {
-            val asleep = (store.accounts.size - s.maxAwake).coerceAtLeast(0)
-            val p = patrolPlan(s, asleep, false)
-            val each = maxOf(p.againMin.toDouble(), Math.ceil(asleep / p.slots.toDouble()) * minOf(p.visitSec, 15) / 60.0)
-            val gb = String.format(java.util.Locale.US, "%.1f", p.slots * 0.3).replace('.', ',')
-            sum.text = if (asleep == 0) "Сейчас все аккаунты загружены, проверять нечего."
-                else "$asleep спящих проверяются примерно раз в\u00A0${Math.round(each)}\u00A0мин, по ${p.slots} за раз. Проверка берёт до\u00A0$gb\u00A0ГБ памяти и не идёт, когда телефону её не хватает."
-            paceHint.text = if (s.patrolPace == "custom") "Свои значения" else "Подбирается по числу аккаунтов и памяти телефона"
-        }
-        val paceSeg = segmented(listOf("Авто", "Свои"), if (s.patrolPace == "custom") 1 else 0) {
-            s.patrolPace = if (it == 1) "custom" else "auto"; store.save()
-            setShown(own, it == 1)
-            syncSum()
-        }
-        paceBox.addView(paceSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
-        fun ownStep(label: String, unit: String, get: () -> Int, set: (Int) -> Unit, lo: Int, hi: Int) {
-            val v = TextView(this).apply { text = get().toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg)) }
-            fun btn(t: String, d: Int) = TextView(this).apply {
-                text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg))
-                contentDescription = "$label: " + if (d < 0) "меньше" else "больше"
-                setOnClickListener { set((get() + d).coerceIn(lo, hi)); v.text = get().toString(); sheet.pop(v); store.save(); syncSum() }
-                pressable(this, R_MD)
-            }
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(2)) }
-            r.addView(TextView(this).apply { text = label; textSize = 14f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.fg)) },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            r.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; background = sheet.field(false)
-                addView(btn("−", -1), LinearLayout.LayoutParams(dp(44), dp(44)))
-                addView(v, LinearLayout.LayoutParams(dp(34), dp(44)))
-                addView(btn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
-            })
-            r.addView(TextView(this).apply { text = unit; textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(8), 0, 0, 0) },
-                LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT))
-            own.addView(r)
-        }
-        ownStep("Раз в", "мин", { s.patrolEvery }, { s.patrolEvery = it }, 1, 60)
-        ownStep("Будить сразу", "акк.", { s.patrolSlots }, { s.patrolSlots = it }, 1, 4)
-        ownStep("Держать до", "сек", { s.patrolVisit }, { s.patrolVisit = it }, 10, 120)
-        paceBox.addView(own, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-        paceBox.addView(sum)
-        syncSum()
-        onMax = { syncSum() }
-        fun syncPatrol() {
-            val on = sleepOn.isChecked && patrolOn.isChecked
-            (patrolOn.parent as View).animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
-            patrolOn.isEnabled = sleepOn.isChecked
-            listOf(paceRow, paceBox).forEach { it.animate().alpha(if (on) 1f else 0.4f).setDuration(180).start() }
-            fun enable(v: View) { v.isEnabled = on; if (v is ViewGroup) for (i in 0 until v.childCount) enable(v.getChildAt(i)) }
-            enable(paceBox)
-        }
-        patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
-        sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
-        syncMax(); syncPatrol()
-        sheet.section("Вид")
-        val c4 = sheet.card()
-        var scale = s.uiScale
-        val seg = sheet.segmented(listOf(80, 90, 100, 110, 125, 150), scale) {
-            scale = it
-            if (s.uiScale != scale) {
-                s.uiScale = scale
-                views.values.forEach { w -> w.settings.textZoom = scale }
-                store.save()
-            }
-        }
-        sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
-        c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
         sheet.section("Резервная копия")
         val c5 = sheet.card()
-        sheet.row(c5, R.drawable.ic_shield, "Аккаунты, настройки и метки",
+        sheet.row(c5, R.drawable.ic_save, "Аккаунты, настройки и метки",
             "Названия, цвета и порядок аккаунтов. Входы в файл не попадают: на новом телефоне в аккаунты нужно войти заново", null)
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(14)) }
         btns.addView(sheet.smallButton("Сохранить в файл") { backupSave.launch("Hivo Space ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())}.json") }.apply { gravity = Gravity.CENTER },
@@ -3240,7 +3241,7 @@ class MainActivity : AppCompatActivity() {
         sheet.section("Обновления")
         val c3 = sheet.card()
         val check = sheet.smallButton("Проверить") { Updater.checkNow(this) }
-        sheet.row(c3, R.drawable.ic_refresh, "Версия ${BuildConfig.VERSION_NAME}",
+        sheet.row(c3, R.drawable.ic_download, "Версия ${BuildConfig.VERSION_NAME}",
             "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет", check)
         sheet.dialog.setOnDismissListener {
             saveNight()
@@ -3360,7 +3361,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12))
             }
             r.addView(iconTile(icon), LinearLayout.LayoutParams(dp(36), dp(36)))
-            val txt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(10), 0) }
+            val txt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
             txt.addView(TextView(this@MainActivity).apply { text = title; textSize = 15f; typeface = fontHeavy; setTextColor(fg) })
             if (sub != null) txt.addView(TextView(this@MainActivity).apply { text = sub; textSize = 12.5f; setTextColor(muted) })
             r.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

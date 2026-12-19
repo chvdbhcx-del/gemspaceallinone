@@ -971,3 +971,19 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   #overlay.settings-mode #ov-body, #overlay.closing #ov-body, #overlay.closing #ov-body > *, #toast.closing, /* (no specificity: a fold with its own animation keeps it) */
 :where(#ov-body details[open] > :not(summary)) { animation: none !important; }
 }
+
+/* Hivo family rail (classic view), as in Hivogram, Hivo WA and Hivo Max: the top buttons are bare filled glyphs over
+   their label, without a circle; the current one sits on the neutral pill; the gear is a signed glyph on the same pill
+   when settings are open; no honey bar beside the current tile (the pill and the ring mark it) */
+body:not([data-view="grid"]):not([data-view="list"]) .feed-tile .ava { background: none; border: 0; color: var(--muted); }
+body:not([data-view="grid"]):not([data-view="list"]) .feed-tile .ava svg { width: 30px; height: 30px; }
+body:not([data-view="grid"]):not([data-view="list"]) .feed-tile:hover .ava,
+body:not([data-view="grid"]):not([data-view="list"]) .feed-tile.active .ava { color: var(--fg); }
+body:not([data-view="grid"]):not([data-view="list"]) #indicator { display: none; }
+body:not([data-view="grid"]):not([data-view="list"]) #gear { width: 64px; height: 66px; margin: 0 6px 8px; border: 0; border-radius: 14px; background: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 3px; padding-top: 11px; }
+body:not([data-view="grid"]):not([data-view="list"]) #gear svg { width: 28px; height: 28px; }
+body:not([data-view="grid"]):not([data-view="list"]) #gear::after { position: static; transform: none; margin-top: 4px; }
+body:not([data-view="grid"]):not([data-view="list"]) #gear:hover { background: color-mix(in srgb, var(--fg) 6%, var(--rail)); }
+body:not([data-view="grid"]):not([data-view="list"]) #gear.active { background: color-mix(in srgb, var(--fg) 9%, var(--rail)); color: var(--fg); }
+body:not([data-view="grid"]):not([data-view="list"]) #gear.active::after { color: var(--fg); font-weight: 700; }

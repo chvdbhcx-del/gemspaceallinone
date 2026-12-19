@@ -634,10 +634,27 @@
       if (dy > 110) closeSheet(); else pane.style.transform = '';
     }, { passive: true });
   }
+  // the family confirmation (as Hivo WA / Max / Hivogram): a small card in the middle over a dim, the question,
+  // one line of what happens, «Отмена» and the action on the right (a dangerous one in red)
   function confirmSheet(title, text, ok, go, danger) {
-    var box = sheet('<h2>' + esc(title) + '</h2>' + (text ? '<p class="ws">' + esc(text) + '</p>' : '') +
-      '<button class="pbtn' + (danger ? ' red' : '') + '" id="cok">' + esc(ok) + '</button><button class="gbtn" data-act="close">Отмена</button>');
-    box.querySelector('#cok').addEventListener('click', function () { closeSheet(); go(); });
+    closeSheet();
+    var d = document.createElement('div');
+    d.className = 'hv-dlg';
+    d.setAttribute('role', 'alertdialog');
+    d.setAttribute('aria-modal', 'true');
+    d.innerHTML = '<div class="dbox"><b>' + esc(title) + '</b>' + (text ? '<p>' + esc(text) + '</p>' : '') +
+      '<div class="b"><button class="mute" data-v="0">Отмена</button><button data-v="1"' + (danger ? ' class="danger"' : '') + '>' + esc(ok) + '</button></div></div>';
+    document.body.appendChild(d);
+    var done = false;
+    d.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-v]');
+      if (!b && e.target !== d) return;
+      if (done) return; done = true;
+      tap();
+      d.classList.add('out');
+      setTimeout(function () { d.remove(); }, 180);
+      if (b && b.dataset.v === '1') go();
+    });
   }
   function actionSheet(title, sub, items) {
     var box = sheet('<h2>' + esc(title) + '</h2>' + (sub ? '<p class="sub">' + sub + '</p>' : '') + '<div class="mgroup">' +
