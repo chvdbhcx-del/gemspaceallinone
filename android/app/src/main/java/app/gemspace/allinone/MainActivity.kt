@@ -3845,6 +3845,11 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.repeatBook.forgetAccount(a.id)
+        // «ИИ-ответы» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)
+        val aiPrefix = "${a.id}|"
+        aiHistory.keys.removeAll { it.startsWith(aiPrefix) }
+        aiTurn.keys.removeAll { it.startsWith(aiPrefix) }
+        store.aiHandoff.keys.removeAll { it.startsWith(aiPrefix) }
         store.sent.remove(a.id)
         store.sentAt.remove(a.id)
         Notifier.cancel(this, a.id)

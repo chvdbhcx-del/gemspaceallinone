@@ -1079,9 +1079,11 @@ function paintPool() {
   const box = $('#s-pool-list'); if (!box) return;
   const p = state.pool || { exits: [] };
   const name = (id) => (state.accounts.find((x) => x.id === id) || {}).name || '';
-  box.innerHTML = p.exits.length
+  const html = p.exits.length
     ? p.exits.map((e) => `<div class="pool-row"><span class="pool-c">${esc((e.country || '?').toUpperCase())}</span><span class="pool-n"><b>${esc(e.name)}</b><small>${esc(e.kind === 'wg' ? 'WireGuard' : 'прокси')} · ${e.taken_by ? `у аккаунта «${esc(name(e.taken_by))}»` : 'свободен'}</small></span><button type="button" class="sort-mv" data-pool-rm="${esc(e.id)}" aria-label="Убрать выход ${esc(e.name)}">✕</button></div>`).join('')
     : '<div class="pool-empty">Выходов пока нет</div>';
+  // drawn again only when it changed: it follows every state push while the settings are open
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
 }
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -1482,6 +1484,8 @@ async function openOverlay(kind, a) {
     const rc = (rv && rv.config) || { enabled: false, after_h: 24, what: 'same', text: 'Здравствуйте! Напомню о своём сообщении выше 🙂', night: true, daily_limit: 30, accounts: [], enabled_at: 0 };
     const rAccounts = new Set(rc.accounts || []);
     const rWaiting = Object.values((rv && rv.waiting) || {}).reduce((a, b) => a + b, 0);
+    // closed, or another sheet opened, while those three answers were on their way: nothing is drawn over it
+    if (overlayKind !== 'settings') return;
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
@@ -2142,7 +2146,8 @@ $('#feed-clear').onclick = async () => {
     rows.forEach((r, i) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 200, delay: i * 18, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }));
     await wait(200 + rows.length * 18);
   }
-  invoke('feed_clear', { account: feedFilter }).catch(alertErr);
+  // not cleared: the swept rows come back (they stay drawn until the list changes)
+  invoke('feed_clear', { account: feedFilter }).catch((e) => { rows.forEach((r) => r.getAnimations().forEach((a) => a.cancel())); alertErr(e); });
 };
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
@@ -2253,6 +2258,8 @@ function apply(s) {
   // the search window is not redrawn on every state push (they come every few seconds): only its counter
   if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed(true);
+  // «Пул VPN» in the open settings: an exit added, removed or taken shows (the push comes after the command's answer)
+  if (overlayKind === 'settings') paintPool();
   if (typeof remindSchedule === 'function') remindSchedule();
   const sheet = overlayKind || overlayOpening;
   if (!state.accounts.length && sheet !== 'add' && sheet !== 'welcome') openOverlay('welcome');
