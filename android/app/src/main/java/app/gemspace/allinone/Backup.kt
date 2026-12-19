@@ -76,6 +76,8 @@ object Backup {
                 mine.name = name; mine.color = color; mine.pinned = a.optBoolean("pinned"); mine.personalOnly = a.optBoolean("personal_only")
                 updated++
             } else {
+                // never past the limit; the accounts already here are still updated
+                if (accounts.size >= MAX_ACCOUNTS) continue
                 val nid = if (safeId(id)) id else newId()
                 if (nid != id) renamed[id] = nid
                 accounts += Account(nid, name, color, a.optBoolean("pinned"), personalOnly = a.optBoolean("personal_only"))

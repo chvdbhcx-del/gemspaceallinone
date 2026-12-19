@@ -311,7 +311,19 @@
     }, ms);
   });
 
-  // the chat list read by shared/chats.js goes to the rail's "Все чаты"
+  // a sign of life every 10 seconds for Hivo Space's watchdog (lib.rs watchdog): a page that stops giving them,
+  // or whose interface still shows nothing long after it started, is loaded again. `ui` is looked at only
+  // until it is true once (innerText costs a layout).
+  var uiShown = false;
+  function alive() {
+    if (!uiShown) {
+      try { uiShown = !!document.body && (document.body.innerText || '').trim().length > 0; } catch (e) {}
+    }
+    invoke('acc_alive', { ui: uiShown });
+  }
+  setTimeout(alive, 3000);
+  setInterval(alive, 10000);
+
   window.__gemspaceSendChats = function (chats, personal) {
     invoke('acc_chats', { chats: chats, personal: typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : null });
   };

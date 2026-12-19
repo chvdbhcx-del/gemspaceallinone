@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-acc-alive"
+description = "Enables the acc_alive command without any pre-configured scope."
+commands.allow = ["acc_alive"]
+
+[[permission]]
+identifier = "deny-acc-alive"
+description = "Denies the acc_alive command without any pre-configured scope."
+commands.deny = ["acc_alive"]

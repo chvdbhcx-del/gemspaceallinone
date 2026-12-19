@@ -23,6 +23,37 @@ const bcKey = (account, name) => account + '|' + name;
 const bcSplit = (key) => { const i = key.indexOf('|'); return { account: key.slice(0, i), name: key.slice(i + 1) }; };
 const bcRunning = () => !!(bc && !bc.done);
 
+// The broadcast's progress is kept in Hivo Space's state file after every message (lib.rs bc_save): a restart of
+// Hivo Space or of the rail cuts a broadcast short, and it then comes back stopped (bcRestore), its chats not yet
+// sent picked in the form, ready to start again. Nothing is kept once it is over or closed.
+function bcPersist() {
+  const progress = bc && !bc.done ? { v: 1, text: bc.text, items: bc.items.map((x) => ({ account: x.account, name: x.name, status: x.status, error: x.error })) } : null;
+  invoke('bc_save', { progress }).catch(() => {});
+}
+
+const BC_CUT = 'Hivo Space закрылся во время отправки, сообщение могло уйти';
+async function bcRestore() {
+  let p = null;
+  try { p = await invoke('bc_saved'); } catch (e) { return; }
+  if (!p || p.v !== 1 || !Array.isArray(p.items) || typeof p.text !== 'string' || bc) return;
+  // the accounts first, for the colours of the list
+  for (let n = 0; n < 40 && !(state && state.accounts && state.accounts.length); n++) await new Promise((r) => setTimeout(r, 250));
+  if (bc) return;
+  const items = p.items.filter((x) => x && typeof x.account === 'string' && typeof x.name === 'string')
+    .map((x) => ({ account: x.account, name: x.name, status: String(x.status || 'wait'), error: String(x.error || '') }));
+  const left = [];
+  items.forEach((x) => {
+    // the one on its way may have gone out: never sent twice
+    if (x.status === 'sending') { x.status = 'skip'; x.error = BC_CUT; }
+    else if (x.status === 'wait') { x.status = 'skip'; x.error = 'Не отправлено'; left.push(bcKey(x.account, x.name)); }
+  });
+  if (!left.length) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
+  bc = { items, text: p.text, i: items.length, stop: true, done: true, open: false,
+    reason: `Рассылка прервалась: Hivo Space был закрыт. Не отправлено ${left.length}, эти чаты уже выбраны в «Рассылке», чтобы продолжить.` };
+  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, picked: new Set(left), q: '' };
+  renderBc();
+}
+
 // The account, not the chat, is the trouble: it was removed, signed out of Gem Space (its chat list is gone),
 // put to sleep, reloaded or closed while sending (lib.rs GONE), or its page did not load. Such a chat is
 // skipped and is not one of the "three errors in a row": one account going away must not stop the broadcast
@@ -51,7 +82,8 @@ function bcForm(body) {
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const chats = bcChats();
   const known = new Set(chats.map((c) => bcKey(c.account, c.name)));
-  bcDraft.picked = new Set([...bcDraft.picked].filter((k) => known.has(k)));
+  // a pick whose account has not listed its chats yet (just after a start) is kept until it has
+  bcDraft.picked = new Set([...bcDraft.picked].filter((k) => known.has(k) || !((state.chats || {})[bcSplit(k).account] || []).length));
   $('#ov-title').textContent = '';
   const today = state.sent_today || {};
   const r = bcDraft.range || { min: s.bc_pause_min, max: s.bc_pause_max, limit: s.bc_limit }; // kept when "Назад" leaves the warning
@@ -148,6 +180,7 @@ function bcForm(body) {
       bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, i: 0, stop: false, done: false, open: true };
       bcStarting = false;
       bcDraft = { text: '', picked: new Set(), q: '' };
+      bcPersist();
       await closeOverlay();
       if (!panelOpen) await setPanel(true);
       renderBc();
@@ -245,6 +278,7 @@ async function runBroadcast() {
       }
     }
     renderBc();
+    if (bc === run) bcPersist();
     if (run.stop || run.i === run.items.length - 1) break;
     const min = state.settings.bc_pause_min, max = state.settings.bc_pause_max;
     // a message that may have gone out (the page went away or did not answer) gets the usual pause too
@@ -258,6 +292,7 @@ async function runBroadcast() {
   }
   run.items.forEach((x) => { if (x.status === 'wait' || x.status === 'sending') { x.status = 'skip'; x.error = x.error || 'Остановлено'; } });
   run.done = true;
+  if (bc === run) bcPersist();
   renderBc();
 }
 
@@ -276,7 +311,7 @@ function renderBc() {
     <button class="bc-more" id="bc-more"></button><div class="bc-items" hidden></div>`;
     $('#bc-stop').onclick = () => {
       if (!bc) return;
-      if (bc.done) { bc = null; renderBc(); return; }
+      if (bc.done) { bc = null; bcPersist(); renderBc(); return; }
       bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами';
       // the waiting chats are skipped now; the one being sent finishes and is marked when it does
       bc.items.forEach((x) => { if (x.status === 'wait') { x.status = 'skip'; x.error = 'Остановлено'; } });
@@ -329,3 +364,4 @@ function renderBc() {
 }
 
 $('#p-bc').onclick = () => openOverlay('broadcast');
+bcRestore();

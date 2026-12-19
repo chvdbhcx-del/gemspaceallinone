@@ -301,6 +301,11 @@ pub struct Store {
     pub repeat_book: crate::repeat::Book,
     /// «Пул VPN»: the exits and which account has which (pool.rs); not in the backup file (keys of VPN services)
     pub pool: crate::pool::Pool,
+    /// the broadcast the rail runs (broadcast.js), as it was after its last message: a broadcast cut short by a
+    /// restart of Hivo Space or of the rail comes back stopped, its chats not yet sent ready to start again.
+    /// Kept as the rail wrote it (bc_save checks only its size); not in the backup file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<serde_json::Value>,
     /// the state file was there but could not be read at start: nothing is saved over it in this run
     #[serde(skip)]
     pub load_failed: bool,
@@ -330,10 +335,15 @@ impl Default for Store {
             repeat: Default::default(),
             repeat_book: Default::default(),
             pool: Default::default(),
+            broadcast: None,
             load_failed: false,
         }
     }
 }
+
+/// At most this many accounts (as in Hivo WA and Hivo Max): each one is a page with its own memory, and the
+/// patrol, the watchdog and the broadcast are made for this many.
+pub const MAX_ACCOUNTS: usize = 30;
 
 fn state_file(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(app.path().app_config_dir()?.join("state.json"))
@@ -746,6 +756,10 @@ impl Store {
                 mine.no_calls = a.no_calls;
                 updated += 1;
             } else {
+                // never past the limit (MAX_ACCOUNTS); the accounts already here are still updated
+                if self.accounts.len() >= MAX_ACCOUNTS {
+                    continue;
+                }
                 let id = if safe_id(&a.id) && !self.pending_delete.contains(&a.id) { a.id.clone() } else { new_id() };
                 if id != a.id {
                     renamed.insert(a.id.clone(), id.clone());

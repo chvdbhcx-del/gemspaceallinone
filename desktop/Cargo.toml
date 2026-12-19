@@ -47,7 +47,9 @@ windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] 
 # 2.5 (fat LTO with one unit), for an installer only slightly larger
 lto = "thin"
 opt-level = "s"
-panic = "abort"
+# unwind, not abort: a panic is written to crash.log and a background loop goes on with its next round
+# (src/safe.rs); with abort any panic closed Hivo Space without a trace. Nothing here relies on abort.
+panic = "unwind"
 strip = true
 
 # Tauri's WebView2 runtime with one small addition: a WebView2 profile per webview (vendor/tauri-runtime-wry,

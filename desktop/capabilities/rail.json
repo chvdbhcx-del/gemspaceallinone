@@ -39,6 +39,8 @@
     "allow-login-report",
     "allow-broadcast-send",
     "allow-send-wait",
+    "allow-bc-save",
+    "allow-bc-saved",
     "allow-check-update",
     "allow-install-update",
     "allow-hotkey",

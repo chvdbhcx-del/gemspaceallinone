@@ -121,6 +121,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var feedSlot: FrameLayout
     private var shownFeed = 0
     private var resumed = false
+    /** the app crashed again and again just before this start (CrashGuard): only the open account wakes, and the
+     *  after-hours text, the AI replies, «Авто-повтор» and the patrol wait until the next start */
+    private var safeMode = false
 
     // what the bar and the page showed last time, so only real changes animate
     private val shownUnread = HashMap<String, Int>()
@@ -217,6 +220,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        safeMode = !demo && CrashGuard.inLoop(this)
         if (demo) Demo.fill(store, chats, feed, unread, attention, intent.getStringExtra("demo") == "empty")
         Notifier.ensureChannels(this)
         buildUi()
@@ -246,7 +250,7 @@ class MainActivity : AppCompatActivity() {
             ?: store.accounts.firstOrNull()?.id
         if (start != null) switchTo(start) else render()
         // "Не усыплять" accounts load too, hidden and one after another, so they get messages from the start
-        if (!demo) store.accounts.filter { it.pinned && it.id != start }.forEachIndexed { k, a -> bcHandler.postDelayed({ wakeHidden(a.id) }, 1500L * (k + 1)) }
+        if (!demo && !safeMode) store.accounts.filter { it.pinned && it.id != start }.forEachIndexed { k, a -> bcHandler.postDelayed({ wakeHidden(a.id) }, 1500L * (k + 1)) }
         // cloud updates: a newer release is offered once (Updater.kt)
         if (!demo) bcHandler.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
         if (demo) bcHandler.postDelayed({ if (!isFinishing) demoScreen(intent.getStringExtra("screen").orEmpty()) }, 900)
@@ -256,6 +260,8 @@ class MainActivity : AppCompatActivity() {
         bcHandler.postDelayed(repeatTick, 30_000)
         if (!demo) bcHandler.postDelayed(patrolTick, 20_000)
         openChatFrom(intent)
+        if (safeMode) Toast.makeText(this, "Hivo Space несколько раз закрывался с ошибкой. Пока открыт только этот аккаунт, автоответы и авто-повтор на паузе до следующего запуска", Toast.LENGTH_LONG).show()
+        if (!demo) bcRestore()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -293,6 +299,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        watchFrom = android.os.SystemClock.elapsedRealtime()
         store.active?.let { attention.remove(it); Notifier.cancel(this, it) }
         render()
     }
@@ -314,7 +321,7 @@ class MainActivity : AppCompatActivity() {
      *  text goes to that chat once per night, in the background. */
     private fun nightReply(account: String, chat: String, kind: String): Boolean {
         val c = store.night
-        if (!c.enabled || chat.isBlank()) return false
+        if (safeMode || !c.enabled || chat.isBlank()) return false
         val now = System.currentTimeMillis()
         val away = c.awayMin == 0 || (!resumed && pausedAt > 0 && now - pausedAt >= c.awayMin * 60_000L) || (!resumed && pausedAt == 0L)
         val localMin = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L)
@@ -378,7 +385,7 @@ class MainActivity : AppCompatActivity() {
     /** A new message (bridge "notify") the after-hours text did not take: the AI answers it after a short pause. */
     private fun aiReply(account: String, chat: String, kind: String, body: String) {
         val c = store.ai
-        if (!c.enabled || chat.isBlank() || body.isBlank()) return
+        if (safeMode || !c.enabled || chat.isBlank() || body.isBlank()) return
         val key = "$account|$chat"
         val now = System.currentTimeMillis()
         val skip = aiSkip(c, kind, awayFor(c.awayMin), store.aiKey.isNotEmpty(), store.aiHandoff[key], now)
@@ -444,7 +451,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun repeatCheck() {
-        if (demo) return
+        if (demo || safeMode) return
         val c = store.repeat
         val now = System.currentTimeMillis()
         val minute = Math.floorMod(Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L), 1440L).toInt()
@@ -2068,6 +2075,11 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(4000))
         })
         c1.addView(textField)
+        // a broadcast cut short by the app ending (bcRestore): its text and the chats not yet sent, ready to go on
+        bcResume?.let { (t, keys) ->
+            textField.setText(t)
+            picked += keys.filter { k -> all.any { (a, c, _) -> "${a.id}|${c.name}" == k } }
+        }
         // helpers start at the field's edge, in line with the field and its label
         c1.addView(TextView(this).apply { text = "{имя} заменится на имя из чата, например «Ирина»."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
         val who = sheet.section("Кому")
@@ -2112,6 +2124,7 @@ class MainActivity : AppCompatActivity() {
             val key = "${a.id}|${c.name}"
             checks.addView(android.widget.CheckBox(this).apply {
                 tag = key
+                isChecked = key in picked // a resumed broadcast (bcResume); before the listener, so it counts nothing twice
                 minHeight = dp(48)
                 textSize = 15f; setTextColor(fg)
                 val sb = android.text.SpannableStringBuilder(c.name).append("  ")
@@ -2163,7 +2176,7 @@ class MainActivity : AppCompatActivity() {
             val order = all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
                 .sortedBy { place[it.account] ?: Int.MAX_VALUE }
             sheet.dismiss()
-            val go = { bc = Bc(order, body); renderBc(); bcStep() }
+            val go = { bc = Bc(order, body); bcResume = null; bcPersist(); renderBc(); bcStep() }
             if (s.bcWarned) go() else bcWarn(go)
         }
         sheet.ghost("Отмена", sticky = true) { sheet.dismiss() }
@@ -2218,6 +2231,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bcSkip(run: Bc, it: BcItem, why: String) {
         it.status = "skip"; it.error = why; run.i++
+        bcPersist()
         renderBc()
         bcHandler.post { if (bc === run) bcStep() }
     }
@@ -2325,6 +2339,7 @@ class MainActivity : AppCompatActivity() {
             if (++run.fails >= 3) { run.stop = true; run.reason = "Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен." }
         }
         run.i++
+        bcPersist()
         if (run.stop || run.i >= run.items.size) { bcFinish(run); return }
         val s = store.settings
         // a page that did not answer may still have sent it: the usual pause then too
@@ -2343,9 +2358,50 @@ class MainActivity : AppCompatActivity() {
         if (run.done) return
         run.items.forEach { if (it.status == "wait" || it.status == "sending") { it.status = "skip"; it.error = "Остановлено" } }
         run.done = true; run.nextAt = 0
+        if (bc === run) bcPersist()
         renderBc()
         val ok = run.items.count { it.status == "ok" }
         Toast.makeText(this, "Рассылка закончена: отправлено $ok из ${run.items.size}", Toast.LENGTH_LONG).show()
+    }
+
+    /** The broadcast as it is, kept in Store after each message (none once it is over or closed): an app that
+     *  ends (killed, crashed, updated) cuts a broadcast short, and it then comes back stopped (bcRestore). */
+    private fun bcPersist() {
+        val run = bc
+        val v = if (run == null || run.done) "" else JSONObject().put("v", 1).put("text", run.text).put("items", JSONArray().apply {
+            run.items.forEach { put(JSONObject().put("account", it.account).put("name", it.name).put("status", it.status).put("error", it.error)) }
+        }).toString()
+        if (v == store.broadcast) return
+        store.broadcast = v
+        store.save()
+    }
+
+    /** the text and the chats not yet sent of a broadcast cut short, picked in the form until one starts */
+    private var bcResume: Pair<String, Set<String>>? = null
+
+    /** A broadcast cut short by the app ending comes back stopped: the one on its way may have gone out (never
+     *  sent twice), the chats not yet sent are picked in the form, ready to start again. */
+    private fun bcRestore() {
+        val raw = store.broadcast.takeIf { it.isNotEmpty() } ?: return
+        val o = try { JSONObject(raw) } catch (e: Exception) { null }
+        val arr = o?.optJSONArray("items")
+        val text = o?.optString("text").orEmpty()
+        val items = if (o == null || arr == null || o.optInt("v") != 1 || text.isEmpty()) emptyList()
+            else (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i) }
+                .map { j -> BcItem(j.optString("account"), j.optString("name")).apply { status = j.optString("status", "wait"); error = j.optString("error") } }
+                .filter { it.account.isNotEmpty() && it.name.isNotEmpty() }
+        val left = LinkedHashSet<String>()
+        for (it in items) when (it.status) {
+            "sending" -> { it.status = "skip"; it.error = "Приложение закрылось во время отправки, сообщение могло уйти" }
+            "wait" -> { it.status = "skip"; it.error = "Не отправлено"; left += "${it.account}|${it.name}" }
+        }
+        if (left.isEmpty()) { store.broadcast = ""; store.save(); return }
+        bc = Bc(items, text).apply {
+            i = items.size; stop = true; done = true
+            reason = "Рассылка прервалась: приложение было закрыто. Не отправлено ${left.size}, эти чаты уже выбраны в «Рассылке», чтобы продолжить."
+        }
+        bcResume = text to left
+        renderBc()
     }
 
     private val bcTick = object : Runnable {
@@ -2388,7 +2444,7 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setStroke(dp(1), ContextCompat.getColor(context, R.color.line)) }
                 pressable(this, 16)
                 setOnClickListener {
-                    if (run.done) { bc = null; renderBc() } else {
+                    if (run.done) { bc = null; bcResume = null; bcPersist(); renderBc() } else {
                         run.stop = true; run.reason = "Остановлено вами"
                         if (run.token.isEmpty()) bcFinish(run) else renderBc()
                     }
@@ -2705,6 +2761,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun editAccount(a: Account?) {
+        if (a == null && store.accounts.size >= MAX_ACCOUNTS) { Toast.makeText(this, "Не больше $MAX_ACCOUNTS аккаунтов", Toast.LENGTH_LONG).show(); return }
         if (a == null && !multiProfile && store.accounts.isNotEmpty()) {
             // in the sheets' look, in plain words, with the way out as the main button
             val sheet = Sheet()
@@ -2790,6 +2847,7 @@ class MainActivity : AppCompatActivity() {
         sheet.primary(if (a == null) "Добавить и войти" else "Сохранить") {
             val n = name.text.toString().trim()
             if (a == null) {
+                if (store.accounts.size >= MAX_ACCOUNTS) { Toast.makeText(this, "Не больше $MAX_ACCOUNTS аккаунтов", Toast.LENGTH_LONG).show(); return@primary }
                 val acc = Account(store.newId(), n.ifEmpty { "Аккаунт ${store.accounts.size + 1}" }, color)
                 // every account counts personal chats only («для всех аккаунтов»): so does a new one
                 acc.personalOnly = store.accounts.isNotEmpty() && store.accounts.all { it.personalOnly }
@@ -3472,6 +3530,7 @@ class MainActivity : AppCompatActivity() {
                 chatsSeen -= id
                 // a new page has no forward running (C4)
                 busy -= id
+                pageStart[id] = android.os.SystemClock.elapsedRealtime()
                 loadingPages += id; updateLoading()
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(injectJs, null)
             }
@@ -3531,6 +3590,8 @@ class MainActivity : AppCompatActivity() {
         if (id != store.active) wv.visibility = View.GONE
         pages.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         views[id] = wv
+        pageStart[id] = android.os.SystemClock.elapsedRealtime()
+        alive.remove(id)
         wv.loadUrl(if (demo) "file:///android_asset/chat.html?phone" else GEM_URL)
         return wv
     }
@@ -3540,6 +3601,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun onBridgeMessage(id: String, data: String?) {
         val o = try { JSONObject(data ?: return) } catch (e: Exception) { return }
+        // a sign of life for the watchdog (inject.js, every 10 s)
+        if (o.optString("t") == "alive") { alive[id] = android.os.SystemClock.elapsedRealtime() to o.optBoolean("ui"); return }
         if (o.optString("t") == "chats") {
             if (store.find(id) == null) return
             chatsSeen += id
@@ -3655,6 +3718,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (isDestroyed) return
             patrol()
+            watchdog()
             bcHandler.postDelayed(this, 5_000)
         }
     }
@@ -3666,6 +3730,19 @@ class MainActivity : AppCompatActivity() {
         val s = store.settings
         val asleep = store.accounts.count { !views.containsKey(it.id) || it.id in patrolVisits }
         val plan = patrolPlan(s, asleep, mi.lowMemory)
+        if (!netUp(this)) {
+            // no network: no check starts, and one that runs out says nothing about its account (no chat list came
+            // because the network is down, not because it signed out): it just goes back to sleep, uncounted
+            var ended = false
+            for ((id, t) in patrolVisits.toList()) {
+                if (now - t < plan.visitSec * 1000L || isBusy(id)) continue
+                patrolVisits.remove(id)
+                if (views.containsKey(id) && !keepsAwake(id)) sleep(id)
+                ended = true
+            }
+            if (ended) render()
+            return
+        }
         // checks that are over: the chat list came (and a few seconds passed), or the time is up
         for ((id, t) in patrolVisits.toList()) {
             val came = id in chatsSeen
@@ -3684,7 +3761,7 @@ class MainActivity : AppCompatActivity() {
             }
             render(); refreshList()
         }
-        if (!s.sleepEnabled || !s.patrol || !multiProfile || refreshing.isNotEmpty() || mi.lowMemory) return
+        if (safeMode || !s.sleepEnabled || !s.patrol || !multiProfile || refreshing.isNotEmpty() || mi.lowMemory) return
         if (patrolVisits.size >= plan.slots) return
         // one new check every 5 seconds, the sleeping account checked longest ago first
         val next = store.accounts
@@ -3727,6 +3804,45 @@ class MainActivity : AppCompatActivity() {
             }
         }
         bcHandler.postDelayed(check, 500)
+    }
+
+    // ---------- the watchdog of blank and stuck pages (as on Windows, lib.rs watchdog) ----------
+
+    /** when each awake account's page was created or last started loading */
+    private val pageStart = HashMap<String, Long>()
+    /** each awake account's last sign of life from inject.js, and whether its interface showed something */
+    private val alive = HashMap<String, Pair<Long, Boolean>>()
+    /** when the app came back on screen: Android may hold the pages' timers while it is away, so silence before
+     *  this does not count */
+    private var watchFrom = 0L
+
+    /** Every 5 seconds while on screen and online: an awake page that gives no sign of life, has stopped giving
+     *  them, whose interface stays empty or that stays on about:blank is loaded again (stuckReason). Each reload
+     *  counts with the crashes of the page (3 in 3 minutes, then it waits for a tap) and doubles the next wait. */
+    private fun watchdog() {
+        // without the bridge no sign of life can come
+        if (isDestroyed || !resumed || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !netUp(this)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        for ((id, wv) in views.toList()) {
+            // a forward, a template or a broadcast message in it: left alone (it ends with an answer or a timeout)
+            if (isBusy(id) || id == tplAccount || bc?.let { r -> !r.done && r.items.getOrNull(r.i)?.account == id } == true) continue
+            val started = pageStart[id] ?: continue
+            val url = wv.url.orEmpty()
+            val blank = url.isEmpty() || url.startsWith("about:blank")
+            val host = Uri.parse(url).host.orEmpty()
+            if (!blank && !(host == "gemspace.com" || host.endsWith(".gemspace.com"))) continue
+            val times = crashTimes.getOrPut(id) { mutableListOf() }
+            times.removeAll { now - it > 180_000L }
+            val factor = 1 shl minOf(times.size, 3)
+            val sign = alive[id]?.takeIf { it.first >= started }
+            val from = maxOf(started, watchFrom)
+            val why = stuckReason(now - from, sign?.let { now - maxOf(it.first, watchFrom) }, sign?.second == true, blank, id == store.active, factor) ?: continue
+            times += now
+            pageStart[id] = now
+            android.util.Log.w("HivoSpace", "watchdog $id: $why")
+            if (times.size > 3) { sleep(id); crashed += id; render(); continue }
+            if (blank) wv.loadUrl(GEM_URL) else wv.reload()
+        }
     }
 
     /** When the page process of an account ends (see onRenderProcessGone): its WebView goes at once (a dead one
@@ -3805,6 +3921,8 @@ class MainActivity : AppCompatActivity() {
         loadingPages -= id
         busy -= id
         metaSent.remove(id)
+        pageStart.remove(id)
+        alive.remove(id)
         val wv = views.remove(id) ?: return
         pages.removeView(wv)
         wv.destroy()
