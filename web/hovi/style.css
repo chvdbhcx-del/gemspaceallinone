@@ -328,3 +328,10 @@ body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .
 @keyframes hv-dlg-box { from { opacity: 0; transform: translateY(-12px); } }
 @keyframes hv-dlg-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .hv-dlg, .hv-dlg .dbox, .hv-dlg.out { animation: none; } }
+/* «Автоответы» (autoSheet): the family robot in the hero, hours on one line, five-step «Отвечать» */
+.hic { width: 72px; height: 72px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--soft); color: var(--acc); animation: hvm-badge-in .3s cubic-bezier(.34,1.32,.64,1) both; }
+.hic svg { width: 36px; height: 36px; fill: currentColor; }
+.hmrow { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 600; }
+.hmrow .inp { flex: 1; min-width: 0; text-align: center; }
+.seg5 button { font-size: 12px; }
+.badge.dot.honey { background: var(--honey); }
