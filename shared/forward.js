@@ -954,9 +954,13 @@
     var btn = el.querySelector('.hvf-stop');
     btn.textContent = run.done ? 'Закрыть' : 'Стоп';
     btn.disabled = !run.done && run.stop;
-    el.querySelector('.hvf-prog').innerHTML = [['ok', ok], ['bad', bad], ['skip', skip]].map(function (x) {
-      return x[1] ? '<span class="' + x[0] + '" style="width:' + (x[1] / total * 100) + '%"></span>' : '';
-    }).join('');
+    // the parts of the bar are kept and only their width changes, so the bar grows smoothly (motion layer)
+    var prog = el.querySelector('.hvf-prog');
+    [['ok', ok], ['bad', bad], ['skip', skip]].forEach(function (x) {
+      var sp = prog.querySelector('.' + x[0]);
+      if (!sp) { sp = document.createElement('span'); sp.className = x[0]; prog.appendChild(sp); }
+      sp.style.width = (total ? x[1] / total * 100 : 0) + '%';
+    });
     var reason = el.querySelector('.hvf-reason');
     reason.hidden = !run.reason;
     reason.textContent = run.reason || '';
@@ -1061,6 +1065,13 @@
       '.hvf-tt small{display:block;color:var(--base-80,#65636b)}',
       '.hvf-prog{display:flex;height:4px;margin:10px 0 4px;border-radius:2px;overflow:hidden;background:var(--base-20,#edecee)}',
       '.hvf-prog .ok{background:#43a047}.hvf-prog .bad{background:#e34646}.hvf-prog .skip{background:#9e9e9e}',
+      // motion layer (Hivo family presets): the bar grows, the card and what it shows rise in, minimizing eases (presses: motion.js)
+      '.hvf-prog span{display:block;height:100%;flex:none;transition:width .3s cubic-bezier(.22,1,.36,1)}',
+      '.hvf-bar{animation:hvf-rise .25s cubic-bezier(.22,1,.36,1) both;transition:width .25s cubic-bezier(.25,1,.5,1),padding .25s cubic-bezier(.25,1,.5,1),border-radius .25s ease}',
+      '.hvf-reason,.hvf-items{animation:hvf-fade .2s cubic-bezier(.33,1,.68,1) both}',
+      '.hvf-bar.min .hvf-tt small,.hvf-bar:not(.min) .hvf-prog{animation:hvf-fade .2s cubic-bezier(.33,1,.68,1) both}',
+      '@keyframes hvf-rise{from{opacity:0;transform:translateY(1rem)}}@keyframes hvf-fade{from{opacity:0}}',
+      '@media (prefers-reduced-motion:reduce){.hvf-bar,.hvf-reason,.hvf-items,.hvf-prog,.hvf-tt small{animation:none!important}.hvf-prog span,.hvf-bar{transition:none!important}}',
       '.hvf-reason{margin:6px 0;color:var(--danger-40,#e34646)}',
       '.hvf-more{height:28px;padding:0 !important}',
       '.hvf-items{max-height:220px;overflow:auto}',

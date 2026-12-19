@@ -760,7 +760,11 @@ body.resizing #tiles .tile .ava { transition: none; }
 #toast { position: fixed; z-index: 40; left: 6px; bottom: 6px; width: 64px; display: flex; align-items: flex-start; gap: 8px; padding: 8px; border-radius: 12px;
   background: var(--card); border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line)); box-shadow: 0 10px 28px rgba(0, 0, 0, .35);
   color: var(--fg); font-size: var(--fs-s); font-weight: 600; line-height: 1.4; cursor: pointer; text-align: left; }
-#toast.show { animation: rise 260ms var(--ease) both; }
+#toast.show { animation: toast-in 250ms var(--hv-ease-standard) both; }
+/* motion layer: the note goes the way it came (rise); `translate` keeps the centring transform over a sheet */
+#toast.closing { animation: toast-out 200ms var(--hv-ease-exit) forwards; pointer-events: none; }
+@keyframes toast-in { from { opacity: 0; translate: 0 1rem; } }
+@keyframes toast-out { to { opacity: 0; translate: 0 1rem; } }
 #toast .t-ic { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--danger-fill); color: #fff; font-weight: 900; font-size: 11px; }
 #toast .t-msg { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 #toast .t-more { display: none; }
@@ -877,7 +881,7 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 #overlay.dialog-mode { background: rgba(0, 0, 0, .55); align-items: center; }
 #overlay.dialog-mode .sheet { width: min(416px, calc(100% - 32px)); padding: 0; margin: auto 0; }
 #overlay.dialog-mode .sheet header { display: none; }
-#overlay.dialog-mode #ov-body > * { animation: hv-dialog-in var(--hv-dur-slide, 300ms) var(--hv-ease-slide, ease) both; }
+#overlay.dialog-mode #ov-body > * { animation: hv-m-modal-in 200ms var(--hv-ease-standard, ease) both; }
 .hv-dialog { display: flex; flex-direction: column; gap: 8px; padding: 20px 24px 16px; background: var(--card); color: var(--fg);
   border-radius: var(--hv-radius-xl, 20px); box-shadow: var(--hv-elev-3, 0 12px 32px rgba(0, 0, 0, .35)); }
 .hv-dialog h3 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
@@ -885,7 +889,6 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .hv-dialog .err { margin-top: 2px; }
 .hv-dialog-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .hv-dialog-btns .btn { padding: 8px 16px; font-size: 14px; border-radius: var(--hv-radius-md, 8px); box-shadow: none; }
-@keyframes hv-dialog-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
 @media (prefers-reduced-motion: reduce) { #overlay.dialog-mode #ov-body > * { animation: none; } }
 
 /* ---- settings in the family layout (Hivo WA / Hivo Max / Hivogram): beside the rail, a title bar «⬢ Настройки ×»,
@@ -951,3 +954,20 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 .pool-empty { padding: 10px 4px; opacity: .7; }
 .pool-paste textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 8px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, .35); background: transparent; color: inherit; resize: vertical; }
 .pool-paste .set-btns { display: flex; gap: 8px; margin-top: 8px; }
+
+/* ---------- motion layer (Hivo family presets, motion.css / design/MOTION.md) ----------
+   Opening: the settings island slides out of the rail (side), a dialog comes down onto the backdrop (modal),
+   a form page rises (rise, its rows cascade above). Closing (#overlay.closing, closeOverlay waits 150 ms before
+   the sheet is hidden and Rust gets the account page back): each goes the way it came, quicker.
+   (#ov-body moves, not .sheet: the sheet's header and the section list are position: fixed inside it) */
+#overlay.settings-mode #ov-body { animation: hv-m-side-in var(--hv-dur-slide, 300ms) var(--hv-ease-slide) both; }
+#overlay.closing.settings-mode #ov-body { animation: hv-m-side-out 150ms var(--hv-ease-exit) forwards; }
+#overlay.closing.dialog-mode #ov-body > * { animation: hv-m-modal-out 150ms var(--hv-ease-exit) forwards; }
+#overlay.closing.form-mode:not(.settings-mode) #ov-body, #overlay.closing.welcome-mode #ov-body { animation: hv-m-rise-out 150ms var(--hv-ease-exit) forwards; }
+/* folds that open (details cards, the advanced part of a form): their content fades in */
+/* (no specificity: a fold with its own animation keeps it) */
+:where(#ov-body details[open] > :not(summary)) { animation: hv-m-fade-in 200ms var(--hv-ease-standard) both; }
+@media (prefers-reduced-motion: reduce) {
+  #overlay.settings-mode #ov-body, #overlay.closing #ov-body, #overlay.closing #ov-body > *, #toast.closing, /* (no specificity: a fold with its own animation keeps it) */
+:where(#ov-body details[open] > :not(summary)) { animation: none !important; }
+}

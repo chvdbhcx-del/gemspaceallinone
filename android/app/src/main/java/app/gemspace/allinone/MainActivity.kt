@@ -555,6 +555,24 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- UI ----------
 
+    /** Motion layer (Hivo family presets, design/MOTION.md): a block that shows fades down into place, one that
+     *  hides fades out before it is GONE. Not on screen yet (a sheet being built): the visibility changes at once.
+     *  The system's animation scale (and «Remove animations») applies, as to every ViewPropertyAnimator. */
+    private val hiding = HashSet<View>() // views fading out on their way to GONE
+    private fun setShown(v: View, show: Boolean) {
+        v.animate().cancel()
+        hiding.remove(v)
+        if (!v.isAttachedToWindow) { v.visibility = if (show) View.VISIBLE else View.GONE; v.alpha = 1f; v.translationY = 0f; return }
+        if (show) {
+            if (v.visibility != View.VISIBLE) { v.visibility = View.VISIBLE; v.alpha = 0f; v.translationY = -dp(6).toFloat() }
+            v.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        } else {
+            if (v.visibility != View.VISIBLE) return
+            hiding.add(v)
+            v.animate().alpha(0f).setDuration(150).withEndAction { hiding.remove(v); v.visibility = View.GONE; v.alpha = 1f; v.translationY = 0f }.start()
+        }
+    }
+
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     /** Press feedback on a custom button: a ripple in the text colour at 12 %, in [radius] dp corners, [insetV] px
@@ -1060,7 +1078,7 @@ class MainActivity : AppCompatActivity() {
         listTabs.addView(segmented(listOf("Все чаты", if (feedN > 0) "Лента · $feedN ${plural(feedN, "новое", "новых", "новых")}" else "Лента"), tabs.indexOf(feedTab)) { i ->
             if (tabs[i] != feedTab) bcHandler.postDelayed({ if (!isDestroyed) { feedTab = tabs[i]; listShown.clear(); listScroll.scrollTo(0, 0); fillList() } }, 180)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        listSearchRow.visibility = if (feedTab == "all") View.VISIBLE else View.GONE
+        setShown(listSearchRow, feedTab == "all")
         listChips.removeAllViews()
         listRows.removeAllViews()
         if (feedTab == "all") fillChats() else fillFeed()
@@ -2355,10 +2373,13 @@ class MainActivity : AppCompatActivity() {
     /** The progress card on top of "Все чаты": counts, countdown, Стоп, and each chat's result. */
     private fun renderBc() {
         val run = bc
-        bcCard.removeAllViews()
         bcHandler.removeCallbacks(bcTick)
-        if (run == null || feedTab != "all") { bcCard.visibility = View.GONE; return }
-        if (bcCard.visibility != View.VISIBLE) {
+        // a finished or closed card fades out with what it showed
+        if (run == null || feedTab != "all") { setShown(bcCard, false); return }
+        bcCard.removeAllViews()
+        val wasHiding = hiding.remove(bcCard)
+        if (wasHiding) bcCard.animate().cancel() // a fade-out still running must not hide it at its end
+        if (bcCard.visibility != View.VISIBLE || wasHiding) {
             // the progress card slides in over the list when a broadcast starts
             bcCard.alpha = 0f; bcCard.translationY = -dp(10).toFloat()
             bcCard.animate().alpha(1f).translationY(0f).setDuration(240)
@@ -2890,7 +2911,7 @@ class MainActivity : AppCompatActivity() {
         })
         cn.addView(nightBox)
         nightBox.visibility = if (nc.enabled) View.VISIBLE else View.GONE
-        nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); nightBox.visibility = if (on) View.VISIBLE else View.GONE }
+        nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); setShown(nightBox, on) }
         fun saveNight() {
             parseHm(fromF.text.toString())?.let { nc.from = hm(it) }
             parseHm(toF.text.toString())?.let { nc.to = hm(it) }
@@ -2918,7 +2939,7 @@ class MainActivity : AppCompatActivity() {
         fun syncProv() { provLabel.text = "Сервис: ${Ai.Provider.of(ac.provider)?.title ?: "—"} (нажмите, чтобы изменить)" }
         syncProv()
         val baseF = textField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", max = 300)
-        fun syncBase() { baseF.visibility = if (Ai.Provider.of(ac.provider)?.ownBase == true) View.VISIBLE else View.GONE }
+        fun syncBase() { setShown(baseF, Ai.Provider.of(ac.provider)?.ownBase == true) }
         syncBase()
         val keyF = textField("", "", max = 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён (вставьте новый, чтобы заменить)" else "Ключ API: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
@@ -2982,7 +3003,7 @@ class MainActivity : AppCompatActivity() {
         aiBox.addView(hintText("Только личные чаты, для всех аккаунтов, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
         cn.addView(aiBox)
         aiBox.visibility = if (ac.enabled) View.VISIBLE else View.GONE
-        aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); aiBox.visibility = if (on) View.VISIBLE else View.GONE }
+        aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); setShown(aiBox, on) }
         fun saveAi() {
             saveKey()
             ac.baseUrl = baseF.text.toString().trim()
@@ -3007,7 +3028,7 @@ class MainActivity : AppCompatActivity() {
         val repText = textField(rc.text, "Свой текст повтора", lines = 2)
         fun syncWhat() {
             whatLabel.text = if (rc.what == "own") "Отправить: свой текст (нажмите, чтобы изменить)" else "Отправить: тот же текст рассылки (нажмите, чтобы изменить)"
-            repText.visibility = if (rc.what == "own") View.VISIBLE else View.GONE
+            setShown(repText, rc.what == "own")
         }
         syncWhat()
         whatLabel.setOnClickListener { rc.what = if (rc.what == "own") "same" else "own"; store.save(); syncWhat() }
@@ -3023,7 +3044,7 @@ class MainActivity : AppCompatActivity() {
         repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
         repOn.setOnCheckedChangeListener { _, on ->
             if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
-            rc.enabled = on; store.save(); repBox.visibility = if (on) View.VISIBLE else View.GONE
+            rc.enabled = on; store.save(); setShown(repBox, on)
         }
         fun saveRepeat() {
             rc.text = repText.text.toString().trim().ifEmpty { REPEAT_TEXT }
@@ -3090,7 +3111,7 @@ class MainActivity : AppCompatActivity() {
         }
         val paceSeg = segmented(listOf("Авто", "Свои"), if (s.patrolPace == "custom") 1 else 0) {
             s.patrolPace = if (it == 1) "custom" else "auto"; store.save()
-            own.visibility = if (it == 1) View.VISIBLE else View.GONE
+            setShown(own, it == 1)
             syncSum()
         }
         paceBox.addView(paceSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
