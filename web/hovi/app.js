@@ -7,6 +7,21 @@
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
 (function () {
   'use strict';
+  // motion layer (Hivo family presets, design/MOTION.md): CSS in style.css, here only what CSS can't see
+  function reduceMotion() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
+  // a part that was hidden and shows now (a card, a hint, a field, an error) fades up into place; parts with an
+  // animation of their own (screens, the sheet, the banner) keep theirs; hiding stays instant
+  if (window.MutationObserver) {
+    new MutationObserver(function (ms) {
+      if (reduceMotion()) return;
+      ms.forEach(function (m) {
+        var el = m.target;
+        if (m.oldValue === null || el.hidden || !el.isConnected || !el.animate || el.closest('[hidden]')) return;
+        if (getComputedStyle(el).animationName !== 'none') return;
+        el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
+      });
+    }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+  }
   var VERSION = '0.3.1';
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
@@ -466,6 +481,9 @@
     tab = b.dataset.tab; tap();
     Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
     renderList();
+    // the other tab's list slides in from its side (motion layer: slide)
+    var r = $('rows');
+    if (r.animate && !reduceMotion()) r.animate([{ opacity: 0, transform: 'translateX(' + (tab === 'feed' ? '' : '-') + '24px)' }, { opacity: 1, transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.25,1,.5,1)' });
   });
   $('q').addEventListener('input', renderList);
   $('chips').addEventListener('click', function (e) {

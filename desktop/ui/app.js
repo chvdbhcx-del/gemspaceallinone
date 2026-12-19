@@ -98,6 +98,28 @@ function leave(el, then) {
   a.onfinish = () => { el.remove(); if (then) then(); };
 }
 
+// a leaving element wanted again: its fold stops and it stays
+function unleave(el) {
+  el.getAnimations().forEach((a) => a.cancel());
+  delete el.dataset.leaving;
+  el.style.pointerEvents = ''; el.style.overflow = '';
+}
+// motion layer: a part of the window that was hidden and shows now (a hint, a field, a box, a section) fades up
+// into place. Elements with an animation of their own (sheets, the column, Ctrl+K, the toast) keep theirs.
+// `translate` adds to any transform the element has. Hiding stays instant: nothing waits for an animation.
+if (window.MutationObserver) {
+  new MutationObserver((ms) => {
+    if (!motionOk()) return;
+    ms.forEach((m) => {
+      const el = m.target;
+      if (m.oldValue === null || el.hidden || !el.isConnected || !el.animate) return;
+      if (el.closest('[hidden]') || el.matches('#overlay, #panel, #qs-wrap, #toast, .tile')) return;
+      if (getComputedStyle(el).animationName !== 'none') return;
+      el.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
+    });
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+}
+
 // Drag an account tile up or down to reorder the rail: the tile lifts and follows the pointer, the others
 // slide aside, the list scrolls near its edges, and the drop saves the order (move_account by the distance).
 // Pointer events, not HTML drag and drop: the window takes file drops, and a drag image can't be styled.
@@ -615,6 +637,7 @@ function renderChats() {
       rowEls.set(k, w);
     }
     const el = w.el;
+    if (el.dataset.leaving) unleave(el); // back in the list while it was folding away
     const src = avaSrc(c.avatar);
     w.ak = src ? '' : c.avatar; // the key of a picture still to come
     if (w.ep !== ep || w.src !== src) {
@@ -644,7 +667,17 @@ function renderChats() {
   rows.forEach((c) => chatSeen.add(c.key));
   const keep = new Set(want);
   const was = new Map();
-  [...box.children].forEach((x) => { if (!keep.has(x)) x.remove(); else was.set(x, was.size); });
+  // a few chats gone from the list while nothing else changed (deleted, left): they fold away; a new search
+  // or filter swaps the rows at once
+  const gone = [...box.children].filter((x) => !keep.has(x) && !x.dataset.leaving);
+  const fsig = [q, feedFilter, chatUnreadOnly, labelFilter, statusFilter, remindOnly].join('\u0001');
+  const fold = gone.length <= 3 && box._fsig === fsig;
+  box._fsig = fsig;
+  [...box.children].forEach((x) => {
+    if (keep.has(x)) was.set(x, was.size);
+    else if (fold && x.classList.contains('gs-row')) leave(x);
+    else x.remove();
+  });
   // the rows that keep their order (the longest run in the old order) stay put, only the others move: a chat
   // that moved from the top to the middle moves alone, not the hundreds of rows it passed
   const stay = new Set(lis(want.map((el) => (was.has(el) ? was.get(el) : -1))).map((k) => want[k]));
@@ -927,6 +960,7 @@ function alertErr(e) {
     if (more) more.open = true;
     const hint = $('#f-proxy-hint');
     proxy.setAttribute('aria-invalid', 'true');
+    proxy.classList.remove('hv-m-shake'); void proxy.offsetWidth; proxy.classList.add('hv-m-shake');
     if (hint) { hint.textContent = msg; hint.classList.add('bad'); }
     proxy.focus();
     return;
@@ -948,12 +982,23 @@ function toast(msg) {
   t.dataset.msg = msg;
   t.hidden = false;
   t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  t.classList.remove('closing');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 8000);
+  toastTimer = setTimeout(hideToast, 8000);
+}
+// the note sinks and fades away (motion layer: rise), then leaves the page
+function hideToast() {
+  const t = $('#toast');
+  clearTimeout(toastTimer);
+  if (t.hidden) return;
+  if (!motionOk()) { t.hidden = true; return; }
+  t.classList.add('closing');
+  toastTimer = setTimeout(() => { t.classList.remove('closing'); t.hidden = true; }, 200);
 }
 $('#toast').onclick = () => {
   const t = $('#toast');
   clearTimeout(toastTimer);
+  t.classList.remove('closing');
   t.hidden = true;
   if (getComputedStyle(t.querySelector('.t-msg')).display === 'none' && !overlayKind) openOverlay('notice', { title: 'Не получилось', text: t.dataset.msg || '' });
 };
