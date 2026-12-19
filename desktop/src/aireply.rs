@@ -1,4 +1,4 @@
-//! ИИ-ответы, as in Hivo Max and Hivo WA: a new message in a personal chat of a chosen account gets an
+//! Ответы ИИ, as in Hivo Max and Hivo WA: a new message in a personal chat of a chosen account gets an
 //! answer from the AI service the user picked (ai.rs), by the persona and the knowledge base they wrote.
 //! When the model can not help (or the person asks for a human) it sends the handoff text once and goes
 //! quiet in that chat until the next day.

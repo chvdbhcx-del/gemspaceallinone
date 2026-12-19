@@ -663,8 +663,8 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 .qs-ft span { display: flex; gap: 4px; align-items: center; }
 
 /* grid: two columns of small avatars, about 17 rows fit a full-height window; the name is in the tooltip */
-body[data-view="grid"] #feed, body[data-view="grid"] #find { width: 52px; height: 52px; padding-top: 0; justify-content: center; border-radius: 14px; }
-body[data-view="grid"] #feed .lbl, body[data-view="grid"] #find .lbl { display: none; }
+body[data-view="grid"] #inbox, body[data-view="grid"] #feed, body[data-view="grid"] #find { width: 52px; height: 52px; padding-top: 0; justify-content: center; border-radius: 14px; }
+body[data-view="grid"] #inbox .lbl, body[data-view="grid"] #feed .lbl, body[data-view="grid"] #find .lbl { display: none; }
 body[data-view="grid"] { --rw: 76px; --g: 30px; --gap: 8px; }
 body[data-view="grid"] #rail { width: var(--rw); }
 body[data-view="grid"] #panel, body[data-view="grid"] #qs-back { left: var(--rw); }
@@ -712,7 +712,7 @@ body[data-view="list"] .tile .warn-mark { position: static; order: 2; flex: none
 body[data-view="list"] .tool.upd, body[data-view="list"] .tool.upd:hover { background: var(--badge); }
 body[data-view="list"] .tile .pin { display: none; }
 body[data-view="list"] .tile:hover .ava { transform: none; }
-body[data-view="list"] #feed .lbl { font-weight: 700; }
+body[data-view="list"] #inbox .lbl, body[data-view="list"] #feed .lbl { font-weight: 700; }
 body[data-view="list"] #tiles { align-items: stretch; padding: 0 0 6px; margin: 0; }
 body[data-view="list"] #tiles .sec { display: block; margin: 10px 8px 4px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); flex: none; }
 body[data-view="list"] #tiles .sec[hidden] { display: none; }
@@ -920,7 +920,7 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   #overlay.settings-mode .sheet { margin: 0 auto; }
 }
 .set-sec .af-txt b { font-weight: 600; font-size: 15px; }
-/* «ИИ-ответы»: the service, its key and model */
+/* «Ответы ИИ»: the service, its key and model */
 .night-box select, .night-box input[type=text], .night-box input[type=password] { width: 100%; box-sizing: border-box; font: 600 14px var(--font); padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
 .night-box select:focus, .night-box input[type=text]:focus, .night-box input[type=password]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .night-box [hidden] { display: none; }

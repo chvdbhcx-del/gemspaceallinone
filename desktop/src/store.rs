@@ -292,11 +292,11 @@ pub struct Store {
     pub night: crate::night::Config,
     /// the chats it answered, by night (night::remember)
     pub night_done: crate::night::Answered,
-    /// «ИИ-ответы» (aireply.rs); the key is kept apart, never in a backup
+    /// «Ответы ИИ» (aireply.rs); the key is kept apart, never in a backup
     pub ai: crate::aireply::Config,
     pub ai_key: String,
     pub ai_book: crate::aireply::Book,
-    /// «Авто-повтор» of broadcast messages (repeat.rs)
+    /// «Автоповтор» of broadcast messages (repeat.rs)
     pub repeat: crate::repeat::Config,
     pub repeat_book: crate::repeat::Book,
     /// «Пул VPN»: the exits and which account has which (pool.rs); not in the backup file (keys of VPN services)
@@ -701,7 +701,7 @@ pub struct Backup {
     /// «Автоответ в нерабочее время» (files from before it have none)
     #[serde(default)]
     pub night: Option<crate::night::Config>,
-    /// «ИИ-ответы» without the key
+    /// «Ответы ИИ» without the key
     #[serde(default)]
     pub ai: Option<crate::aireply::Config>,
     #[serde(default)]

@@ -349,7 +349,7 @@ function renderRail(prev) {
   // «Все чаты» can be turned off in the settings; an open column closes with it
   const noFeed = state.settings && state.settings.show_feed === false;
   if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#bcast').hidden = none; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
+  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; $('#bcast').hidden = none; $('#autoreply').hidden = none; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -365,7 +365,9 @@ function renderFeedButton() {
   const b = $('#feed');
   // unread messages, the same unit as the account badges below it (the per-chat count is on the «Непрочитанные» chip)
   const n = state.total_unread || state.accounts.reduce((s, a) => s + (a.unread || 0), 0);
-  b.classList.toggle('active', panelOpen);
+  // «Входящие» is the same column on its «Лента» tab (Hivo family rail: Входящие, Все чаты, Рассылка, Автоответы)
+  b.classList.toggle('active', panelOpen && feedTab === 'all');
+  $('#inbox').classList.toggle('active', panelOpen && feedTab === 'new');
   b.querySelectorAll('.badge').forEach((x) => x.remove());
   if (n > 0) {
     const badge = document.createElement('span');
@@ -380,6 +382,19 @@ function renderFeedButton() {
   if (due) b.insertAdjacentHTML('beforeend', `<span class="due-mark" title="Напоминаний: ${due}">${icon(BELL_PATH)}</span>`);
   const f = (state.feed || []).length;
   const fn = $('#p-feed-n'); if (fn) fn.textContent = f ? (f > 99 ? '99+' : String(f)) : '';
+  // the feed counter, mirrored on the «Входящие» tile
+  const ib = $('#inbox');
+  const old = ib.querySelector('.badge');
+  if (f > 0) {
+    const t = f > 99 ? '99+' : String(f);
+    if (!old || old.textContent !== t) {
+      if (old) old.remove();
+      const badge = document.createElement('span');
+      badge.className = 'badge pop'; badge.textContent = t;
+      ib.appendChild(badge);
+    }
+  } else if (old) old.remove();
+  ib.setAttribute('aria-label', 'Входящие' + (f ? `, новых: ${f}` : ''));
   feedShown = n;
 }
 
@@ -831,7 +846,7 @@ function renderFeedNow() {
 
 function moveIndicator() {
   const ind = $('#indicator');
-  const active = $('#feed.active, #find.active, #tiles .tile.active');
+  const active = $('#inbox.active, #feed.active, #find.active, #tiles .tile.active');
   // hidden also by a style (the search button in a short window)
   if (!active || active.hidden || !active.getClientRects().length) { ind.style.opacity = '0'; return; }
   const rail = $('#rail').getBoundingClientRect();
@@ -839,7 +854,7 @@ function moveIndicator() {
   // a tile scrolled out of the account list gets no bar
   const list = $('#tiles').getBoundingClientRect();
   const mid = r.top + r.height / 2;
-  if (active.id !== 'feed' && active.id !== 'find' && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
+  if (active.id !== 'feed' && active.id !== 'inbox' && active.id !== 'find' && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
   ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
   ind.style.opacity = '1';
 }
@@ -1018,6 +1033,8 @@ const FIND_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10
 const TRAY_PATH = 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.6a3.5 3.5 0 0 0 6.8 0H19zm0-5h-5a2 2 0 0 1-4 0H5V5h14z';
 // a pulled-out plug: the proxy does not connect
 const PLUG_PATH = 'M16 7V3h-2v4h-4V3H8v4a2 2 0 0 0-2 2v4a6 6 0 0 0 5 5.9V22h2v-3.1a6 6 0 0 0 5-5.9V9a2 2 0 0 0-2-2zM3.3 2 2 3.3 20.7 22l1.3-1.3z';
+// the robot of «Автоответы» (family-icons.js 'autoreply')
+const ROBOT_PATH = 'M20 9V7c0-1.1-.9-2-2-2h-3c0-1.66-1.34-3-3-3S9 3.34 9 5H6c-1.1 0-2 .9-2 2v2c-1.66 0-3 1.34-3 3s1.34 3 3 3v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4c1.66 0 3-1.34 3-3s-1.34-3-3-3zM7.5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S9.83 13 9 13s-1.5-.67-1.5-1.5zM16 17H8v-2h8v2zm-1-4c-.83 0-1.5-.67-1.5-1.5S14.17 10 15 10s1.5.67 1.5 1.5S15.83 13 15 13z';
 const REFRESH_PATH = 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z';
 const EYE_PATH = 'M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
 const KEYS_PATH = 'M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-9 3h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-1 2H5v-2h2zm0-3H5V8h2zm9 7H8v-2h8zm0-4h-2v-2h2zm0-3h-2V8h2zm3 3h-2v-2h2zm0-3h-2V8h2z';
@@ -1474,12 +1491,12 @@ async function openOverlay(kind, a) {
     const nv = await invoke('night_get').catch(() => null);
     const nc = (nv && nv.config) || { enabled: false, from: '19:00', to: '09:00', zone: 'kyiv', away_min: 10, text: '', accounts: [], texts: {} };
     const nAccounts = new Set(nc.accounts || []);
-    // «ИИ-ответы» (aireply.rs): the key never comes back to the page, only whether one is saved
+    // «Ответы ИИ» in «Автоответы» (aireply.rs): the key never comes back to the page, only whether one is saved
     const av = await invoke('ai_get').catch(() => null);
     const ac = (av && av.config) || { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: '', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] };
     const aProviders = (av && av.providers) || [];
     const aAccounts = new Set(ac.accounts || []);
-    // «Авто-повтор» of broadcast messages (repeat.rs)
+    // «Автоповтор» of broadcast messages (repeat.rs)
     const rv = await invoke('repeat_get').catch(() => null);
     const rc = (rv && rv.config) || { enabled: false, after_h: 24, what: 'same', text: 'Здравствуйте! Напомню о своём сообщении выше 🙂', night: true, daily_limit: 30, accounts: [], enabled_at: 0 };
     const rAccounts = new Set(rc.accounts || []);
@@ -1502,7 +1519,7 @@ async function openOverlay(kind, a) {
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
       </div>
-      <div class="set-label">Работа с клиентами</div>
+      <div class="set-label" id="set-auto">Автоответы</div>
       <div class="af-card set-card">
         ${row(CLOCK_PATH, 's-night', nc.enabled, 'Автоответ в нерабочее время', 'Ночью на личное сообщение один раз уходит ваш готовый текст, если вас нет у компьютера. Как в Hivo Max и Hivo WA')}
         <div class="night-box" id="s-night-box">
@@ -1516,7 +1533,7 @@ async function openOverlay(kind, a) {
           <div class="chips" id="s-night-acc">${state.accounts.map((x) => `<button type="button" class="chip${nAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${nAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
           <div class="pace-sum" id="s-night-sum"></div>
         </div>
-        ${row(TEXT_PATH, 's-ai', ac.enabled, 'ИИ-ответы', 'ИИ отвечает на личные сообщения по вашей базе знаний, а сложные вопросы передаёт вам. Как в Hivo Max и Hivo WA')}
+        ${row(TEXT_PATH, 's-ai', ac.enabled, 'Ответы ИИ', 'ИИ отвечает на личные сообщения по вашей базе знаний, а сложные вопросы передаёт вам. Как в Hivo Max и Hivo WA')}
         <div class="night-box" id="s-ai-box">
           <div class="night-sub">Сервис ИИ</div>
           <select id="s-ai-provider" aria-label="Сервис ИИ">${aProviders.map((x) => `<option value="${esc(x.id)}"${x.id === ac.provider ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
@@ -1538,7 +1555,10 @@ async function openOverlay(kind, a) {
           <div class="chips" id="s-ai-acc">${state.accounts.map((x) => `<button type="button" class="chip${aAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${aAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
           <div class="pace-sum ai-sum">ИИ видит то, что было в уведомлениях этого чата, и свои ответы. Не больше ${esc(String(ac.daily_limit || 100))} ответов в день с аккаунта, только в личных чатах, только пока Hivo Space запущен. Переданный вам чат ИИ не трогает 12 часов.</div>
         </div>
-        ${row(REFRESH_PATH, 's-rp', rc.enabled, 'Авто-повтор рассылки', 'Если на сообщение рассылки не ответили, через заданное время оно уходит в чат ещё раз. Один раз на чат. Как в Hivo WA и Hivo Max')}
+      </div>
+      <div class="set-label">Автоповтор</div>
+      <div class="af-card set-card">
+        ${row(REFRESH_PATH, 's-rp', rc.enabled, 'Автоповтор', 'Если на сообщение рассылки не ответили, через заданное время оно уходит в чат ещё раз. Один раз на чат. Как в Hivo WA и Hivo Max')}
         <div class="night-box" id="s-rp-box">
           <div class="night-sub">Повторить, если не ответили за</div>
           <div class="seg" id="s-rp-after" role="radiogroup" aria-label="Повторить через">${((rv && rv.after) || [12, 24, 36, 48, 72]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === rc.after_h ? 'on' : ''}">${v}\u00a0ч</button>`).join('')}<span class="seg-pill"></span></div>
@@ -1569,8 +1589,8 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Окно</div>
       <div class="af-card set-card">
-        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопка «Все чаты»', 'Сверху панели аккаунтов: чаты всех аккаунтов одним списком и лента')}
-        ${row(FIND_PATH, 's-find', s.show_find !== false, 'Кнопка поиска', 'Под «Все чаты». Без неё поиск открывается по Ctrl+K')}
+        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопки «Входящие» и «Все чаты»', 'Сверху панели аккаунтов: новые сообщения и чаты всех аккаунтов одним списком')}
+        ${row(FIND_PATH, 's-find', s.show_find !== false, 'Кнопка поиска', 'Под «Автоответы». Без неё поиск открывается по Ctrl+K')}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1666,7 +1686,7 @@ async function openOverlay(kind, a) {
       accounts: [...$('#s-night-acc').querySelectorAll('.chip.on')].map((c) => c.dataset.id),
     });
     let nightSaved = JSON.stringify(formNight());
-    // «ИИ-ответы»: details open with the switch; the server address only for Ollama and «свой»
+    // «Ответы ИИ»: details open with the switch; the server address only for Ollama and «свой»
     const aiInfo = () => aProviders.find((x) => x.id === $('#s-ai-provider').value) || {};
     const syncAi = () => {
       $('#s-ai-box').classList.toggle('open', $('#s-ai').checked);
@@ -1948,7 +1968,8 @@ async function openOverlay(kind, a) {
       const sec = document.createElement('section');
       sec.className = 'set-sec';
       l.before(sec);
-      const ic = card && card.querySelector('.af-ic svg');
+      // «Автоответы» carries the family's robot, not the icon of its first row
+      const ic = l.id === 'set-auto' ? document.createRange().createContextualFragment(icon(ROBOT_PATH)).firstElementChild : card && card.querySelector('.af-ic svg');
       if (ic) l.prepend(ic.cloneNode(true));
       sec.append(l);
       if (card) sec.append(card);
@@ -2034,10 +2055,26 @@ $('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
 $('#gear').onclick = () => (overlayKind === 'settings' ? dismissOverlay() : openOverlay('settings'));
 // a click on the rail while the settings are open (they sit beside it) closes them first, keeping what was changed
-$('#rail').addEventListener('click', (e) => { if (overlayKind === 'settings' && !e.target.closest('#gear')) dismissOverlay(); }, true);
+$('#rail').addEventListener('click', (e) => { if (overlayKind === 'settings' && !e.target.closest('#gear, #autoreply')) dismissOverlay(); }, true);
 $('#bcast').onclick = () => openOverlay('broadcast');
 $('#upd').onclick = () => openOverlay('update');
-$('#feed').onclick = () => setPanel(!panelOpen);
+// «Все чаты» and «Входящие» are the two tabs of one column: a tile opens it on its tab, or closes it when that tab is open
+function openFeedTab(t) {
+  if (panelOpen && feedTab === t) { setPanel(false); return; }
+  if (panelOpen) { const b = $(`#p-tabs [data-t="${t}"]`); if (b) b.click(); return; }
+  feedTab = t;
+  try { localStorage.setItem('gs-feed-tab', feedTab); } catch (e) {}
+  setPanel(true);
+}
+$('#feed').onclick = () => openFeedTab('all');
+$('#inbox').onclick = () => openFeedTab('new');
+// «Автоответы»: the settings, on their «Автоответы» section (the same as clicking it in the section list)
+$('#autoreply').onclick = async () => {
+  if (overlayKind !== 'settings') await openOverlay('settings');
+  if (overlayKind !== 'settings') return;
+  const b = [...document.querySelectorAll('#set-nav button')].find((x) => x.textContent.trim() === 'Автоответы');
+  if (b) b.click(); else { const l = $('#set-auto'); if (l) l.scrollIntoView({ block: 'start' }); }
+};
 // right click on «Все чаты» or the search button: hide it (both come back in Настройки → Окно; Ctrl+K still searches)
 async function hideTool(key, el) {
   const settings = { ...state.settings, [key]: false };
@@ -2156,6 +2193,7 @@ $('#p-tabs').querySelectorAll('button').forEach((b) => {
     try { localStorage.setItem('gs-feed-tab', feedTab); } catch (e) {}
     $('#p-tabs').querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
     segPill($('#p-tabs'));
+    renderFeedButton(); moveIndicator(); // «Все чаты» and «Входящие» on the rail follow the tab
     feedFilter = null; chatSeen.clear(); feedSeen.clear();
     $('#feed-chips').scrollLeft = 0;
     feedSig = null;
@@ -2190,7 +2228,7 @@ async function setPanel(open) {
     chipsEdge(true);
   }
   renderRail();
-  if (refocus) $('#feed').focus({ preventScroll: true });
+  if (refocus) $(feedTab === 'new' ? '#inbox' : '#feed').focus({ preventScroll: true });
   await invoke('set_panel', { open });
   if (open && feedTab === 'all') $('#p-q').focus();
 }
