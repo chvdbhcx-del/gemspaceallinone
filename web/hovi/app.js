@@ -658,8 +658,11 @@
       Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('sel', x === b); x.innerHTML = x === b ? ico('check') : ''; });
     });
   }
+  // at most this many accounts, as in Hivo WA, Hivo Max and the other Hivo Space versions (store.rs MAX_ACCOUNTS)
+  var MAX_ACCOUNTS = 30;
   function editSheet(id) {
     var a = id ? acc(id) : null;
+    if (!a && S.accounts.length >= MAX_ACCOUNTS) return note('Не больше ' + MAX_ACCOUNTS + ' аккаунтов');
     var color = a ? a.color : COLORS[S.accounts.length % COLORS.length];
     var box = sheet('<div class="hero"><span class="hava" id="eava" style="background:' + color + '">' + esc(initials(a ? a.name : '?')) + '</span><h2>' + (a ? 'Изменить аккаунт' : 'Новый аккаунт') + '</h2>' +
       (a ? '' : '<p class="sub">Откроется веб-версия Gem Space, войдите так же, как в браузере</p>') + '</div>' +
@@ -672,6 +675,7 @@
     function done() {
       var name = nameEl.value.trim() || 'Аккаунт ' + (S.accounts.length + 1);
       if (a) { a.name = name.slice(0, 40); a.color = color; save(); closeSheet(); renderStrip(); renderList(); return; }
+      if (S.accounts.length >= MAX_ACCOUNTS) { closeSheet(); return note('Не больше ' + MAX_ACCOUNTS + ' аккаунтов'); }
       var nid = uid('a');
       S.accounts.push({ id: nid, name: name.slice(0, 40), color: color });
       save(); closeSheet(); show(nid);
@@ -1064,7 +1068,7 @@
       var color = /^#[0-9a-f]{6}$/i.test(j.color || '') ? j.color : COLORS[0];
       var mine = acc(j.id);
       if (mine) { mine.name = name; mine.color = color; mine.pinned = !!j.pinned; mine.personalOnly = !!j.personal_only; updated++; }
-      else { var id = /^[A-Za-z0-9-]{1,40}$/.test(j.id || '') ? j.id : uid('a'); re[j.id] = id; S.accounts.push({ id: id, name: name, color: color, pinned: !!j.pinned, personalOnly: !!j.personal_only }); added++; }
+      else if (S.accounts.length < MAX_ACCOUNTS) { var id = /^[A-Za-z0-9-]{1,40}$/.test(j.id || '') ? j.id : uid('a'); re[j.id] = id; S.accounts.push({ id: id, name: name, color: color, pinned: !!j.pinned, personalOnly: !!j.personal_only }); added++; }
     });
     var rk = function (k) { var i = k.indexOf('|'); if (i < 0) return null; var a = k.slice(0, i); a = re[a] || a; return acc(a) ? a + k.slice(i) : null; };
     (o.labels || []).forEach(function (l) { if (l && l.id && l.name && !S.labels.some(function (x) { return x.id === l.id; }) && S.labels.length < 30) S.labels.push({ id: String(l.id).slice(0, 40), name: String(l.name).slice(0, 30), color: /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : COLORS[0] }); });

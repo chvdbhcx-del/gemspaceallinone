@@ -121,4 +121,16 @@
   window.__gemspaceMeta = function (e) {
     try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'meta', edit: e })); } catch (x) {}
   };
+  // a sign of life every 10 seconds for the app's watchdog (MainActivity.watchdog): a page that stops giving
+  // them, or whose interface still shows nothing long after it started, is loaded again. `ui` is looked at
+  // only until it is true once (innerText costs a layout).
+  var uiShown = false;
+  function alive() {
+    if (!uiShown) {
+      try { uiShown = !!document.body && (document.body.innerText || '').trim().length > 0; } catch (e) {}
+    }
+    try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'alive', ui: uiShown })); } catch (e) {}
+  }
+  setTimeout(alive, 3000);
+  setInterval(alive, 10000);
 })();

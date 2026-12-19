@@ -153,6 +153,9 @@ class Store(context: Context?) {
     /** «Авто-повтор» (Repeat.kt) */
     val repeat = RepeatConfig()
     val repeatBook = RepeatBook()
+    /** the broadcast as it was after its last message (MainActivity.bcPersist), "" for none: one cut short by the
+     *  app ending comes back stopped, its chats not yet sent ready to start again */
+    var broadcast = ""
 
     init {
         val raw = prefs?.getString("state", null)
@@ -231,6 +234,7 @@ class Store(context: Context?) {
             repeat.enabledAt = r.optLong("enabledAt")
         }
         o.optJSONObject("repeatBook")?.let { runCatching { repeatBook.load(it) } }
+        broadcast = o.optString("broadcast").take(2_000_000)
         try {
             sentDay = o.optString("sentDay")
             o.optJSONObject("sent")?.let { m -> m.keys().forEach { k -> sent[k] = m.optInt(k) } }
@@ -317,6 +321,7 @@ class Store(context: Context?) {
         o.put("repeat", JSONObject().put("enabled", repeat.enabled).put("afterH", repeat.afterH).put("what", repeat.what)
             .put("text", repeat.text).put("night", repeat.night).put("dailyLimit", repeat.dailyLimit).put("enabledAt", repeat.enabledAt))
         o.put("repeatBook", repeatBook.toJson())
+        if (broadcast.isNotEmpty()) o.put("broadcast", broadcast)
         meta.write(o)
         prefs?.edit()?.putString("state", o.toString())?.apply()
     }

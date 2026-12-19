@@ -11,12 +11,14 @@ mod repeat;
 mod net;
 mod pool;
 mod relay;
+mod safe;
 mod store;
 mod update;
 mod wg;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+// a lock that never fails, even after a panic (safe.rs)
+use safe::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
@@ -186,6 +188,10 @@ pub(crate) struct Live {
     present: Option<std::time::Instant>,
     /// what «ИИ-ответы» has seen of each chat in this run
     ai_hist: aireply::History,
+    /// when each awake account's page was created or last started loading, and its last sign of life from
+    /// inject.js (acc_alive) with whether its interface showed something: the watchdog (watchdog())
+    page_start: HashMap<String, std::time::Instant>,
+    alive: HashMap<String, (std::time::Instant, bool)>,
 }
 
 /// Adds a line to the sign-in report (Settings, "Отчёт о входе"). Addresses only, never message text.
@@ -275,7 +281,7 @@ const GONE: &str = "GONE: Аккаунт закрылся или вышел во
 /// guard, the sleep limit), so none of them closes an account another one has just opened. Taken before the
 /// store and live locks and never while holding them; never on the main thread (creating a webview waits for it).
 fn lifecycle(app: &AppHandle) -> std::sync::MutexGuard<'_, ()> {
-    app.state::<AppState>().inner().lifecycle.lock().unwrap_or_else(|e| e.into_inner())
+    app.state::<AppState>().inner().lifecycle.lock().unwrap()
 }
 
 /// One row of an account's chat list, as its page shows it (shared/chats.js).
@@ -475,7 +481,7 @@ pub(crate) fn publish(app: &AppHandle) {
         return;
     }
     let app = app.clone();
-    std::thread::spawn(move || {
+    safe::spawn("job", move || {
         std::thread::sleep(std::time::Duration::from_millis(100));
         PUBLISH_PENDING.store(false, Ordering::Release);
         publish_now(&app);
@@ -696,6 +702,7 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
                         page_gone(&mut live, &id_load);
                     }
                     // a new page: no forward runs in it yet, and its chat list is still to come
+                    live.page_start.insert(id_load.clone(), std::time::Instant::now());
                     live.loaded.remove(&id_load);
                     live.chats_seen.remove(&id_load);
                     live.busy.remove(&id_load);
@@ -804,7 +811,13 @@ fn create_account_webview(app: &AppHandle, account: &Account) -> tauri::Result<W
     if account.shared {
         log_profile(app, &wv, &account.id);
     }
-    app.state::<AppState>().live.lock().unwrap().low_mem.remove(&account.id);
+    {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        live.low_mem.remove(&account.id);
+        live.page_start.insert(account.id.clone(), std::time::Instant::now());
+        live.alive.remove(&account.id);
+    }
     let z = ui_scale(app);
     if (z - 1.0).abs() > f64::EPSILON {
         let _ = wv.set_zoom(z);
@@ -935,7 +948,7 @@ fn watch_process_failures(app: &AppHandle, wv: &Webview, id: &str) {
                 Recovery::Restart | Recovery::Sleep => {
                     // a webview is closed and created off the main thread (this handler runs on it)
                     let (app, id) = (app.clone(), id.clone());
-                    std::thread::spawn(move || {
+                    safe::spawn("job", move || {
                         {
                             let _life = lifecycle(&app);
                             sleep(&app, &id);
@@ -1035,6 +1048,10 @@ fn patrol(app: &AppHandle) {
     let visit_max = std::time::Duration::from_secs(plan.visit_secs);
     let visit_min = PATROL_MIN.min(visit_max);
     let now = std::time::Instant::now();
+    if !net_up() {
+        patrol_offline(app, now, visit_max);
+        return;
+    }
     // visits that are over (not while the page does something for the user)
     let over: Vec<(String, bool)> = {
         let live = st.live.lock().unwrap();
@@ -1152,6 +1169,167 @@ fn patrol(app: &AppHandle) {
     // a new hidden page gets its low memory target; nothing to place when no visit started
     if created {
         layout(app);
+    }
+}
+
+/// The patrol while there is no network: no visit starts, and a visit that runs out says nothing about its
+/// account (no chat list came because the network is down, not because it signed out, and no unread count was
+/// read): it just goes back to sleep, without counting it as a visit.
+fn patrol_offline(app: &AppHandle, now: std::time::Instant, visit_max: std::time::Duration) {
+    let st = app.state::<AppState>();
+    let over: Vec<String> = {
+        let live = st.live.lock().unwrap();
+        live.patrol
+            .iter()
+            .filter(|(id, (t, _))| !keeps_awake(&live, id.as_str()) && now.duration_since(*t) >= visit_max)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    for id in over {
+        let _life = lifecycle(app);
+        let to_sleep = {
+            let store = st.store.lock().unwrap();
+            let mut live = st.live.lock().unwrap();
+            live.patrol.remove(&id).is_some() && {
+                let stay = !sleepable(&store, &live, &id);
+                if stay && !live.lru.contains(&id) {
+                    live.lru.insert(0, id.clone());
+                }
+                !stay
+            }
+        };
+        if to_sleep {
+            sleep(app, &id);
+        }
+    }
+}
+
+/// Addresses checked for "is there a network at all": by IP (no name lookup), three different providers, so one
+/// blocked or down still leaves the others.
+const NET_PROBES: [([u8; 4], u16); 3] = [([1, 1, 1, 1], 443), ([8, 8, 8, 8], 443), ([77, 88, 8, 8], 443)];
+/// The answer is kept this long; asked every 5 seconds by the patrol and the watchdog.
+const NET_CACHE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the computer has a network: any of NET_PROBES answers. Without one the patrol and the watchdog wait
+/// (an empty chat list or a page that does not load then says nothing about the account). Not on the main thread.
+fn net_up() -> bool {
+    static LAST: std::sync::OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = std::sync::OnceLock::new();
+    let last = LAST.get_or_init(Default::default);
+    if let Some((t, up)) = *last.lock().unwrap() {
+        if t.elapsed() < NET_CACHE {
+            return up;
+        }
+    }
+    let up = NET_PROBES.iter().any(|(ip, port)| {
+        let addr = std::net::SocketAddr::from((*ip, *port));
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1500)).is_ok()
+    });
+    *last.lock().unwrap() = Some((std::time::Instant::now(), up));
+    up
+}
+
+/// The watchdog of blank and stuck pages (as frameWatchdog.ts in Hivo for Telegram): inject.js gives a sign of
+/// life every 10 seconds (acc_alive) and says once Gem Space's interface shows something. An awake account whose
+/// page gives none for WATCH_SILENT after it started loading, whose signs stopped for WATCH_STALE (the page
+/// hangs), whose interface still shows nothing after WATCH_EMPTY, or that stays on about:blank, is loaded again.
+/// Each such reload counts with the page process failures (FAILURE_WINDOW, MAX_FAILURES): a page that keeps
+/// getting stuck sleeps until it is opened, and every reload doubles the wait before the next one.
+const WATCH_SILENT: std::time::Duration = std::time::Duration::from_secs(60);
+/// More than the once a minute Chromium allows timers of a hidden page that has been hidden for long.
+const WATCH_STALE: std::time::Duration = std::time::Duration::from_secs(180);
+const WATCH_EMPTY_OPEN: std::time::Duration = std::time::Duration::from_secs(45);
+const WATCH_EMPTY_HIDDEN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Why the watchdog reloads a page: Some(reason) or None while it looks fine. `alive`: its last sign of life and
+/// whether its interface showed something; `blank`: its address is about:blank or empty; `factor`: the backoff.
+fn stuck_reason(
+    since_start: std::time::Duration,
+    alive: Option<(std::time::Duration, bool)>,
+    blank: bool,
+    open: bool,
+    factor: u32,
+) -> Option<&'static str> {
+    if blank {
+        return (since_start >= WATCH_SILENT * factor).then_some("blank page");
+    }
+    match alive {
+        None => (since_start >= WATCH_SILENT * factor).then_some("no sign of life"),
+        Some((ago, _)) if ago >= WATCH_STALE * factor => Some("page stopped answering"),
+        Some((_, false)) if since_start >= if open { WATCH_EMPTY_OPEN } else { WATCH_EMPTY_HIDDEN } * factor => {
+            Some("interface still empty")
+        }
+        Some(_) => None,
+    }
+}
+
+fn watchdog(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let now = std::time::Instant::now();
+    let awake: Vec<(String, Webview)> =
+        app.webviews().into_iter().filter_map(|(label, wv)| id_of(&label).map(|id| (id.to_string(), wv))).collect();
+    {
+        // pages that went away take their watch with them
+        let mut live = st.live.lock().unwrap();
+        live.page_start.retain(|id, _| awake.iter().any(|(a, _)| a == id));
+        live.alive.retain(|id, _| awake.iter().any(|(a, _)| a == id));
+    }
+    if awake.is_empty() || !net_up() {
+        return;
+    }
+    for (id, wv) in awake {
+        let Ok(url) = wv.url() else { continue };
+        let blank = url.as_str().is_empty() || url.as_str().starts_with("about:blank");
+        // a page elsewhere (a file Gem Space made, a blocked address) is none of the watchdog's business
+        if !blank && !is_gem(&url) {
+            continue;
+        }
+        let reason = {
+            let store = st.store.lock().unwrap();
+            let mut live = st.live.lock().unwrap();
+            let Some(start) = live.page_start.get(&id).copied() else { continue };
+            // a forward or a broadcast message in it: left alone (it ends with an answer or a timeout); so is a page
+            // whose proxy or VPN exit is known not to get through (reloading it would not help)
+            if keeps_awake(&live, &id)
+                || live.relocating.contains(&id)
+                || live.proxy_dead.contains_key(&id)
+                || live.pool_wait.contains_key(&id)
+            {
+                continue;
+            }
+            // the earlier failures of the last minutes: each one doubles the wait (1, 2, 4, 8)
+            let recent = live.failures.get(&id).map_or(0, |l| l.iter().filter(|t| now.duration_since(**t) < FAILURE_WINDOW).count());
+            let factor = 1u32 << recent.min(3);
+            let alive = live.alive.get(&id).filter(|(t, _)| *t >= start).map(|(t, ui)| (now.duration_since(*t), *ui));
+            let open = store.active.as_deref() == Some(id.as_str());
+            match stuck_reason(now.duration_since(start), alive, blank, open, factor) {
+                None => continue,
+                Some(r) => {
+                    let list = live.failures.entry(id.clone()).or_default();
+                    list.retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
+                    list.push(now);
+                    let n = list.len();
+                    // waits afresh from now even if the page never says it starts loading again
+                    live.page_start.insert(id.clone(), now);
+                    (r, n)
+                }
+            }
+        };
+        let (why, recent) = reason;
+        let what = recovery_for(1, recent, false);
+        diag(app, &id, &format!("watchdog: {why}: {what:?}"));
+        safe::log(&format!("watchdog [{id}]: {why}: {what:?}"));
+        if what == Recovery::Sleep {
+            {
+                let _life = lifecycle(app);
+                sleep(app, &id);
+            }
+            st.live.lock().unwrap().crashed.insert(id.clone());
+            publish(app);
+        } else if blank {
+            let _ = wv.navigate(GEM_URL.parse().unwrap());
+        } else {
+            let _ = wv.reload();
+        }
     }
 }
 
@@ -1388,6 +1566,9 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
     let id = {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
+        if store.accounts.len() >= store::MAX_ACCOUNTS {
+            return Err(format!("Не больше {} аккаунтов", store::MAX_ACCOUNTS));
+        }
         let id = store::new_id();
         let n = store.accounts.len() + 1;
         let name = if name.is_empty() { format!("Аккаунт {n}") } else { name };
@@ -1557,7 +1738,7 @@ async fn pool_add(app: AppHandle, files: Vec<PoolFile>, list: Option<String>) ->
     let added = app.state::<AppState>().store.lock().unwrap().pool.add(exits);
     save(&app);
     let app2 = app.clone();
-    std::thread::spawn(move || pool_tick(&app2));
+    safe::spawn("job", move || pool_tick(&app2));
     publish(&app);
     Ok(PoolAdded { added, same: total - added, errors })
 }
@@ -1713,7 +1894,7 @@ async fn update_account(
     publish(&app);
     // a pinned account is always awake
     if pin_on {
-        std::thread::spawn(move || wake_pinned(&app, &id));
+        safe::spawn("job", move || wake_pinned(&app, &id));
     }
     Ok(restart)
 }
@@ -1805,7 +1986,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
     save(&app);
     // the account's browser process lets go of its files a little after the close
     let app2 = app.clone();
-    std::thread::spawn(move || {
+    safe::spawn("job", move || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         store::purge_deleted(&app2);
     });
@@ -2085,9 +2266,7 @@ impl Reserved {
 
 impl Drop for Reserved {
     fn drop(&mut self) {
-        if let Ok(mut live) = self.app.state::<AppState>().live.lock() {
-            live.waiters.remove(&self.token);
-        }
+        self.app.state::<AppState>().live.lock().unwrap().waiters.remove(&self.token);
     }
 }
 
@@ -2147,6 +2326,34 @@ fn hour_wait_of(app: &AppHandle, account: &str) -> i64 {
     let store = st.store.lock().unwrap();
     store::hour_wait(store.sent_at.get(account).map(Vec::as_slice).unwrap_or(&[]), now_ms(), store::BC_HOUR_MAX)
 }
+
+/// A broadcast's progress written by the rail after each message (broadcast.js), or None once it is over or
+/// closed: kept in the state file so a restart of Hivo Space or of the rail does not lose it.
+#[tauri::command]
+async fn bc_save(app: AppHandle, progress: Option<serde_json::Value>) -> Result<(), String> {
+    if progress.as_ref().is_some_and(|p| p.to_string().len() > BC_SAVE_MAX) {
+        return Err("Рассылка слишком большая, её ход не сохраняется".into());
+    }
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        if store.broadcast.is_none() && progress.is_none() {
+            return Ok(());
+        }
+        store.broadcast = progress;
+    }
+    save(&app);
+    Ok(())
+}
+
+/// What bc_save kept, for a rail that just loaded.
+#[tauri::command]
+async fn bc_saved(app: AppHandle) -> Option<serde_json::Value> {
+    app.state::<AppState>().store.lock().unwrap().broadcast.clone()
+}
+
+/// The largest broadcast progress kept (a few thousand chats with their names and errors).
+const BC_SAVE_MAX: usize = 2 * 1024 * 1024;
 
 /// Asked by the rail before each broadcast message: how long to wait for the account's hourly limit (ms).
 #[tauri::command]
@@ -3151,7 +3358,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
         }
         save(&app);
         let app2 = app.clone();
-        std::thread::spawn(move || store::purge_deleted(&app2));
+        safe::spawn("job", move || store::purge_deleted(&app2));
     }
     if left_ok {
         // its sign-in came along to its own browser (a proxy was set): the copy in the shared browser can go
@@ -3165,7 +3372,7 @@ async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, person
         }
         save(&app);
         let app2 = app.clone();
-        std::thread::spawn(move || store::purge_deleted(&app2));
+        safe::spawn("job", move || store::purge_deleted(&app2));
     }
     // a page that loaded while "Все чаты" was open gets the same view as the others
     if app.state::<AppState>().live.lock().unwrap().panel {
@@ -3256,7 +3463,7 @@ fn recopy_sign_in(app: &AppHandle, id: &str) {
     }
     publish(app);
     let (app, id) = (app.clone(), id.to_string());
-    std::thread::spawn(move || {
+    safe::spawn("job", move || {
         let released = store::own_browser_data(&app, &id).map(|d| store::wait_released(&d, std::time::Duration::from_secs(15)));
         let line = match released {
             Ok(true) => match store::copy_out(&app, &id) {
@@ -3275,6 +3482,14 @@ fn recopy_sign_in(app: &AppHandle, id: &str) {
             publish(&app);
         }
     });
+}
+
+/// A sign of life from an account's page (inject.js, every 10 seconds), for the watchdog; `ui`: Gem Space's
+/// interface shows something.
+#[tauri::command]
+async fn acc_alive(app: AppHandle, webview: Webview, ui: bool) {
+    let Some(id) = id_of(webview.label()) else { return };
+    app.state::<AppState>().live.lock().unwrap().alive.insert(id.to_string(), (std::time::Instant::now(), ui));
 }
 
 /// Lines of the sign-in report from a page that is not signed in yet (inject.js).
@@ -3339,6 +3554,8 @@ async fn restart_app(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // every panic goes to crash.log in the app's data folder (safe.rs)
+    safe::install_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_notification::init())
@@ -3392,8 +3609,11 @@ pub fn run() {
             backup_import,
             broadcast_send,
             send_wait,
+            bc_save,
+            bc_saved,
             acc_sent,
             acc_log,
+            acc_alive,
             acc_meta,
             acc_page,
             login_report,
@@ -3405,6 +3625,9 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            if let Ok(dir) = handle.path().app_data_dir() {
+                safe::set_log_dir(dir);
+            }
             let store = Store::load(&handle);
             let load_failed = store.load_failed;
             app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()) });
@@ -3452,20 +3675,22 @@ pub fn run() {
             update::start_checks(handle.clone());
             // reminders of chats: checked every 15 seconds while Hivo Space runs, and at once after a start
             let app_remind = handle.clone();
+            // (each round apart: a panic in one is logged and the loop goes on, safe.rs)
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(15));
-                remind_due(&app_remind);
-                repeat_due(&app_remind);
-                pool_tick(&app_remind);
+                safe::round("reminders", || remind_due(&app_remind));
+                safe::round("repeat", || repeat_due(&app_remind));
+                safe::round("pool", || pool_tick(&app_remind));
             });
             // the memory guard and the patrol of sleeping accounts, every 5 seconds; the patrol creates
             // webviews, so not on the main thread
             let app_patrol = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(5));
-                memory_guard(&app_patrol);
-                patrol(&app_patrol);
-                mark_present(&app_patrol);
+                safe::round("memory guard", || memory_guard(&app_patrol));
+                safe::round("patrol", || patrol(&app_patrol));
+                safe::round("watchdog", || watchdog(&app_patrol));
+                safe::round("presence", || mark_present(&app_patrol));
             });
 
             let window = WindowBuilder::new(app, MAIN)
@@ -3536,7 +3761,7 @@ pub fn run() {
 
             // open the last used account (or the first one) off the main thread
             let app2 = handle.clone();
-            std::thread::spawn(move || {
+            safe::spawn("job", move || {
                 let first = {
                     let st = app2.state::<AppState>();
                     let store = st.store.lock().unwrap();
@@ -3573,6 +3798,25 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn watchdog_rules() {
+        let s = std::time::Duration::from_secs;
+        // a page that just started, or that gives signs of life and shows its interface, is left alone
+        assert_eq!(stuck_reason(s(10), None, false, true, 1), None);
+        assert_eq!(stuck_reason(s(600), Some((s(5), true)), false, false, 1), None);
+        // no sign of life at all, stuck on about:blank, a page that stopped answering
+        assert_eq!(stuck_reason(s(61), None, false, false, 1), Some("no sign of life"));
+        assert_eq!(stuck_reason(s(61), None, true, false, 1), Some("blank page"));
+        assert_eq!(stuck_reason(s(900), Some((s(200), true)), false, false, 1), Some("page stopped answering"));
+        // an interface that stays empty: sooner for the open account
+        assert_eq!(stuck_reason(s(50), Some((s(5), false)), false, true, 1), Some("interface still empty"));
+        assert_eq!(stuck_reason(s(50), Some((s(5), false)), false, false, 1), None);
+        assert_eq!(stuck_reason(s(121), Some((s(5), false)), false, false, 1), Some("interface still empty"));
+        // backoff: after earlier reloads it waits longer
+        assert_eq!(stuck_reason(s(100), None, false, false, 2), None);
+        assert_eq!(stuck_reason(s(121), None, false, false, 2), Some("no sign of life"));
+    }
 
     #[test]
     fn page_failures() {
