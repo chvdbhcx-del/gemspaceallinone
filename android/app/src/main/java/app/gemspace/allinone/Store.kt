@@ -37,6 +37,10 @@ data class Settings(
     var bcPauseMin: Int = 25,
     var bcPauseMax: Int = 70,
     var bcWarned: Boolean = false,
+    /** the Hivo family buttons in the account bar, each one can be hidden in the settings */
+    var showInbox: Boolean = true,
+    var showBcast: Boolean = true,
+    var showAuto: Boolean = true,
 ) {
     fun clampPatrol() {
         if (patrolPace != "custom") patrolPace = "auto"
@@ -198,6 +202,9 @@ class Store(context: Context?) {
                 settings.bcPauseMin = s.optInt("bcPauseMin", 25)
                 settings.bcPauseMax = s.optInt("bcPauseMax", 70)
                 settings.bcWarned = s.optBoolean("bcWarned", false)
+                settings.showInbox = s.optBoolean("showInbox", true)
+                settings.showBcast = s.optBoolean("showBcast", true)
+                settings.showAuto = s.optBoolean("showAuto", true)
             }
         } catch (e: Exception) {
             ok = false
@@ -298,6 +305,9 @@ class Store(context: Context?) {
             .put("bcPauseMin", settings.bcPauseMin)
             .put("bcPauseMax", settings.bcPauseMax)
             .put("bcWarned", settings.bcWarned)
+            .put("showInbox", settings.showInbox)
+            .put("showBcast", settings.showBcast)
+            .put("showAuto", settings.showAuto)
         val ls = JSONArray()
         labels.forEach { ls.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) }
         val map = JSONObject()

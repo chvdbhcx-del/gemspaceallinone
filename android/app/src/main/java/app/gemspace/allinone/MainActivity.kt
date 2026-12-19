@@ -120,6 +120,8 @@ class MainActivity : AppCompatActivity() {
     private val avatarPool by avatarPoolLazy
     private lateinit var feedSlot: FrameLayout
     private var shownFeed = 0
+    private var shownInbox = 0
+    private var shownBcLive = false
     private var resumed = false
     /** the app crashed again and again just before this start (CrashGuard): only the open account wakes, and the
      *  after-hours text, the AI replies, «Автоповтор» and the patrol wait until the next start */
@@ -866,21 +868,46 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { onClick() }
     }
 
-    /** The "Все чаты" button left of the accounts, shaped like an account tile, with the count of unread chats. */
+    /** «Входящие» and «Все чаты» left of the accounts, shaped like account tiles: Hivo family order
+     *  Входящие, Все чаты, Рассылка, Автоответы. «Входящие» opens the same list on its «Лента» tab. */
     private fun renderFeedTile() {
         feedSlot.removeAllViews()
-        val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
-        // unread chats only, the same meaning in every state; the feed's own count is on its tab
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        if (store.settings.showInbox) {
+            val f = feed.size
+            row.addView(listTile(R.drawable.ic_bell, "Входящие", "new", f, shownInbox))
+            shownInbox = f
+        }
+        // unread chats only, the same meaning in every state; the feed's own count is on its tab and on «Входящие»
         val n = unreadChats()
-        val tile = tileFrame("Все чаты").apply { setOnClickListener { if (listOpen) closeList() else openList() } }
-        if (listOpen) tile.addView(View(this).apply {
+        row.addView(listTile(R.drawable.ic_chats, "Все чаты", "all", n, shownFeed))
+        shownFeed = n
+        feedSlot.addView(row)
+    }
+
+    /** A tile that opens the chat list on [tab]; a second tap on the open one closes the list. */
+    private fun listTile(icon: Int, label: String, tab: String, n: Int, shown: Int): View {
+        val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
+        val on = listOpen && feedTab == tab
+        val tile = tileFrame(if (n > 0) "$label, $n" else label).apply {
+            setOnClickListener {
+                when {
+                    on -> closeList()
+                    listOpen -> { feedTab = tab; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() }
+                    else -> { feedTab = tab; openList() }
+                }
+            }
+        }
+        if (on) tile.addView(View(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), accent) }
+            alpha = 0f; scaleX = 0.7f; scaleY = 0.7f
+            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
         }, FrameLayout.LayoutParams(dp(RING_SIZE), dp(RING_SIZE), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
             topMargin = dp(AVATAR_TOP - (RING_SIZE - AVATAR_SIZE) / 2)
         })
         tile.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_chats)
-            setColorFilter(if (n > 0 || listOpen) accent else ContextCompat.getColor(context, R.color.muted))
+            setImageResource(icon)
+            setColorFilter(if (n > 0 || on) accent else ContextCompat.getColor(context, R.color.muted))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(11), dp(11), dp(11), dp(11))
             background = GradientDrawable().apply {
@@ -888,7 +915,7 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
             }
         }, iconParams())
-        tile.addView(tileLabel("Все чаты", listOpen), labelParams())
+        tile.addView(tileLabel(label, on), labelParams())
         if (n > 0) {
             val avatarRight = avatarRightPx()
             tile.addView(TextView(this).apply {
@@ -899,7 +926,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(4), 0, dp(4), 0)
                 minWidth = dp(18)
-                if (n > shownFeed) {
+                if (n > shown) {
                     scaleX = 0.3f; scaleY = 0.3f
                     animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
                 }
@@ -912,8 +939,7 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dp(AVATAR_TOP - 4)
             })
         }
-        shownFeed = n
-        feedSlot.addView(tile)
+        return tile
     }
 
     private fun unreadChats() = store.accounts.sumOf { a -> (chats[a.id] ?: emptyList()).count { it.unread > 0 } }
@@ -2428,6 +2454,9 @@ class MainActivity : AppCompatActivity() {
 
     /** The progress card on top of "Все чаты": counts, countdown, Стоп, and each chat's result. */
     private fun renderBc() {
+        // the dot on the bar's «Рассылка» tile follows the run
+        val live = bc?.done == false
+        if (live != shownBcLive) { shownBcLive = live; if (::strip.isInitialized) render() }
         val run = bc
         bcHandler.removeCallbacks(bcTick)
         // a finished or closed card fades out with what it showed
@@ -2543,6 +2572,34 @@ class MainActivity : AppCompatActivity() {
         renderFeedTile()
         strip.removeAllViews()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
+        // Hivo family order: Входящие, Все чаты (fixed, left), Рассылка, Автоответы, then the accounts
+        if (store.accounts.isNotEmpty()) {
+            if (store.settings.showBcast) strip.addView(toolTile(R.drawable.ic_megaphone, "Рассылка") {
+                // the run's progress card lives over «Все чаты», so the list opens under the sheet
+                if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
+                broadcastDialog()
+            }.apply {
+                if (bc?.done == false) addView(View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(accent)
+                        setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
+                    }
+                }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply {
+                    leftMargin = avatarRightPx() - dp(10); topMargin = dp(AVATAR_TOP - 1)
+                })
+            })
+            if (store.settings.showAuto) strip.addView(toolTile(R.drawable.ic_bot, "Автоответы") { openSettings("auto") }.apply {
+                // a dot while any autoreply works, as on the WA and Max module tile
+                if (store.night.enabled || store.ai.enabled || store.repeat.enabled) addView(View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.honey))
+                        setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
+                    }
+                }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply {
+                    leftMargin = avatarRightPx() - dp(10); topMargin = dp(AVATAR_TOP - 1)
+                })
+            })
+        }
         for (a in store.accounts) {
             // while "Все чаты" is open, its tile is the chosen one
             val active = a.id == store.active && !listOpen
@@ -2897,7 +2954,7 @@ class MainActivity : AppCompatActivity() {
         sheet.show()
     }
 
-    private fun openSettings() {
+    private fun openSettings(jump: String? = null) {
         val s = store.settings
         val sheet = Sheet()
         val gear = sheet.avatar(ContextCompat.getColor(this, R.color.card), "").apply {
@@ -2947,6 +3004,14 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
         c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
+        // the Hivo family buttons in the account bar; each can be hidden, as «Все чаты» and «Поиск» on the desktop
+        sheet.section("Панель аккаунтов")
+        val cb = sheet.card()
+        fun barToggle(icon: Int, title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
+            sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
+        barToggle(R.drawable.ic_bell, "Кнопка «Входящие»", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
+        barToggle(R.drawable.ic_megaphone, "Кнопка «Рассылка»", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
+        barToggle(R.drawable.ic_bot, "Кнопка «Автоответы»", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
         // «Спящий режим» right after «Общие»: the family order of settings sections
         sheet.section("Спящий режим")
         val c2 = sheet.card()
@@ -3050,7 +3115,7 @@ class MainActivity : AppCompatActivity() {
         patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
         sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
         syncMax(); syncPatrol()
-        sheet.section("Автоответы")
+        val autoSection = sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
         val nightOn = sheet.toggle(cn, R.drawable.ic_clock, "Автоответ в нерабочее время",
@@ -3251,7 +3316,7 @@ class MainActivity : AppCompatActivity() {
             updateKeepAlive()
             render()
         }
-        sheet.show()
+        sheet.show(if (jump == "auto") autoSection else null)
     }
 
     /** A full-screen sheet in the welcome screen's look: hero on top, cards of rows, big buttons. Children rise one after another. */
@@ -3269,6 +3334,8 @@ class MainActivity : AppCompatActivity() {
         private val page = ContextCompat.getColor(this@MainActivity, R.color.page)
 
         /** Buttons that stay under the scrolling content (primary/ghost with sticky = true); hidden while empty. */
+        lateinit var scroll: ScrollView
+
         val foot = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), 0, dp(20), dp(8))
@@ -3289,7 +3356,7 @@ class MainActivity : AppCompatActivity() {
                 }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginEnd = -dp(14) })
             val root = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            val scroll = ScrollView(this@MainActivity).apply { isFillViewport = true; addView(col) }
+            scroll = ScrollView(this@MainActivity).apply { isFillViewport = true; addView(col) }
             root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             // a hairline over the sticky footer while content still scrolls under it, so the list reads as
             // scrolling on rather than cut off; INVISIBLE (not GONE) keeps the layout still
@@ -3436,14 +3503,17 @@ class MainActivity : AppCompatActivity() {
             v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(3f)).start()
         }
 
-        fun show() {
+        /** [from]: a section to open the sheet at (the «Автоответы» tile); rows rise one after another from it. */
+        fun show(from: View? = null) {
+            val first = from?.let { col.indexOfChild(it) }?.takeIf { it >= 0 } ?: 0
             for (i in 0 until col.childCount) {
                 val v = col.getChildAt(i)
                 v.alpha = 0f; v.translationY = dp(12).toFloat()
-                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * i + 60).setDuration(340)
+                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * (i - first).coerceAtLeast(0) + 60).setDuration(340)
                     .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
             }
             dialog.show()
+            if (from != null) scroll.post { scroll.scrollTo(0, (from.top - dp(8)).coerceAtLeast(0)) }
         }
 
         fun dismiss() = dialog.dismiss()
