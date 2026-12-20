@@ -204,7 +204,7 @@ class MainActivity : AppCompatActivity() {
             store.save()
             views.values.forEach { it.settings.textZoom = store.settings.uiScale }
             enforceSleep(); updateKeepAlive(); render(); refreshList()
-            AlertDialog.Builder(this)
+            HvDialog(this)
                 .setTitle("Восстановлено")
                 .setMessage(when {
                     added == 0 && updated == 0 -> "В файле нет аккаунтов, восстановлены настройки, метки и шаблоны."
@@ -231,7 +231,7 @@ class MainActivity : AppCompatActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (!demo && !multiProfile && store.accounts.size > 1) {
-            AlertDialog.Builder(this)
+            HvDialog(this)
                 .setTitle("Обновите Android System WebView")
                 .setMessage("Для нескольких аккаунтов нужен Android System WebView версии 128 или новее. Пока работает только первый аккаунт. Обновите его в Google Play.")
                 .setPositiveButton("Понятно", null)
@@ -1420,7 +1420,7 @@ class MainActivity : AppCompatActivity() {
                 // the text starts at the avatars' edge (chips' 12dp + 2dp = the rows' 4dp + 10dp)
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), 0, dp(12), 0)
                 setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity)
+                    HvDialog(this@MainActivity)
                         .setTitle("Очистить ленту?")
                         .setMessage("Сообщения уйдут из ленты. В чатах Gem Space они останутся.")
                         .setPositiveButton("Очистить") { _, _ -> feed.clear(null); render(); fillList() }
@@ -1493,7 +1493,7 @@ class MainActivity : AppCompatActivity() {
         val key = "${a.id}|$name"
         val names = store.labels.map { dotted(it) }.toTypedArray()
         val checked = store.labels.map { it.id in labelIds(a.id, name) }.toBooleanArray()
-        val b = AlertDialog.Builder(this).setTitle("Метки · $name")
+        val b = HvDialog(this).setTitle("Метки · $name")
         if (names.isEmpty()) b.setMessage("Меток пока нет. Метки видны только вам, по ним можно отфильтровать «Все чаты».")
         else b.setMultiChoiceItems(names, checked) { _, i, on ->
             val slot = store.chatLabels.getOrPut(key) { mutableListOf() }
@@ -1571,7 +1571,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
             addView(input); addView(colorRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val b = AlertDialog.Builder(this)
+        val b = HvDialog(this)
             .setTitle(if (l == null) "Новая метка" else "Метка")
             .setView(box)
             .setPositiveButton(if (l == null) "Создать" else "Сохранить") { _, _ ->
@@ -1706,7 +1706,7 @@ class MainActivity : AppCompatActivity() {
         val kind = chats[a.id]?.firstOrNull { it.name == name }?.kind.orEmpty()
         val gone = if (kind.isNotEmpty()) listOf(kind) else listOf("group", "p2p")
         val all = items + gone.map { GONE.getValue(it).item }
-        AlertDialog.Builder(this).setTitle(name).setItems(all) { _, i ->
+        HvDialog(this).setTitle(name).setItems(all) { _, i ->
             when (i) {
                 0 -> pickTemplate(a.id, name)
                 1 -> statusDialog(key)
@@ -1732,7 +1732,7 @@ class MainActivity : AppCompatActivity() {
      *  Gem Space itself (shared/forward.js, __hoviGone). The answer comes through the bridge ("sent"). */
     private fun leaveChat(a: Account, name: String, kind: String) {
         val g = GONE.getValue(kind)
-        AlertDialog.Builder(this).setTitle("${g.title} «$name»?").setMessage(g.text)
+        HvDialog(this).setTitle("${g.title} «$name»?").setMessage(g.text)
             .setPositiveButton(g.ok) { _, _ ->
                 if (store.find(a.id) == null) return@setPositiveButton
                 switchTo(a.id)
@@ -1770,7 +1770,7 @@ class MainActivity : AppCompatActivity() {
     private fun statusDialog(key: String) {
         val cur = meta.chatStatus[key]
         val names = meta.statuses.map { dotted(it) }.toTypedArray()
-        val b = AlertDialog.Builder(this).setTitle("Статус · ${key.substringAfter('|')}")
+        val b = HvDialog(this).setTitle("Статус · ${key.substringAfter('|')}")
         if (names.isEmpty()) b.setMessage("Статусов нет. У чата один статус, например «В работе» или «Ждёт оплаты».")
         else b.setSingleChoiceItems(names, meta.statuses.indexOfFirst { it.id == cur }) { d, i ->
             meta.chatStatus[key] = meta.statuses[i].id
@@ -1797,7 +1797,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
             addView(input); addView(colorRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val b = AlertDialog.Builder(this)
+        val b = HvDialog(this)
             .setTitle(if (s == null) "Новый статус" else "Статус")
             .setView(box)
             .setPositiveButton(if (s == null) "Создать" else "Сохранить") { _, _ ->
@@ -1820,7 +1820,7 @@ class MainActivity : AppCompatActivity() {
         val quick = remindQuick
         val items = (quick.map { it.first } + "Выбрать время…").toTypedArray()
         // a message would hide the list, so the time already set goes into the title
-        val b = AlertDialog.Builder(this).setTitle(if (cur != null) "Напоминание: ${remindText(cur)}" else "Напоминание · $name")
+        val b = HvDialog(this).setTitle(if (cur != null) "Напоминание: ${remindText(cur)}" else "Напоминание · $name")
             .setItems(items) { _, i ->
                 if (i < quick.size) { meta.reminders[key] = quick[i].second(); saveMeta(); remindToast(key) }
                 else pickTime(key)
@@ -1865,7 +1865,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
             })
         }
-        val b = AlertDialog.Builder(this).setTitle("Заметка · $name").setView(box)
+        val b = HvDialog(this).setTitle("Заметка · $name").setView(box)
             .setPositiveButton("Сохранить") { _, _ ->
                 val t = input.text.toString().trim()
                 if (t.isEmpty()) meta.notes.remove(key) else meta.notes[key] = t
@@ -1880,7 +1880,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun pickTemplate(account: String?, name: String?) {
         if (meta.templates.isEmpty()) { templatesDialog(); return }
-        AlertDialog.Builder(this).setTitle(if (name != null) "Шаблон · $name" else "Вставить в открытый чат")
+        HvDialog(this).setTitle(if (name != null) "Шаблон · $name" else "Вставить в открытый чат")
             // title and the start of the text, so it is clear what will be inserted
             .setAdapter(templateAdapter(meta.templates, edit = false, textLines = 1)) { _, i -> insertTemplate(meta.templates[i].text, account, name) }
             .setNeutralButton("Изменить шаблоны…") { _, _ -> templatesDialog() }
@@ -1949,7 +1949,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun templatesDialog() {
         val list = meta.templates
-        val b = AlertDialog.Builder(this).setTitle("Шаблоны")
+        val b = HvDialog(this).setTitle("Шаблоны")
         if (list.isEmpty()) {
             b.setMessage("Готовые ответы для всех аккаунтов. Шаблон вставляется в поле сообщения открытого чата, а отправляете вы сами. {имя} заменится на имя из чата.\n\nВставить: кнопка ⚡ у поля сообщения в Gem Space или долгое нажатие на чат в списке «Все чаты».")
                 .setNeutralButton("Добавить примеры") { _, _ ->
@@ -2021,7 +2021,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
             })
         }
-        val b = AlertDialog.Builder(this).setTitle(if (t == null) "Новый шаблон" else "Шаблон").setView(box)
+        val b = HvDialog(this).setTitle(if (t == null) "Новый шаблон" else "Шаблон").setView(box)
             .setPositiveButton(if (t == null) "Создать" else "Сохранить") { _, _ ->
                 val body = textField.text.toString().trim()
                 if (body.isEmpty()) { Toast.makeText(this, "Шаблон без текста не сохранён", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
@@ -2259,7 +2259,7 @@ class MainActivity : AppCompatActivity() {
         val ok = android.widget.CheckBox(this).apply { text = "Понимаю риск. Ответственность за рассылку на мне"; setPadding(dp(8), dp(8), 0, dp(8)) }
         // the box's glyph has its own inset: pull it back so the box lines up with the text above
         box.addView(ok, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8); marginStart = -dp(6) })
-        val dlg = AlertDialog.Builder(this)
+        val dlg = HvDialog(this)
             .setTitle("Риск блокировки")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Продолжить") { _, _ -> store.settings.bcWarned = true; store.save(); start() }
@@ -2957,19 +2957,8 @@ class MainActivity : AppCompatActivity() {
     private fun openSettings(jump: String? = null) {
         val s = store.settings
         val sheet = Sheet()
-        val gear = sheet.avatar(ContextCompat.getColor(this, R.color.card), "").apply {
-            (background as GradientDrawable).setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
-        }
-        val gearBox = FrameLayout(this).apply {
-            addView(gear, FrameLayout.LayoutParams(dp(72), dp(72)))
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_gear); setColorFilter(ContextCompat.getColor(context, R.color.accent))
-                rotation = -120f; alpha = 0f
-                animate().rotation(0f).alpha(1f).setDuration(700).setStartDelay(80)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
-            }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
-        }
-        sheet.hero(gearBox, "Настройки", "Уведомления, память и вид для всех аккаунтов")
+        // the family header, as in Hivo WA, Hivo Max and Hivogram: «⬢ Настройки» next to the close button
+        sheet.head("Настройки")
         sheet.section("Общие")
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
@@ -3197,7 +3186,7 @@ class MainActivity : AppCompatActivity() {
         }
         provLabel.setOnClickListener {
             val list = Ai.Provider.entries
-            AlertDialog.Builder(this).setTitle("Сервис ИИ").setItems(list.map { it.title }.toTypedArray()) { _, i ->
+            HvDialog(this).setTitle("Сервис ИИ").setItems(list.map { it.title }.toTypedArray()) { _, i ->
                 ac.provider = list[i].id
                 if (ac.model.isBlank()) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
                 syncProv(); syncBase(); syncKeyHint(); store.save()
@@ -3217,7 +3206,7 @@ class MainActivity : AppCompatActivity() {
                         if (models.isEmpty()) { aiStatus.text = "Ключ подошёл, но список моделей пуст: впишите модель сами"; return@onSuccess }
                         aiStatus.text = "Ключ подошёл, моделей: ${models.size}"
                         val ids = models.map { m -> m.id + (if (m.recommended) " ★" else "") + (if (m.free) " · бесплатно" else "") }
-                        AlertDialog.Builder(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i ->
+                        HvDialog(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i ->
                             ac.model = models[i].id; modelF.setText(ac.model); store.save()
                         }.show()
                     }.onFailure { e -> aiStatus.text = Ai.explain(e.message ?: "Ошибка") }
@@ -3376,6 +3365,24 @@ class MainActivity : AppCompatActivity() {
             dialog.setContentView(root)
             dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             paintBars(dialog.window, page)
+        }
+
+        /** The Hivo family header in the close button's row: the honey ⬢ and the title, the content below. */
+        fun head(title: String) {
+            val row = col.getChildAt(0) as FrameLayout
+            val box = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_hex); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                    LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+                addView(TextView(this@MainActivity).apply {
+                    text = title; textSize = 24f; typeface = fontHeavy; setTextColor(fg)
+                    ViewCompat.setAccessibilityHeading(this, true)
+                })
+            }
+            row.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+            // comes in as the family's motion: a short rise
+            box.alpha = 0f; box.translationY = dp(8).toFloat()
+            box.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
         }
 
         /** The hero's 72dp tile: round for an account (as in the strip), a rounded square for an icon. */
@@ -4136,5 +4143,21 @@ class MainActivity : AppCompatActivity() {
         private const val R_MD = 12
         private const val R_LG = 16
         private const val R_PILL = 999
+    }
+}
+
+/**
+ * AlertDialog in the Hivo family look (hvDialog in Hivo WA and Hivo Max): the question as the title (17sp, theme),
+ * one grey line of explanation under it, Отмена and the action on the right.
+ */
+class HvDialog(context: android.content.Context) : AlertDialog.Builder(context) {
+    override fun show(): AlertDialog {
+        val d = super.show()
+        d.findViewById<TextView>(android.R.id.message)?.apply {
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(context, R.color.muted))
+            setLineSpacing(0f, 1.15f)
+        }
+        return d
     }
 }
