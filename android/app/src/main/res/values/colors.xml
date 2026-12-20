@@ -7,8 +7,6 @@
     <color name="muted">#6E6D73</color>
     <color name="line">#E4E4E7</color>
     <color name="accent">#FF4D4D</color>
-    <!-- the Hivo family mark (⬢) in every app -->
-    <color name="honey">#E0861A</color>
     <!-- accent and danger as text on card/page: 4.5:1 and more (the raw accent is 3.3:1 on white) -->
     <color name="accentText">#C62828</color>
     <color name="danger">#C62828</color>
