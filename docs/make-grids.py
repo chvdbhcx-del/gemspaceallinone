@@ -24,18 +24,29 @@ PILL_BG = (40, 42, 46, 255)
 PILL_FG = (240, 240, 242, 255)
 
 GRIDS = {
-    'grid-desktop': ('desk', 2, [
+    # одинаковые для всего семейства Hivo: полоса слева — Входящие, Все чаты, Рассылка, Автоответы
+    'grid-desktop-main': ('desk', 2, [
+        ('desktop-feed', 'Входящие'),
+        ('desktop-chats', 'Все чаты'),
+        ('desktop-broadcast', 'Рассылка'),
+        ('desktop-autoreply', 'Автоответы'),
+    ]),
+    'grid-phone-main': ('phone', 4, [
+        ('android-chats', 'Android: Все чаты'),
+        ('android-feed', 'Android: Входящие'),
+        ('iphone-chats', 'iPhone: Все чаты'),
+        ('iphone-broadcast', 'iPhone: Рассылка'),
+    ]),
+    'grid-desktop-accounts': ('desk', 2, [
         ('desktop-add', 'Новый аккаунт с прокси'),
         ('desktop-menu', 'Меню аккаунта'),
         ('desktop-notify', 'Уведомление с именем аккаунта'),
         ('desktop-settings', 'Настройки'),
-        ('desktop-welcome', 'Первый запуск'),
-        ('desktop-feed', 'Лента новых сообщений'),
     ]),
-    'grid-phone': ('phone', 4, [
+    'grid-phone-android': ('phone', 4, [
         ('android-main', 'Аккаунты сверху'),
         ('android-chats', 'Все чаты'),
-        ('android-feed', 'Лента'),
+        ('android-feed', 'Входящие'),
         ('android-add', 'Новый аккаунт'),
         ('android-menu', 'Меню аккаунта'),
         ('android-notify', 'Уведомления'),
@@ -43,11 +54,11 @@ GRIDS = {
         ('android-welcome', 'Первый запуск'),
     ]),
     # node docs/make-iphone-screens.js
-    'grid-iphone': ('phone', 4, [
+    'grid-phone-iphone': ('phone', 4, [
         ('iphone-account', 'Аккаунты сверху'),
         ('iphone-chats', 'Все чаты'),
         ('iphone-chat-menu', 'Меню чата'),
-        ('iphone-feed', 'Лента'),
+        ('iphone-feed', 'Входящие'),
         ('iphone-list', 'Вид «Список»'),
         ('iphone-acc-menu', 'Меню аккаунта'),
         ('iphone-broadcast', 'Рассылка'),

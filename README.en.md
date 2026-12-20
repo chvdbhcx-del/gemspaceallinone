@@ -5,7 +5,7 @@
 <h1 align="center">Hivo Space</h1>
 
 <p align="center"><b>All your Gem Space accounts in one window.</b><br>
-5, 10, 30 accounts: all chats in one list, a feed of new messages, a separate proxy for each account, statuses, templates and broadcasts.</p>
+5, 10, 30 accounts: all chats in one list, an Inbox, auto-replies and auto-repeat, a separate proxy for each account, statuses, templates and broadcasts.</p>
 
 <p align="center">
 <a href="https://github.com/chvdbhcx-del/gemspaceallinone/releases/latest"><img src="https://img.shields.io/github/v/release/chvdbhcx-del/gemspaceallinone?label=version&color=e5484d&labelColor=3a3f47" alt="Version"></a>
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-<a href="#who-it-is-for">Who it is for</a> · <a href="#what-hovi-space-adds-to-gem-space">Features</a> · <a href="#what-is-missing-and-why">Limitations</a> · <a href="#privacy">Privacy</a> · <a href="#license">License</a>
+<a href="#who-it-is-for">Who it is for</a> · <a href="#what-hivo-space-adds-to-gem-space">Features</a> · <a href="#versions">Versions</a> · <a href="#limitations">Limitations</a> · <a href="#privacy">Privacy</a> · <a href="#license">License</a>
 </p>
 
 ## Download
@@ -39,15 +39,13 @@ The links always lead to the latest build.
 
 From then on, all versions update themselves. Older builds: [all releases](https://github.com/chvdbhcx-del/gemspaceallinone/releases).
 
-<p align="center"><img src="docs/screens/desktop-chats.png" width="100%" alt="Hivo Space on Windows: chats of all accounts in one list next to the rail, an open chat on the right"></p>
+<p align="center"><img src="docs/screens/desktop-main.png" width="100%" alt="Hivo Space on Windows: the Hivo rail on the left, an open Gem Space account"></p>
 
-<p align="center"><img src="docs/screens/grid-desktop.png" width="100%" alt="Windows: a new account with a proxy, the account menu, a notification with the account name, settings, first launch, the feed"></p>
+<p align="center"><img src="docs/screens/grid-desktop-main.png" width="100%" alt="Windows: Inbox, All chats, Broadcast, Auto-replies"></p>
 
-<p align="center"><img src="docs/screens/grid-iphone.png" width="100%" alt="iPhone: accounts on top, all chats, the chat menu, the feed, the List view, the account menu, a broadcast, a proxy"></p>
+<p align="center"><img src="docs/screens/grid-phone-main.png" width="100%" alt="Phone: Android All chats and Inbox, iPhone All chats and Broadcast"></p>
 
-<p align="center"><img src="docs/screens/grid-phone.png" width="100%" alt="Android: accounts on top, all chats, the feed, a new account, the account menu, notifications, settings, first launch"></p>
-
-<sub>Screenshots are in demo mode, accounts and chats are made up. A demo copy of the Gem Space web version with made-up chats stands in for Gem Space. In the app, the real one opens there. Desktop: 1440×900 window. Phone: 390×844 screen.</sub>
+<sub>Screenshots are in demo mode, accounts and chats are made up. A demo copy of the Gem Space web version with made-up chats stands in for Gem Space. In the app, the real one opens there. Desktop: 1440×900 window, dark theme. Phone: 390×844 screen. Updated 20.12.2026.</sub>
 
 ## Who it is for
 
@@ -65,14 +63,16 @@ Everything that the Gem Space web version does not have, in one list. Where a fe
 - **Three strip views.** Windows: "Normal", "List" with search and filters, and "Grid" for 34 accounts without scrolling. iPhone: "Strip on top", "Strip at the bottom" and "List" of accounts, like a chat list. You switch it in settings, and it applies at once.
 - **Account search** by name, Latin letters included: `Ctrl+K` on Windows, the search bar in the "List" view on iPhone. You reorder accounts by dragging (Windows) or with "Left / Right" in the menu.
 - **"All chats"**: chats of all accounts in one list, the latest on top. Each avatar carries an account tag. At the top there is a search and filters: "Unread", "Reminders", and by accounts, labels and statuses. A tap opens the chat in its account.
-- **Feed**: new messages of all accounts in one feed, showing the account, the sender and the text. A tap opens that chat.
+- **Sorting "All chats"** by your own rules: pinned, unread, by status, with labels (Windows).
+- **"Inbox"**: new messages of all accounts in one feed, showing the account, the sender and the text. A tap opens that chat.
 - **"All" and "Personal" folders** above the Gem Space chat list in every account, as in Telegram. "Personal" shows only one-to-one chats, without groups and channels.
 - **Sleep mode**: only the most recently opened accounts are loaded (8 on Windows, 4 on Android, 3 on iPhone, adjustable). The rest sleep and take no memory, but they remember chats and counters. Sleeping accounts wake up in turn for a short time and fetch what is new. The open account and the ones marked "Do not sleep" never sleep.
 - **Accounts do not get in each other's way**: each has its own storage and its own sign-in, as if they were different browsers. A frozen account reloads by itself while the others keep working (Windows, Android).
 
 ### Proxy
 
-- **A separate proxy for each account**, SOCKS5 or HTTP, with a login and password or without: `socks5://login:password@host:port`, `http://…` or `host:port:login:password` (Windows, iPhone).
+- **A separate proxy for each account**, SOCKS5 or HTTP, with a login and password or without: `socks5://login:password@host:port`, `http://…` or `host:port:login:password` (Windows, iPhone). On Windows also WireGuard: a `.conf` config right in the proxy field.
+- **VPN and proxy pool** (Windows): load many WireGuard configs or a proxy list, each account in the pool gets its own exit, shared with no one, and changes it after the set number of days, as in Hivo WA and Hivo Max.
 - **A shared proxy for all accounts** at the top, while a single account has its own or "No proxy" (iPhone).
 - **A check on save**: Hivo Space opens both the Gem Space page and its message server through the proxy. It shows the response time or a clear reason for the error: wrong password, the proxy does not respond, it does not let you reach the Gem Space server.
 - **Changing a proxy does not sign you out of the account**: the sign-in stays on the device. If a proxy dies, a "!" lights up on the account tile, and a hint offers to replace the proxy.
@@ -101,6 +101,16 @@ All of this is built right into the Gem Space menu: right-click on a chat (long 
 
 <p align="center"><img src="docs/screens/desktop-leave.png" width="100%" alt="Right-click on a group in the Gem Space list: the Hivo Space items &quot;Reply with a template&quot;, &quot;Status&quot;, &quot;Remind&quot;, &quot;Note…&quot; and a red &quot;Leave group&quot; at the end"></p>
 
+### Auto-replies and auto-repeat
+
+The same modules as in [Hivo WA](https://github.com/chvdbhcx-del/whatsaihelper) and [Hivo Max](https://github.com/chvdbhcx-del/maxpatcher), in the "Auto-replies" section (a button on the rail). Everything is off by default.
+
+- **Auto-reply outside working hours**: at night a private message gets your ready text once, if you are away from the computer.
+- **AI replies**: AI answers private messages from your knowledge base with your own key and hands difficult questions over to you.
+- **Auto-repeat**: if a broadcast message got no reply, after the set time it goes to the chat once more — the same message or your reminder text. Once per chat.
+
+They work from the page notifications while Hivo Space is running (on iPhone, while it is open).
+
 ### Broadcasts
 
 - **A broadcast** of one text to selected chats of all accounts: by labels, by unread, or with checkmarks. `{name}` is replaced with the name from the chat. It goes only to chats that already have a conversation, and nothing is sent to new contacts.
@@ -122,17 +132,19 @@ All of this is built right into the Gem Space menu: right-click on a chat (long 
 
 ### Windows
 
-One window on Tauri 2: the account strip on the left, "All chats" next to it, the open account on the right. Each account is its own copy of the Gem Space web version in WebView2 with its own profile. Accounts without a proxy share one browser (which takes 2.7 times less memory), and accounts with a proxy each get their own.
+One window on Tauri 2: the Hivo rail on the left (Inbox, All chats, Broadcast, Auto-replies, accounts), "All chats" next to it, the open account on the right. Microphone and camera are set per account. Each account is its own copy of the Gem Space web version in WebView2 with its own profile. Accounts without a proxy share one browser (which takes 2.7 times less memory), and accounts with a proxy each get their own.
 
 <p align="center"><img src="docs/screens/desktop-list.png" width="49%" alt="The List view: a wide column with account names, search, filters and groups"> <img src="docs/screens/desktop-grid.png" width="49%" alt="The Grid view: 34 accounts as photos in two columns"></p>
 
 <p align="center"><img src="docs/screens/desktop-folders.png" width="100%" alt="Above the Gem Space chat list: the &quot;All&quot; and &quot;Personal&quot; tabs, &quot;Personal&quot; is open"></p>
 
-<sub>Screenshots are in demo mode, 1440×900 window, dark theme.</sub>
+<p align="center"><img src="docs/screens/grid-desktop-accounts.png" width="100%" alt="A new account with a proxy, the account menu, a notification with the account name, settings"></p>
 
 ### Android
 
-An app written in Kotlin: accounts in a strip on top, with "All chats" as the first button in it. Each account has its own WebView profile. It works in the background, and notifications arrive from accounts that are not open as well.
+An app written in Kotlin: a strip on top with Inbox, All chats, Broadcast, Auto-replies, then the accounts (each button can be hidden in settings). Each account has its own WebView profile. It works in the background, and notifications arrive from accounts that are not open as well.
+
+<p align="center"><img src="docs/screens/grid-phone-android.png" width="100%" alt="Android: accounts on top, all chats, inbox, a new account, the account menu, notifications, settings, first launch"></p>
 
 ### iPhone
 
@@ -140,7 +152,9 @@ A web app on the Home Screen, without the App Store: [hovi-space.pages.dev](http
 
 iOS limitations: in the background, Safari freezes web apps, and Gem Space has no web notifications. So notifications and counters work only while Hivo Space is open. You hear a call only while the app is on screen.
 
-## What is missing and why
+<p align="center"><img src="docs/screens/grid-phone-iphone.png" width="100%" alt="iPhone: accounts on top, all chats, the chat menu, inbox, the List view, the account menu, a broadcast, a proxy"></p>
+
+## Limitations
 
 Gem Space has no open client and no public API. So "All chats" knows only what the chat list on the page shows (usually a few dozen of the latest chats), and a broadcast works through the page itself, like a person. There is no search across the messages of all accounts, no ghost mode and no call log: they need access to the protocol, which Gem Space does not give. There are no delayed or scheduled recurring broadcasts. Clause 5.1 of the Gem Space terms forbids modifying its apps, so Hivo Space does not touch them.
 
