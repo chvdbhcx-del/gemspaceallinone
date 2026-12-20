@@ -121,7 +121,7 @@ object Updater {
     }
 
     fun offer(activity: Activity, r: Release) {
-        AlertDialog.Builder(activity)
+        HvDialog(activity)
             .setTitle("Доступна версия ${r.version}")
             .setMessage("У вас ${BuildConfig.VERSION_NAME}. Hivo Space скачает новую версию, и Android предложит её установить. Аккаунты и входы сохранятся.")
             .setPositiveButton("Обновить") { _, _ -> download(activity, r) }

@@ -23,7 +23,7 @@
         <item name="android:windowExitAnimation">@anim/popup_out</item>
     </style>
 
-    <!-- AlertDialogs in the sheets' look: card fill with 24dp corners and a hairline, Nunito ExtraBold
+    <!-- AlertDialogs in the sheets' look: card fill with 20dp corners (as hvDialog in Hivo WA) and a hairline, Nunito ExtraBold
          titles, sentence-case buttons; the accent as text is the darker accentText (4.5:1 on the card) -->
     <style name="Theme.Gemspace.Dialog" parent="Theme.AppCompat.DayNight.Dialog.Alert">
         <item name="colorAccent">@color/accentText</item>
@@ -51,14 +51,14 @@
          view as an attribute and beats a fontFamily that only the textAppearance carries -->
     <style name="Gemspace.DialogTitle" parent="">
         <item name="android:textAppearance">@style/Gemspace.DialogTitleText</item>
-        <item name="android:textSize">20sp</item>
+        <item name="android:textSize">17sp</item>
         <item name="android:fontFamily">@font/nunito_extrabold</item>
         <item name="fontFamily">@font/nunito_extrabold</item>
         <item name="android:textColor">@color/fg</item>
     </style>
 
     <style name="Gemspace.DialogTitleText" parent="TextAppearance.AppCompat.Title">
-        <item name="android:textSize">20sp</item>
+        <item name="android:textSize">17sp</item>
         <item name="android:fontFamily">@font/nunito_extrabold</item>
         <item name="fontFamily">@font/nunito_extrabold</item>
     </style>

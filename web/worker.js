@@ -72,6 +72,40 @@ class Head {
   }
 }
 
+// «Ответы ИИ» on iPhone: AI services do not answer Safari directly (CORS), so the shell's request comes here and
+// goes on. Only HTTPS, never to Gem Space or this site, only the headers an AI service needs; the key comes with the
+// request from the iPhone and is not kept anywhere.
+const AI_PASS = new Set(['authorization', 'x-api-key', 'anthropic-version', 'x-goog-api-key', 'content-type', 'http-referer', 'x-title']);
+export function aiJob(job, selfHost) {
+  if (!job || typeof job !== 'object') return { error: 'пустой запрос' };
+  let u;
+  try { u = new URL(String(job.url || '')); } catch (e) { return { error: 'неверный адрес сервиса ИИ' }; }
+  if (u.protocol !== 'https:' || u.username || u.password) return { error: 'адрес сервиса ИИ должен начинаться с https://' };
+  if (u.host === selfHost || /(^|\.)gemspace\.com$/i.test(u.hostname)) return { error: 'это не адрес сервиса ИИ' };
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(job.headers || {})) {
+    if (AI_PASS.has(k.toLowerCase()) && typeof v === 'string' && v.length < 4096) headers.set(k, v);
+  }
+  headers.set('user-agent', 'HivoSpace');
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+  const body = typeof job.body === 'string' ? job.body : JSON.stringify(job.body || {});
+  if (body.length > 300000) return { error: 'слишком большой запрос' };
+  return { url: u.toString(), init: { method: 'POST', headers, body, redirect: 'manual' } };
+}
+async function aiRelay(req, url) {
+  // own header: another site cannot send this request from the user's browser
+  if (req.headers.get('x-hv') !== '1') return new Response('Forbidden', { status: 403 });
+  const json = (o, status) => Response.json(o, { status: status || 200, headers: { 'cache-control': 'no-store' } });
+  const r = aiJob(await req.json().catch(() => null), url.host);
+  if (r.error) return json({ error: r.error }, 400);
+  try {
+    const res = await fetch(r.url, { ...r.init, signal: AbortSignal.timeout(90000) });
+    return json({ status: res.status, body: (await res.text()).slice(0, 400000) });
+  } catch (e) {
+    return json({ error: new URL(r.url).host + ': ' + (e && e.name === 'TimeoutError' ? 'сервис ИИ не ответил за 90 с' : 'не удалось соединиться') }, 502);
+  }
+}
+
 export async function handle(req, env) {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -92,6 +126,7 @@ export async function handle(req, env) {
     try { text = String((await req.json()).proxy || ''); } catch (e) {}
     return Response.json(await checkProxy(text), { headers: { 'cache-control': 'no-store' } });
   }
+  if (p === '/__ai' && req.method === 'POST') return aiRelay(req, url);
   if (p === '/service-worker.js') {
     return new Response(NO_SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-store' } });
   }
