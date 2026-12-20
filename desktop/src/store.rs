@@ -107,8 +107,9 @@ pub struct Settings {
     pub rail_view: String,
     /// the «Все чаты» button on top of the rail
     pub show_feed: bool,
-    /// the account search button under it (Ctrl+K works either way)
-    pub show_find: bool,
+    /// the account search button under it (Ctrl+K works either way). Off by default since 20.12.2026: the Hivo
+    /// family rail is Входящие, Все чаты, Рассылка, Автоответы (the old `show_find` is ignored)
+    pub find_on_rail: bool,
     /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
     pub grid_width: u32,
     /// «Сортировка чатов» of «Все чаты», as in Hivogram and Hivo WA: off = by the time of the last message
@@ -252,7 +253,7 @@ impl Default for Settings {
             bc_warned: false,
             rail_view: RAIL_VIEWS[0].into(),
             show_feed: true,
-            show_find: true,
+            find_on_rail: false,
             grid_width: GRID_WIDTH.0,
             chat_sort: ChatSort::default(),
         }
@@ -1104,7 +1105,9 @@ mod tests {
         // settings saved by an older version (no rail_view) still load
         let old: Settings = serde_json::from_str(r#"{"ui_scale":110}"#).unwrap();
         assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
-        assert!(old.show_find);
+        assert!(!old.find_on_rail);
+        let was: Settings = serde_json::from_str(r#"{"show_find":true}"#).unwrap();
+        assert!(!was.find_on_rail, "the old search button setting does not bring the button back");
         assert_eq!(old.grid_width, 76);
         let mut w = Settings { grid_width: 9000, ..Settings::default() };
         w.clamp();

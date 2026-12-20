@@ -349,7 +349,7 @@ function renderRail(prev) {
   // «Все чаты» can be turned off in the settings; an open column closes with it
   const noFeed = state.settings && state.settings.show_feed === false;
   if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; $('#bcast').hidden = none; $('#autoreply').hidden = none; $('#find').hidden = none || (state.settings && state.settings.show_find === false); $('.sep').hidden = none; $('#add').hidden = none;
+  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; $('#bcast').hidden = none; $('#autoreply').hidden = none; $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none; $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -1516,11 +1516,39 @@ async function openOverlay(kind, a) {
         <h1>Настройки</h1>
         <p>Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет. Список чатов, метки и заметки хранятся только на этом компьютере и никуда не отправляются.</p>
       </div>
-      <div class="set-label">Уведомления</div>
+      <div class="set-label">Общие</div>
       <div class="af-card set-card">
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
+        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопки «Входящие» и «Все чаты»', 'Сверху панели аккаунтов: новые сообщения и чаты всех аккаунтов одним списком')}
+        ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Кнопка поиска на полосе', 'Под «Автоответы». Без неё поиск аккаунтов открывается по Ctrl+K')}
+        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
+        <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
+          <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
+        <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
+          <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
+      </div>
+      <div class="set-label">Спящий режим</div>
+      <div class="af-card set-card">
+        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
+        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
+          <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
+        ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
+        <div class="set-row set-col" id="s-pace-row"><div class="set-head"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Как часто проверять</b><small id="s-pace-hint"></small></span></div>
+          <div class="seg" id="s-pace" role="radiogroup" aria-label="Как часто проверять">${PACES.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === pace(s) ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div>
+          <div class="pace-custom" id="s-pace-custom">
+            ${paceStep('s-pace-every', 'Проверять аккаунт раз в', 'мин', s.patrol_every || 4, 1, 60)}
+            ${paceStep('s-pace-slots', 'Будить одновременно', 'акк.', s.patrol_slots || 2, 1, 8)}
+            ${paceStep('s-pace-visit', 'Держать проснувшимся до', 'сек', s.patrol_visit || 30, 10, 120)}
+          </div>
+          <div class="pace-sum" id="s-pace-sum"></div>
+        </div>
+      </div>
+      <div class="set-label">Сортировка чатов</div>
+      <div class="af-card set-card">
+        ${row(SORT_PATH, 's-sort', !!(s.chat_sort || {}).enabled, 'Сортировать «Все чаты» по правилам', 'Выключено: сверху чаты с самыми новыми сообщениями')}
+        <div class="sort-rules" id="s-sort-rules" role="list" aria-label="Правила сортировки"></div>
       </div>
       <div class="set-label" id="set-auto">Автоответы</div>
       <div class="af-card set-card">
@@ -1573,37 +1601,6 @@ async function openOverlay(kind, a) {
           <div class="chips" id="s-rp-acc">${state.accounts.map((x) => `<button type="button" class="chip${rAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${rAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
           <div class="pace-sum">Повторяется только то, что ушло рассылкой из Hivo Space после включения. Ответ клиента виден по уведомлению или по списку чатов. ${rWaiting ? `Сейчас ждут повтора: <b>${rWaiting}</b>.` : 'Сейчас ничего не ждёт повтора.'} Не больше ${esc(String(rc.daily_limit || 30))} повторов в день с аккаунта.</div>
         </div>
-      </div>
-      <div class="set-label">Спящий режим</div>
-      <div class="af-card set-card">
-        ${row(MOON_PATH, 's-sleep', s.sleep_enabled, 'Спящий режим', 'Давно не открытые аккаунты выгружаются из памяти')}
-        <div class="set-row" id="s-max-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Загружено одновременно</b><small>Не&nbsp;считая открытого аккаунта и&nbsp;аккаунтов «Не&nbsp;усыплять»</small></span>
-          <span class="stepper"><button type="button" data-d="-1" aria-label="Меньше">−</button><input type="number" id="s-max" min="1" max="60" value="${s.max_awake}"><button type="button" data-d="1" aria-label="Больше">+</button></span></div>
-        ${row(EYE_PATH, 's-patrol', s.patrol, 'Проверять спящие', 'Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения')}
-        <div class="set-row set-col" id="s-pace-row"><div class="set-head"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Как часто проверять</b><small id="s-pace-hint"></small></span></div>
-          <div class="seg" id="s-pace" role="radiogroup" aria-label="Как часто проверять">${PACES.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === pace(s) ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div>
-          <div class="pace-custom" id="s-pace-custom">
-            ${paceStep('s-pace-every', 'Проверять аккаунт раз в', 'мин', s.patrol_every || 4, 1, 60)}
-            ${paceStep('s-pace-slots', 'Будить одновременно', 'акк.', s.patrol_slots || 2, 1, 8)}
-            ${paceStep('s-pace-visit', 'Держать проснувшимся до', 'сек', s.patrol_visit || 30, 10, 120)}
-          </div>
-          <div class="pace-sum" id="s-pace-sum"></div>
-        </div>
-      </div>
-      <div class="set-label">Окно</div>
-      <div class="af-card set-card">
-        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопки «Входящие» и «Все чаты»', 'Сверху панели аккаунтов: новые сообщения и чаты всех аккаунтов одним списком')}
-        ${row(FIND_PATH, 's-find', s.show_find !== false, 'Кнопка поиска', 'Под «Автоответы». Без неё поиск открывается по Ctrl+K')}
-        ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
-        <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
-          <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
-        <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
-          <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
-      </div>
-      <div class="set-label">Сортировка чатов</div>
-      <div class="af-card set-card">
-        ${row(SORT_PATH, 's-sort', !!(s.chat_sort || {}).enabled, 'Сортировать «Все чаты» по правилам', 'Выключено: сверху чаты с самыми новыми сообщениями')}
-        <div class="sort-rules" id="s-sort-rules" role="list" aria-label="Правила сортировки"></div>
       </div>
       <div class="set-label">Пул VPN</div>
       <div class="af-card set-card" id="s-pool">
@@ -1852,12 +1849,12 @@ async function openOverlay(kind, a) {
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       show_feed: $('#s-feed').checked,
-      show_find: $('#s-find').checked,
+      find_on_rail: $('#s-find').checked,
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'show_find']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' || k === 'show_find' ? state.settings[k] !== false : state.settings[k]));
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'find_on_rail']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : k === 'find_on_rail' ? state.settings[k] === true : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
       paintSort();
@@ -2026,7 +2023,8 @@ async function openOverlay(kind, a) {
 function focusSheet() {
   if ($('#overlay').contains(document.activeElement)) return;
   const body = $('#ov-body');
-  const to = body.querySelector(FIELD_SEL) || (!$('#ov-close').hidden ? $('#ov-close') : body.querySelector('button:not(:disabled)'));
+  // the settings open at their top (×), not at some text field deep in a section (as in Hivo WA and Hivo Max)
+  const to = (overlayKind !== 'settings' && body.querySelector(FIELD_SEL)) || (!$('#ov-close').hidden ? $('#ov-close') : body.querySelector('button:not(:disabled)'));
   if (to) to.focus({ preventScroll: true });
 }
 
@@ -2095,7 +2093,7 @@ const toolMenu = (key, el, text) => async (e) => {
   await toolMenuRef.popup();
 };
 $('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты» (вернуть: Настройки → Окно)');
-$('#find').oncontextmenu = toolMenu('show_find', $('#find'), 'Скрыть кнопку поиска (вернуть: Настройки → Окно)');
+$('#find').oncontextmenu = toolMenu('find_on_rail', $('#find'), 'Скрыть кнопку поиска (вернуть: Настройки → Окно)');
 $('#p-close').onclick = () => setPanel(false);
 // the search waits for a pause in typing: every letter would go through some thousands of chats
 let pqTimer = 0;
