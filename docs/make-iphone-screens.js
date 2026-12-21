@@ -18,7 +18,7 @@ function file(p) {
 
 (async () => {
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'ru-RU', timezoneId: 'Europe/Kiev' });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, colorScheme: 'dark', locale: 'ru-RU', timezoneId: 'Europe/Kiev' });
   await ctx.route(ORIGIN + '/**', (r) => {
     const u = new URL(r.request().url());
     if (u.pathname.startsWith('/hovi/')) return r.fulfill(file(path.join(root, 'web', u.pathname.endsWith('/') ? u.pathname + 'index.html' : u.pathname)));
