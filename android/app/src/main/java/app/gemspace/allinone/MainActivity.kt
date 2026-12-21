@@ -118,7 +118,21 @@ class MainActivity : AppCompatActivity() {
     private val avatarsFailed = HashSet<String>()
     private val avatarPoolLazy = lazy { java.util.concurrent.Executors.newFixedThreadPool(3) }
     private val avatarPool by avatarPoolLazy
-    private lateinit var feedSlot: FrameLayout
+    /** the floating glass capsule at the bottom (Чаты, Функции, Настройки), as on the Hivo iPhone sites */
+    private lateinit var dock: FrameLayout
+    private lateinit var dockRow: LinearLayout
+    /** the pill under the chosen capsule button; it slides from button to button */
+    private lateinit var dockInd: View
+    private var dockIndAt = -1
+    private var dockAway = false
+    private var imeShown = false
+    /** accounts whose page shows an open chat (its message field at the bottom, inject.js): the capsule steps aside */
+    private val chatOpen = HashSet<String>()
+    /** the «Функции» menu over the capsule, while it is open */
+    private var fmenu: android.app.Dialog? = null
+    /** the fade under the capsule, and the frame that holds the pages and the capsule */
+    private var dockFade: View? = null
+    private var stageRef: FrameLayout? = null
     private var shownFeed = 0
     private var shownInbox = 0
     private var shownBcLive = false
@@ -240,6 +254,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (fmenu != null) { closeFmenu(); return }
                 if (listOpen) { closeList(); return }
                 if (backToList) { openList(); return }
                 val wv = store.active?.let { views[it] }
@@ -503,6 +518,7 @@ class MainActivity : AppCompatActivity() {
         val kept = views.values.toList()
         kept.forEach { pages.removeView(it) }
         val wasOpen = listOpen
+        closeFmenu(now = true)
         buildUi()
         val page = ContextCompat.getColor(this, R.color.page)
         kept.forEach { wv ->
@@ -517,6 +533,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        closeFmenu(now = true)
         bcHandler.removeCallbacksAndMessages(null)
         aiPool.shutdownNow()
         // answer what the pages still wait for while they exist
@@ -543,6 +560,7 @@ class MainActivity : AppCompatActivity() {
             "list" -> { feedTab = "all"; openList() }
             "feed" -> { feedTab = "new"; openList() }
             "settings" -> openSettings()
+            "fmenu" -> { feedTab = "all"; openList(); bcHandler.postDelayed({ openFmenu() }, 400) }
             "add" -> editAccount(null)
             "edit" -> editAccount(b)
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
@@ -684,11 +702,8 @@ class MainActivity : AppCompatActivity() {
             // re-space the tiles whenever the strip or its room changes (render, rotation, font scale)
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.post { spaceTiles() } }
         }
-        feedSlot = FrameLayout(this)
-        bar.addView(feedSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // only the accounts and «Добавить» on top; Чаты, Функции and Настройки are in the capsule at the bottom
         bar.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // a little gap, so the strip's fading edge does not run into the settings label
-        bar.addView(toolTile(R.drawable.ic_gear, "Настройки") { openSettings() }, LinearLayout.LayoutParams(tileW(), tileH()).apply { marginStart = dp(8) })
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         pages = FrameLayout(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.page)) }
@@ -774,16 +789,40 @@ class MainActivity : AppCompatActivity() {
         }
         pages.addView(crashNote, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         buildList()
-        root.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // the pages and, floating over them, the glass capsule
+        // the stage reaches down to the screen's edge in the page colour; its padding keeps the pages above the
+        // navigation bar, so the list fades out softly over it instead of ending at a hard line
+        val stage = FrameLayout(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.page)) }
+        stageRef = stage
+        stage.addView(pages, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // a soft fade under the capsule, as on the iPhone sites: what scrolls down dissolves into the page colour
+        dockFade = View(this).apply {
+            val page = ContextCompat.getColor(context, R.color.page)
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(page, (0xE6 shl 24) or (page and 0xFFFFFF), (0x80 shl 24) or (page and 0xFFFFFF), page and 0xFFFFFF))
+            visibility = View.INVISIBLE
+        }
+        stage.addView(dockFade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H + DOCK_GAP + 36), Gravity.BOTTOM))
+        dock = buildDock()
+        stage.addView(dock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H), Gravity.BOTTOM).apply {
+            setMargins(dp(12), 0, dp(12), dp(DOCK_GAP))
+        })
+        root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         // the status bar takes the account bar's colour (not AppCompat's grey #757575), dark icons in the light theme
         paintBars(window, ContextCompat.getColor(this, R.color.bar))
+        // the navigation bar continues the page under the capsule, not the account bar's grey
+        if (night || Build.VERSION.SDK_INT >= 27) window.navigationBarColor = ContextCompat.getColor(this, R.color.page)
 
         // Android 15 draws edge to edge: keep the bar below the status bar and the page above the keyboard
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            // the capsule sits above the navigation bar or gesture strip (the stage's padding), and hides with the keyboard
+            v.setPadding(bars.left, bars.top, bars.right, 0)
+            stageRef?.setPadding(0, 0, 0, maxOf(bars.bottom, ime.bottom))
+            val kb = ime.bottom > bars.bottom
+            if (kb != imeShown) { imeShown = kb; syncDock() }
             WindowInsetsCompat.CONSUMED
         }
     }
@@ -868,78 +907,297 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { onClick() }
     }
 
-    /** «Входящие» and «Все чаты» left of the accounts, shaped like account tiles: Hivo family order
-     *  Входящие, Все чаты, Рассылка, Автоответы. «Входящие» opens the same list on its «Лента» tab. */
-    private fun renderFeedTile() {
-        feedSlot.removeAllViews()
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        if (store.settings.showInbox) {
-            val f = feed.size
-            row.addView(listTile(R.drawable.ic_bell, "Входящие", "new", f, shownInbox))
-            shownInbox = f
+    // ---------- the floating glass capsule: Чаты, Функции, Настройки (as on the Hivo iPhone sites) ----------
+
+    /** Glass in the app's colours: a translucent fill, a sheen at the top and a light rim. [alpha] is the fill's
+     *  opacity: dense over a page (nothing behind a view is blurred), lighter over a window blur (the menu). */
+    private fun glass(radius: Int, alpha: Int): android.graphics.drawable.Drawable {
+        val fill = GradientDrawable().apply {
+            cornerRadius = dp(radius).toFloat()
+            val c = ContextCompat.getColor(this@MainActivity, if (night) R.color.card else R.color.page)
+            setColor((alpha shl 24) or (c and 0xFFFFFF))
+            setStroke(dp(1), if (night) 0x17FFFFFF else 0x0F000000)
         }
-        // unread chats only, the same meaning in every state; the feed's own count is on its tab and on «Входящие»
-        val n = unreadChats()
-        row.addView(listTile(R.drawable.ic_chats, "Все чаты", "all", n, shownFeed))
-        shownFeed = n
-        feedSlot.addView(row)
+        val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(if (night) 0x14FFFFFF else 0x8CFFFFFF.toInt(), 0x00FFFFFF, 0x00FFFFFF)).apply {
+            cornerRadius = dp(radius).toFloat()
+        }
+        // the first layer gives the outline, so the shadow follows the rounded shape
+        return android.graphics.drawable.LayerDrawable(arrayOf(fill, sheen))
     }
 
-    /** A tile that opens the chat list on [tab]; a second tap on the open one closes the list. */
-    private fun listTile(icon: Int, label: String, tab: String, n: Int, shown: Int): View {
-        val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
-        val on = listOpen && feedTab == tab
-        val tile = tileFrame(if (n > 0) "$label, $n" else label).apply {
-            setOnClickListener {
-                when {
-                    on -> closeList()
-                    listOpen -> { feedTab = tab; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() }
-                    else -> { feedTab = tab; openList() }
-                }
-            }
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildDock(): FrameLayout {
+        val box = FrameLayout(this).apply {
+            background = glass(DOCK_H / 2, 0xF2)
+            elevation = dp(10).toFloat()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            visibility = View.INVISIBLE // renderDock shows it once there are accounts
         }
-        if (on) tile.addView(View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), accent) }
-            alpha = 0f; scaleX = 0.7f; scaleY = 0.7f
-            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
-        }, FrameLayout.LayoutParams(dp(RING_SIZE), dp(RING_SIZE), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
-            topMargin = dp(AVATAR_TOP - (RING_SIZE - AVATAR_SIZE) / 2)
-        })
-        tile.addView(ImageView(this).apply {
-            setImageResource(icon)
-            setColorFilter(if (n > 0 || on) accent else ContextCompat.getColor(context, R.color.muted))
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11), dp(11), dp(11), dp(11))
+        dockInd = View(this).apply {
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
+                cornerRadius = dp(DOCK_H / 2).toFloat()
+                setColor((0x1A shl 24) or (ContextCompat.getColor(this@MainActivity, R.color.fg) and 0xFFFFFF))
             }
-        }, iconParams())
-        tile.addView(tileLabel(label, on), labelParams())
-        if (n > 0) {
-            val avatarRight = avatarRightPx()
-            tile.addView(TextView(this).apply {
+            alpha = 0f
+        }
+        box.addView(dockInd, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+        dockRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        box.addView(dockRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // the pill follows the buttons' width (rotation, font size)
+        box.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ -> if (r - l != oldR - oldL) box.post { placeDockInd(dockIndAt, false) } }
+        dockIndAt = -1
+        dockAway = false
+        return box
+    }
+
+    /** The items of «Функции», in the family order; each can be hidden in the settings (Меню «Функции»). */
+    private fun featItems(): List<String> = listOfNotNull(
+        "inbox".takeIf { store.settings.showInbox },
+        "bcast".takeIf { store.settings.showBcast },
+        "auto".takeIf { store.settings.showAuto },
+    )
+
+    private fun autoOn() = store.night.enabled || store.ai.enabled || store.repeat.enabled
+
+    /** Draws the capsule's buttons with their counters and moves the pill to the chosen one. */
+    private fun renderDock() {
+        if (!::dockRow.isInitialized || isDestroyed) return
+        dockRow.removeAllViews()
+        val feats = featItems()
+        val chatsOn = listOpen && feedTab == "all"
+        val featsOn = fmenu != null || (listOpen && feedTab == "new")
+        // unread chats on «Чаты», new messages of the feed on «Функции» (or a honey dot while something works by itself)
+        val n = unreadChats()
+        val f = if (store.settings.showInbox) feed.size else 0
+        dockRow.addView(dockButton(R.drawable.ic_chats, "Чаты", chatsOn, n, shownFeed, false) {
+            closeFmenu()
+            when {
+                chatsOn -> closeList()
+                listOpen -> { feedTab = "all"; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() }
+                else -> { feedTab = "all"; openList() }
+            }
+        })
+        shownFeed = n
+        if (feats.isNotEmpty()) {
+            dockRow.addView(dockButton(R.drawable.ic_grid, "Функции", featsOn, f, shownInbox, f == 0 && (bc?.done == false || autoOn())) {
+                if (fmenu != null) closeFmenu() else openFmenu()
+            })
+        }
+        shownInbox = f
+        dockRow.addView(dockButton(R.drawable.ic_gear, "Настройки", false, 0, 0, false) { closeFmenu(); openSettings() })
+        val at = when {
+            fmenu != null -> 1
+            chatsOn -> 0
+            featsOn && feats.isNotEmpty() -> 1
+            else -> -1
+        }
+        dock.post { placeDockInd(at, true) }
+        syncDock()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dockButton(icon: Int, label: String, on: Boolean, n: Int, shown: Int, dot: Boolean, onClick: () -> Unit): View {
+        val tint = ContextCompat.getColor(this, if (on) R.color.accentText else R.color.muted)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            contentDescription = if (n > 0) "$label, $n" else label
+            isSelected = on
+            val iconBox = FrameLayout(context)
+            iconBox.addView(ImageView(context).apply {
+                setImageResource(icon)
+                setColorFilter(tint)
+            }, FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
+            // counters without a dark rim, the digits centred (as on the iPhone capsule)
+            if (n > 0) iconBox.addView(TextView(context).apply {
                 text = if (n > 99) "99+" else n.toString()
-                textSize = 10f
-                setTextColor(Color.WHITE)
+                textSize = 11f
                 typeface = fontHeavy
+                setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                setPadding(dp(4), 0, dp(4), 0)
+                includeFontPadding = false
+                setPadding(dp(5), 0, dp(5), 0)
                 minWidth = dp(18)
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
                 if (n > shown) {
                     scaleX = 0.3f; scaleY = 0.3f
                     animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
                 }
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill))
-                    setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(44) })
+            else if (dot) iconBox.addView(View(context).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.honey)) }
+            }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.START or Gravity.TOP).apply { leftMargin = dp(47); topMargin = dp(3) })
+            addView(iconBox, LinearLayout.LayoutParams(dp(76), dp(30))) // wide enough for «99+» right of the icon
+            addView(TextView(context).apply {
+                text = label
+                textSize = 11f
+                maxLines = 1
+                typeface = if (on) fontHeavy else fontBold
+                setTextColor(tint)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(1) })
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
                 }
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
-                leftMargin = avatarRight - dp(12)
-                topMargin = dp(AVATAR_TOP - 4)
-            })
+                false
+            }
+            setOnClickListener { v -> v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); onClick() }
         }
-        return tile
+    }
+
+    /** Moves the pill under button [at] (-1: none) with a springy slide, as the iPhone capsule's .tb-ind. */
+    private fun placeDockInd(at: Int, animate: Boolean) {
+        if (!::dockInd.isInitialized) return
+        val count = dockRow.childCount
+        val w = if (count > 0) (dock.width - dock.paddingLeft - dock.paddingRight) / count else 0
+        if (w <= 0) { dockIndAt = at; return }
+        val lp = dockInd.layoutParams
+        if (lp.width != w) { lp.width = w; dockInd.layoutParams = lp }
+        val x = (if (at >= 0) at else maxOf(dockIndAt, 0)) * w.toFloat()
+        dockInd.animate().cancel()
+        when {
+            at < 0 -> { if (animate) dockInd.animate().alpha(0f).setDuration(200).start() else dockInd.alpha = 0f }
+            !animate || dockIndAt < 0 || dockInd.alpha == 0f -> {
+                dockInd.translationX = x
+                if (animate) { dockInd.scaleX = 0.8f; dockInd.animate().alpha(1f).scaleX(1f).setDuration(220).start() } else { dockInd.alpha = 1f }
+            }
+            else -> dockInd.animate().translationX(x).alpha(1f).setDuration(420).setInterpolator(OvershootInterpolator(1.3f)).start()
+        }
+        dockIndAt = at
+    }
+
+    /** Shows the capsule, or slides it away: with no accounts, with the keyboard up, and while the open page shows
+     *  a chat (its message field is where the capsule would be), unless «Все чаты» lies over that page. */
+    private fun syncDock() {
+        if (!::dock.isInitialized) return
+        val away = store.accounts.isEmpty() || imeShown || (!listOpen && store.active in chatOpen)
+        val first = dock.visibility != View.VISIBLE && !away
+        if (away == dockAway && !first) return
+        dockAway = away
+        if (away) closeFmenu()
+        val off = (dp(DOCK_H + DOCK_GAP + 24)).toFloat()
+        dock.animate().cancel()
+        dockFade?.let { f ->
+            f.animate().cancel()
+            if (away) f.animate().alpha(0f).setDuration(200).withEndAction { if (dockAway) f.visibility = View.INVISIBLE }.start()
+            else { if (f.visibility != View.VISIBLE) { f.visibility = View.VISIBLE; f.alpha = 0f }; f.animate().alpha(1f).setDuration(300).start() }
+        }
+        if (away) {
+            dock.animate().translationY(off).alpha(0f).setDuration(220)
+                .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction { if (dockAway) dock.visibility = View.INVISIBLE }.start()
+        } else {
+            if (dock.visibility != View.VISIBLE) { dock.visibility = View.VISIBLE; dock.translationY = off; dock.alpha = 0f }
+            dock.animate().translationY(0f).alpha(1f).setDuration(300)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
+    }
+
+    /** «Функции»: a glass menu floats up out of the button, over the capsule (as on the Hivo iPhone sites). It is its
+     *  own small window, so on Android 12+ what lies behind it is blurred for real; elsewhere the glass is denser. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun openFmenu() {
+        if (fmenu != null || isFinishing || !dock.isAttachedToWindow) return
+        val items = featItems()
+        if (items.isEmpty()) return
+        val btn = dockRow.getChildAt(1) ?: return
+        val fg = ContextCompat.getColor(this, R.color.fg)
+        val muted = ContextCompat.getColor(this, R.color.muted)
+        val accent = ContextCompat.getColor(this, R.color.accentText)
+        val d = android.app.Dialog(this, R.style.Theme_Gemspace_Glass)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        val f = feed.size
+        fun item(icon: Int, title: String, sub: String, n: Int, act: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minimumHeight = dp(56)
+            // the icon alone in the accent, no tile under it
+            addView(ImageView(context).apply { setImageResource(icon); setColorFilter(accent) },
+                LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(14); marginStart = dp(2) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply { text = title; textSize = 16f; typeface = fontHeavy; setTextColor(fg) })
+                addView(TextView(context).apply { text = sub; textSize = 12.5f; typeface = fontBold; setTextColor(muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (n > 0) addView(TextView(context).apply {
+                text = if (n > 99) "99+" else n.toString()
+                textSize = 12f; typeface = fontHeavy; setTextColor(Color.WHITE); gravity = Gravity.CENTER; includeFontPadding = false
+                setPadding(dp(6), 0, dp(6), 0); minWidth = dp(20)
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20)).apply { marginStart = dp(8) })
+            contentDescription = if (n > 0) "$title, $n" else title
+            pressable(this, 20)
+            setOnClickListener { v -> v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); closeFmenu(); act() }
+        }
+        for (k in items) list.addView(when (k) {
+            "inbox" -> item(R.drawable.ic_bell, "Входящие", if (f > 0) "новых: $f" else "новых нет", f) {
+                if (listOpen) { feedTab = "new"; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() } else { feedTab = "new"; openList() }
+            }
+            "bcast" -> item(R.drawable.ic_megaphone, "Рассылка", if (bc?.done == false) "идёт" else "одно сообщение в выбранные чаты", 0) {
+                // the run's progress card lives over «Все чаты», so the list opens under the sheet
+                if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
+                broadcastDialog()
+            }
+            else -> item(R.drawable.ic_bot, "Автоответы", if (autoOn()) "включены" else "выключены", 0) { openSettings("auto") }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        d.setContentView(list)
+        d.setCanceledOnTouchOutside(true)
+        // where: over the capsule, centred on «Функции», kept 12dp inside the screen
+        val loc = IntArray(2).also { btn.getLocationOnScreen(it) }
+        val dockLoc = IntArray(2).also { dock.getLocationOnScreen(it) }
+        val screenW = window.decorView.width
+        val w = minOf(dp(300), screenW - dp(24))
+        list.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val h = list.measuredHeight
+        val cx = loc[0] + btn.width / 2
+        val left = (cx - w / 2).coerceIn(dp(12), maxOf(dp(12), screenW - w - dp(12)))
+        val top = dockLoc[1] - dp(10) - h
+        val blur = Build.VERSION.SDK_INT >= 31 && windowManager.isCrossWindowBlurEnabled
+        d.window?.apply {
+            setBackgroundDrawable(glass(26, if (blur) 0xF0 else 0xFA))
+            setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.TOP or Gravity.START)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            attributes = attributes.apply {
+                x = left; y = top
+                if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            }
+            if (blur && Build.VERSION.SDK_INT >= 31) setBackgroundBlurRadius(dp(24))
+        }
+        d.setOnDismissListener { if (fmenu === d) { fmenu = null; renderDock() } }
+        fmenu = d
+        d.show()
+        // it grows out of the button: scale and fade from a point under the menu, then the items rise one by one
+        d.window?.decorView?.let { v ->
+            v.pivotX = (cx - left).toFloat().coerceIn(0f, w.toFloat())
+            v.pivotY = (h + dp(40)).toFloat()
+            v.scaleX = 0.6f; v.scaleY = 0.6f; v.alpha = 0f
+            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.15f)).start()
+        }
+        for (i in 0 until list.childCount) list.getChildAt(i).apply {
+            alpha = 0f; translationY = dp(10).toFloat(); scaleX = 0.96f; scaleY = 0.96f
+            animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(30L * i).setDuration(340)
+                .setInterpolator(OvershootInterpolator(1.1f)).start()
+        }
+        renderDock()
+    }
+
+    /** Closes the «Функции» menu: it shrinks back towards the capsule and fades ([now]: at once, as the screen goes). */
+    private fun closeFmenu(now: Boolean = false) {
+        val d = fmenu ?: return
+        fmenu = null
+        val v = d.window?.decorView
+        if (now || v == null || !v.isAttachedToWindow) { try { d.dismiss() } catch (_: Exception) {} }
+        else v.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f).setDuration(160)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .withEndAction { try { d.dismiss() } catch (_: Exception) {} }.start()
+        if (!now) renderDock()
     }
 
     private fun unreadChats() = store.accounts.sumOf { a -> (chats[a.id] ?: emptyList()).count { it.unread > 0 } }
@@ -973,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
             setCompoundDrawablesRelativeWithIntrinsicBounds(ContextCompat.getDrawable(context, R.drawable.ic_search)?.mutate()?.apply { setTint(muted) }, null, null, null)
             compoundDrawablePadding = dp(8)
             background = GradientDrawable().apply {
-                cornerRadius = dp(R_MD).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
+                cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
                 setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
             }
             addTextChangedListener(object : android.text.TextWatcher {
@@ -998,11 +1256,11 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setPadding(dp(11), dp(11), dp(11), dp(11))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(R_MD).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
+                    cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
                     setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
                 }
                 setOnClickListener { broadcastDialog() }
-                pressable(this, R_MD)
+                pressable(this, R_PILL)
             }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         }
         listPanel.addView(listSearchRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1023,7 +1281,7 @@ class MainActivity : AppCompatActivity() {
             isHorizontalScrollBarEnabled = false
             addView(listChips)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), 0, dp(4), dp(12)) }
+        listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), 0, dp(4), dp(12 + DOCK_ROOM)) }
         // a hairline under the fixed chips while rows scroll under them, as over the sheets' sticky footer;
         // INVISIBLE (not GONE) keeps the rows from jumping by 1dp
         val chipsLine = View(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.line)); visibility = View.INVISIBLE }
@@ -2528,12 +2786,13 @@ class MainActivity : AppCompatActivity() {
         val muted = ContextCompat.getColor(this, R.color.muted)
         val frame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat(); setColor(ContextCompat.getColor(context, R.color.page))
+                // capsules, as the glass capsule at the bottom
+                cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.page))
                 setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        val pill = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(accent) } }
+        val pill = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(accent) } }
         frame.addView(pill, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
         val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         frame.addView(rowL, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2541,8 +2800,8 @@ class MainActivity : AppCompatActivity() {
         fun paint(animate: Boolean) {
             val cell = rowL.getChildAt(chosen) ?: return
             if (pill.layoutParams.width != cell.width) pill.layoutParams = pill.layoutParams.apply { width = cell.width }
-            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(220)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(380)
+                .setInterpolator(OvershootInterpolator(1.2f)).start()
             else pill.translationX = cell.left.toFloat()
             for (i in 0 until rowL.childCount) (rowL.getChildAt(i) as TextView).setTextColor(if (i == chosen) Color.WHITE else muted)
         }
@@ -2551,7 +2810,7 @@ class MainActivity : AppCompatActivity() {
                 text = v; textSize = 13f; typeface = fontHeavy; gravity = Gravity.CENTER
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(4), 0, dp(4), 0)
                 setOnClickListener { chosen = i; paint(true); onPick(i) }
-                pressable(this, 9)
+                pressable(this, R_PILL)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         rowL.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ -> if (r - l != oldR - oldL) rowL.post { paint(false) } }
@@ -2569,37 +2828,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun render() {
         if (isDestroyed) return
-        renderFeedTile()
         strip.removeAllViews()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
-        // Hivo family order: Входящие, Все чаты (fixed, left), Рассылка, Автоответы, then the accounts
-        if (store.accounts.isNotEmpty()) {
-            if (store.settings.showBcast) strip.addView(toolTile(R.drawable.ic_megaphone, "Рассылка") {
-                // the run's progress card lives over «Все чаты», so the list opens under the sheet
-                if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
-                broadcastDialog()
-            }.apply {
-                if (bc?.done == false) addView(View(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(accent)
-                        setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
-                    }
-                }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply {
-                    leftMargin = avatarRightPx() - dp(10); topMargin = dp(AVATAR_TOP - 1)
-                })
-            })
-            if (store.settings.showAuto) strip.addView(toolTile(R.drawable.ic_bot, "Автоответы") { openSettings("auto") }.apply {
-                // a dot while any autoreply works, as on the WA and Max module tile
-                if (store.night.enabled || store.ai.enabled || store.repeat.enabled) addView(View(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.honey))
-                        setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
-                    }
-                }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply {
-                    leftMargin = avatarRightPx() - dp(10); topMargin = dp(AVATAR_TOP - 1)
-                })
-            })
-        }
+        // Входящие, Все чаты, Рассылка and Автоответы live in the capsule at the bottom (renderDock); the strip has the accounts
         for (a in store.accounts) {
             // while "Все чаты" is open, its tile is the chosen one
             val active = a.id == store.active && !listOpen
@@ -2705,7 +2936,7 @@ class MainActivity : AppCompatActivity() {
         }
         // with no accounts the welcome screen has its own big button, and the feed has nothing to show
         if (store.accounts.isNotEmpty()) strip.addView(toolTile(R.drawable.ic_add, "Добавить") { editAccount(null) })
-        feedSlot.visibility = if (store.accounts.isEmpty()) View.GONE else View.VISIBLE
+        renderDock()
         shownUnread.clear()
         store.accounts.forEach { shownUnread[it.id] = counted(it) }
         shownTiles.clear()
@@ -2993,14 +3224,14 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
         c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
-        // the Hivo family buttons in the account bar; each can be hidden, as «Все чаты» and «Поиск» on the desktop
-        sheet.section("Панель аккаунтов")
+        // the items of the capsule's «Функции» menu; each can be hidden, as «Все чаты» and «Поиск» on the desktop
+        sheet.section("Меню «Функции»")
         val cb = sheet.card()
         fun barToggle(icon: Int, title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
             sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
-        barToggle(R.drawable.ic_bell, "Кнопка «Входящие»", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
-        barToggle(R.drawable.ic_megaphone, "Кнопка «Рассылка»", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
-        barToggle(R.drawable.ic_bot, "Кнопка «Автоответы»", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
+        barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
+        barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
+        barToggle(R.drawable.ic_bot, "Автоответы", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
         // «Спящий режим» right after «Общие»: the family order of settings sections
         sheet.section("Спящий режим")
         val c2 = sheet.card()
@@ -3704,6 +3935,14 @@ class MainActivity : AppCompatActivity() {
         val o = try { JSONObject(data ?: return) } catch (e: Exception) { return }
         // a sign of life for the watchdog (inject.js, every 10 s)
         if (o.optString("t") == "alive") { alive[id] = android.os.SystemClock.elapsedRealtime() to o.optBoolean("ui"); return }
+        if (o.optString("t") == "chatOpen") {
+            // a chat open in the page: its message field is at the bottom, where the capsule would cover it
+            val open = o.optBoolean("open")
+            if (open == (id in chatOpen)) return
+            if (open) chatOpen += id else chatOpen -= id
+            if (id == store.active) syncDock()
+            return
+        }
         if (o.optString("t") == "chats") {
             if (store.find(id) == null) return
             chatsSeen += id
@@ -3719,7 +3958,7 @@ class MainActivity : AppCompatActivity() {
             val before = unreadChats()
             chats[id] = rows
             refreshList()
-            if (unreadChats() != before) renderFeedTile()
+            if (unreadChats() != before) renderDock()
             return
         }
         if (o.optString("t") == "avatar") {
@@ -4132,6 +4371,10 @@ class MainActivity : AppCompatActivity() {
 
         // geometry of the bar tiles, dp
         private const val TILE_W = 62
+        /** the capsule: its height, its gap above the navigation bar and the room a list leaves for it */
+        private const val DOCK_H = 64
+        private const val DOCK_GAP = 10
+        private const val DOCK_ROOM = DOCK_H + DOCK_GAP + 8
         private const val UI_PREFS = "ui"
         private const val TIP_LONG_PRESS = "tipLongPress"
         private const val TILE_H = 66
