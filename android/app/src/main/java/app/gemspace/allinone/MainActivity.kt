@@ -1231,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
             setCompoundDrawablesRelativeWithIntrinsicBounds(ContextCompat.getDrawable(context, R.drawable.ic_search)?.mutate()?.apply { setTint(muted) }, null, null, null)
             compoundDrawablePadding = dp(8)
             background = GradientDrawable().apply {
-                cornerRadius = dp(R_MD).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
+                cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
                 setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
             }
             addTextChangedListener(object : android.text.TextWatcher {
@@ -1256,11 +1256,11 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setPadding(dp(11), dp(11), dp(11), dp(11))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(R_MD).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
+                    cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.card))
                     setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
                 }
                 setOnClickListener { broadcastDialog() }
-                pressable(this, R_MD)
+                pressable(this, R_PILL)
             }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         }
         listPanel.addView(listSearchRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2786,12 +2786,13 @@ class MainActivity : AppCompatActivity() {
         val muted = ContextCompat.getColor(this, R.color.muted)
         val frame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat(); setColor(ContextCompat.getColor(context, R.color.page))
+                // capsules, as the glass capsule at the bottom
+                cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.page))
                 setStroke(dp(1), ContextCompat.getColor(context, R.color.line))
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        val pill = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(accent) } }
+        val pill = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(accent) } }
         frame.addView(pill, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
         val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         frame.addView(rowL, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2799,8 +2800,8 @@ class MainActivity : AppCompatActivity() {
         fun paint(animate: Boolean) {
             val cell = rowL.getChildAt(chosen) ?: return
             if (pill.layoutParams.width != cell.width) pill.layoutParams = pill.layoutParams.apply { width = cell.width }
-            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(220)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(380)
+                .setInterpolator(OvershootInterpolator(1.2f)).start()
             else pill.translationX = cell.left.toFloat()
             for (i in 0 until rowL.childCount) (rowL.getChildAt(i) as TextView).setTextColor(if (i == chosen) Color.WHITE else muted)
         }
@@ -2809,7 +2810,7 @@ class MainActivity : AppCompatActivity() {
                 text = v; textSize = 13f; typeface = fontHeavy; gravity = Gravity.CENTER
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(4), 0, dp(4), 0)
                 setOnClickListener { chosen = i; paint(true); onPick(i) }
-                pressable(this, 9)
+                pressable(this, R_PILL)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         rowL.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ -> if (r - l != oldR - oldL) rowL.post { paint(false) } }
