@@ -130,6 +130,9 @@ class MainActivity : AppCompatActivity() {
     private val chatOpen = HashSet<String>()
     /** the «Функции» menu over the capsule, while it is open */
     private var fmenu: android.app.Dialog? = null
+    /** the fade under the capsule, and the frame that holds the pages and the capsule */
+    private var dockFade: View? = null
+    private var stageRef: FrameLayout? = null
     private var shownFeed = 0
     private var shownInbox = 0
     private var shownBcLive = false
@@ -787,8 +790,19 @@ class MainActivity : AppCompatActivity() {
         pages.addView(crashNote, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         buildList()
         // the pages and, floating over them, the glass capsule
-        val stage = FrameLayout(this)
+        // the stage reaches down to the screen's edge in the page colour; its padding keeps the pages above the
+        // navigation bar, so the list fades out softly over it instead of ending at a hard line
+        val stage = FrameLayout(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.page)) }
+        stageRef = stage
         stage.addView(pages, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // a soft fade under the capsule, as on the iPhone sites: what scrolls down dissolves into the page colour
+        dockFade = View(this).apply {
+            val page = ContextCompat.getColor(context, R.color.page)
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(page, (0xE6 shl 24) or (page and 0xFFFFFF), (0x80 shl 24) or (page and 0xFFFFFF), page and 0xFFFFFF))
+            visibility = View.INVISIBLE
+        }
+        stage.addView(dockFade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H + DOCK_GAP + 36), Gravity.BOTTOM))
         dock = buildDock()
         stage.addView(dock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H), Gravity.BOTTOM).apply {
             setMargins(dp(12), 0, dp(12), dp(DOCK_GAP))
@@ -797,13 +811,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         // the status bar takes the account bar's colour (not AppCompat's grey #757575), dark icons in the light theme
         paintBars(window, ContextCompat.getColor(this, R.color.bar))
+        // the navigation bar continues the page under the capsule, not the account bar's grey
+        if (night || Build.VERSION.SDK_INT >= 27) window.navigationBarColor = ContextCompat.getColor(this, R.color.page)
 
         // Android 15 draws edge to edge: keep the bar below the status bar and the page above the keyboard
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            // the capsule sits above the navigation bar or gesture strip (the padding), and hides with the keyboard
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            // the capsule sits above the navigation bar or gesture strip (the stage's padding), and hides with the keyboard
+            v.setPadding(bars.left, bars.top, bars.right, 0)
+            stageRef?.setPadding(0, 0, 0, maxOf(bars.bottom, ime.bottom))
             val kb = ime.bottom > bars.bottom
             if (kb != imeShown) { imeShown = kb; syncDock() }
             WindowInsetsCompat.CONSUMED
@@ -1064,6 +1081,11 @@ class MainActivity : AppCompatActivity() {
         if (away) closeFmenu()
         val off = (dp(DOCK_H + DOCK_GAP + 24)).toFloat()
         dock.animate().cancel()
+        dockFade?.let { f ->
+            f.animate().cancel()
+            if (away) f.animate().alpha(0f).setDuration(200).withEndAction { if (dockAway) f.visibility = View.INVISIBLE }.start()
+            else { if (f.visibility != View.VISIBLE) { f.visibility = View.VISIBLE; f.alpha = 0f }; f.animate().alpha(1f).setDuration(300).start() }
+        }
         if (away) {
             dock.animate().translationY(off).alpha(0f).setDuration(220)
                 .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
