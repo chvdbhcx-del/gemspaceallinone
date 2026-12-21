@@ -419,6 +419,24 @@
   }
   /** Нижняя панель — плавающая стеклянная капсула, как в Hivogram, Hivo WA и Hivo Max для iPhone:
    *  Чаты, Функции (Входящие, Рассылка, Автоответы), Настройки. */
+
+  // motion: подложка активной кнопки капсулы плавно переезжает (как в Hivogram и iOS 26)
+  var indWas = {};
+  function slideInd(box, key) {
+    if (!box) return;
+    var bs = Array.prototype.filter.call(box.children, function (x) { return x.tagName === 'BUTTON'; });
+    var i = -1;
+    bs.forEach(function (b, k) { if (b.classList.contains('open')) i = k; });
+    if (i < 0) bs.forEach(function (b, k) { if (i < 0 && b.classList.contains('on')) i = k; });
+    var ind = box.querySelector('.tb-ind');
+    if (!ind) { ind = document.createElement('span'); ind.className = 'tb-ind'; ind.setAttribute('aria-hidden', 'true'); box.insertBefore(ind, box.firstChild); }
+    ind.style.width = 'calc((100% - 8px) / ' + bs.length + ')';
+    var from = indWas[key];
+    if (from === undefined || from < 0 || i < 0) { ind.style.transition = 'none'; ind.style.setProperty('--i', i < 0 ? from || 0 : i); ind.offsetWidth; ind.style.transition = ''; }
+    else { ind.style.transition = 'none'; ind.style.setProperty('--i', from); ind.offsetWidth; ind.style.transition = ''; ind.style.setProperty('--i', i); }
+    ind.classList.toggle('off', i < 0);
+    indWas[key] = i;
+  }
   function renderDock(t, fn) {
     var d = $('dock'), fon = S.active === 'chats' && tab === 'feed', busy = (bc && !bc.done) || autoOn();
     var cnt = function (n) { return n ? '<span class="badge">' + (n > 999 ? '999+' : n) + '</span>' : ''; };
@@ -427,6 +445,7 @@
       '<button data-act="feats" class="' + (fon ? 'on' : '') + '"><span class="di">' + ico('grid') + (fn ? cnt(fn) : busy ? '<span class="badge dot honey"></span>' : '') + '</span>Функции</button>' +
       '<button data-act="settings"><span class="di">' + ico('gear') + '</span>Настройки</button>';
     d.hidden = !S.accounts.length;
+    slideInd(d, 'dock');
   }
   // «Функции»: стеклянное меню выплывает над кнопкой капсулы (как в Hivo WA и Hivo Max для iPhone)
   var fmenu = null;
@@ -448,13 +467,13 @@
     var w = m.offsetWidth, left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2));
     m.style.left = left + 'px';
     m.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
-    fmenu = m; btn.classList.add('open');
+    fmenu = m; btn.classList.add('open'); slideInd($('dock'), 'dock');
     m.addEventListener('click', function (e) { var b = e.target.closest('[data-i]'); if (b) { tap(); closeFmenu(); items[+b.dataset.i][4](); } });
   }
   function closeFmenu() {
     if (!fmenu) return;
     var m = fmenu; fmenu = null;
-    var b = $('dock').querySelector('[data-act="feats"]'); if (b) b.classList.remove('open');
+    var b = $('dock').querySelector('[data-act="feats"]'); if (b) b.classList.remove('open'); slideInd($('dock'), 'dock');
     m.classList.add('out'); setTimeout(function () { m.remove(); }, 160);
   }
   document.addEventListener('click', function (e) {
