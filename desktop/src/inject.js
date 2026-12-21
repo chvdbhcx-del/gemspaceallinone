@@ -7,6 +7,18 @@
   window.__gemspace = true;
   if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
+  // Switching accounts (lib.rs switch_to): the page comes from the side of its account on the rail, 1 = it is
+  // lower than the one before (from below), -1 = higher; the family `slide` preset (48 px, 300 ms, ease-slide).
+  window.__hvEnter = function (dir) {
+    try {
+      if (!document.body || !document.body.animate) return;
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      document.body.animate(
+        [{ opacity: 0, transform: 'translateY(' + (dir < 0 ? -48 : 48) + 'px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 300, easing: 'cubic-bezier(.25, 1, .5, 1)' });
+    } catch (e) {}
+  };
+
   function invoke(cmd, args) {
     try {
       var t = window.__TAURI_INTERNALS__;

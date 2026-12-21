@@ -1477,6 +1477,7 @@ fn sleep(app: &AppHandle, id: &str) {
 
 fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
     let st = app.state::<AppState>();
+    let dir: i32;
     {
         let store = st.store.lock().unwrap();
         if !store.accounts.iter().any(|a| a.id == id) {
@@ -1493,6 +1494,14 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
         if live.opening.as_deref() != Some(id) || !store.accounts.iter().any(|a| a.id == id) {
             return Ok(());
         }
+        let at = |x: Option<&str>| x.and_then(|x| store.accounts.iter().position(|a| a.id == x));
+        // where the new account is on the rail relative to the one before: its page comes from that side
+        dir = match (at(store.active.as_deref()), at(Some(id))) {
+            (Some(a), Some(b)) if b > a => 1,
+            (Some(a), Some(b)) if b < a => -1,
+            (Some(_), Some(_)) => 0,
+            _ => 2, // nothing was open before: no animation
+        };
         store.active = Some(id.to_string());
         live.attention.remove(id);
     }
@@ -1503,6 +1512,10 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
     layout(app);
     if let Some(wv) = app.get_webview(&label_of(id)) {
         let _ = wv.set_focus();
+        if dir != 0 && dir != 2 {
+            // inject.js: the family `slide` preset, vertical, like the rail plate moving
+            let _ = wv.eval(format!("window.__hvEnter && window.__hvEnter({dir})"));
+        }
     }
     save(app);
     publish(app);

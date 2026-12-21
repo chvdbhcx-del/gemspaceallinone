@@ -3115,11 +3115,19 @@ class MainActivity : AppCompatActivity() {
         for ((id, wv) in views) {
             if (id == store.active) {
                 if (shownPage != id || wv.visibility != View.VISIBLE) {
-                    // the newly opened account fades in over the previous one
+                    // the newly opened account slides in over the previous one from the side of its account on the
+                    // strip (the family `slide` preset: 48 dp, 300 ms, ease-slide) and fades in
+                    val ids = store.accounts.map { it.id }
+                    val from = ids.indexOf(shownPage)
+                    val to = ids.indexOf(id)
+                    val dir = if (from < 0 || to < 0 || from == to) 0 else if (to > from) 1 else -1
+                    wv.animate().cancel()
                     wv.alpha = 0f
+                    wv.translationX = dir * dp(48).toFloat()
                     wv.visibility = View.VISIBLE
                     wv.bringToFront()
-                    wv.animate().alpha(1f).setDuration(180).withEndAction {
+                    wv.animate().alpha(1f).translationX(0f).setDuration(if (dir == 0) 180L else 300L)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.25f, 1f, 0.5f, 1f)).withEndAction {
                         for ((other, v) in views) if (other != store.active) v.visibility = View.GONE
                     }.start()
                 }

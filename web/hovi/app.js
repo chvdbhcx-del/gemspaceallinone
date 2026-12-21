@@ -207,6 +207,7 @@
   function show(id) {
     document.body.classList.toggle('in-chat', !!(live[id] && live[id].chatOpen));
     if (id === 'home' && S.layout !== 'list') id = 'chats';
+    var before = S.active;
     S.active = id;
     save();
     var list = id === 'chats', home = id === 'home';
@@ -221,7 +222,16 @@
       var f = wake(id);
       live[id].used = Date.now();
       live[id].patrol = false;
+      var wasOn = f.classList.contains('on');
       Array.prototype.forEach.call(pages.children, function (x) { x.classList.toggle('on', x === f); });
+      // another account: its page slides in from the side of its account on the strip (the family `slide`
+      // preset: 48 px, 300 ms, ease-slide); from the list or home it only fades in (style.css)
+      var ix = function (x) { return S.accounts.findIndex(function (a) { return a.id === x; }); };
+      var from = ix(before), to = ix(id);
+      if (!wasOn && from >= 0 && to >= 0 && from !== to && f.animate && !reduceMotion()) {
+        f.animate([{ opacity: 0, transform: 'translateX(' + (to > from ? 48 : -48) + 'px)' }, { opacity: 1, transform: 'none' }],
+          { duration: 300, easing: 'cubic-bezier(.25, 1, .5, 1)' });
+      }
       var a = acc(id);
       if (a && a.attention) { a.attention = false; save(); }
     } else {
