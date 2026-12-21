@@ -846,7 +846,8 @@ function renderFeedNow() {
 
 function moveIndicator() {
   const ind = $('#indicator');
-  const active = $('#inbox.active, #feed.active, #find.active, #tiles .tile.active');
+  // a page open over everything (Рассылка, Автоответы, the settings) is the current section, before the list under it
+  const active = $('#bcast.active, #autoreply.active, #gear.active') || $('#inbox.active, #feed.active, #find.active, #tiles .tile.active');
   // hidden also by a style (the search button in a short window)
   if (!active || active.hidden || !active.getClientRects().length) { ind.style.opacity = '0'; return; }
   const rail = $('#rail').getBoundingClientRect();
@@ -854,8 +855,20 @@ function moveIndicator() {
   // a tile scrolled out of the account list gets no bar
   const list = $('#tiles').getBoundingClientRect();
   const mid = r.top + r.height / 2;
-  if (active.id !== 'feed' && active.id !== 'inbox' && active.id !== 'find' && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
-  ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
+  if (active.closest('#tiles') && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
+  // classic view: the indicator is the pill under the current tile and slides from tile to tile (Hivo family rail);
+  // grid / list views: the honey bar beside it
+  const pill = !document.body.dataset.view || !['grid', 'list'].includes(document.body.dataset.view);
+  const first = ind.style.opacity !== '1';
+  if (first) ind.style.transition = 'none'; // appearing: in place, only the fade
+  if (pill) {
+    ind.style.width = r.width + 'px'; ind.style.height = r.height + 'px';
+    ind.style.transform = `translate(${r.left - rail.left}px, ${r.top - rail.top + $('#rail').scrollTop}px)`;
+  } else {
+    ind.style.width = ''; ind.style.height = '';
+    ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
+  }
+  if (first) { void ind.offsetWidth; ind.style.transition = ''; }
   ind.style.opacity = '1';
 }
 
@@ -1302,10 +1315,17 @@ async function openOverlay(kind, a) {
   // the rail and the panel stay visible under the sheet but leave the Tab order
   // the settings open beside the rail, as in Hivo WA, Hivo Max and Hivogram: the rail stays usable and a click there closes them
   const setMode = kind === 'settings';
-  $('#rail').inert = !setMode; $('#panel').inert = true;
+  // Рассылка too opens beside the rail, like a section of it: its pill shows there and the next section is one click away
+  const beside = setMode || kind === 'broadcast';
+  $('#rail').inert = !beside; $('#panel').inert = true;
   $('#overlay').classList.toggle('settings-mode', setMode);
-  $('#overlay').style.setProperty('--ov-left', setMode ? $('#rail').getBoundingClientRect().width + 'px' : '0px');
-  $('#gear').classList.toggle('active', setMode);
+  $('#overlay').style.setProperty('--ov-left', beside ? $('#rail').getBoundingClientRect().width + 'px' : '0px');
+  $('#gear').classList.toggle('active', setMode && !autoFromRail);
+  $('#autoreply').classList.toggle('active', setMode && autoFromRail);
+  $('#bcast').classList.toggle('active', kind === 'broadcast');
+  // Рассылка comes in like «Все чаты» (motion.css «slide»); the settings beside the rail keep their side slide
+  $('#overlay').classList.toggle('section-mode', kind === 'broadcast');
+  moveIndicator();
   $('#ov-title').classList.toggle('hv-titled', setMode);
   $('#overlay').classList.toggle('welcome-mode', kind === 'welcome');
   const dlg = HV_DIALOG_KINDS.has(kind);
@@ -2060,7 +2080,10 @@ async function closeOverlay(restore = true) {
   ov.classList.remove('closing');
   if (overlayKind || overlayOpening) return; // another sheet opened while this one faded out
   ov.hidden = true;
-  ov.classList.remove('settings-mode'); $('#gear').classList.remove('active'); $('#ov-title').classList.remove('hv-titled');
+  ov.classList.remove('settings-mode', 'section-mode'); $('#gear').classList.remove('active'); $('#ov-title').classList.remove('hv-titled');
+  $('#autoreply').classList.remove('active'); $('#bcast').classList.remove('active');
+  autoFromRail = false;
+  moveIndicator();
   $('#rail').inert = qsOpen; $('#panel').inert = qsOpen;
   const back = overlayOpener; overlayOpener = null;
   if (back && back.isConnected && !back.closest('[hidden]')) back.focus({ preventScroll: true });
@@ -2075,9 +2098,16 @@ async function dismissOverlay() {
 }
 $('#ov-close').onclick = () => dismissOverlay();
 $('#add').onclick = () => openOverlay('add');
-$('#gear').onclick = () => (overlayKind === 'settings' ? dismissOverlay() : openOverlay('settings'));
+$('#gear').onclick = () => {
+  if (overlayKind === 'settings' && autoFromRail) { autoFromRail = false; $('#autoreply').classList.remove('active'); $('#gear').classList.add('active'); moveIndicator(); return; }
+  autoFromRail = false;
+  return overlayKind === 'settings' ? dismissOverlay() : openOverlay('settings');
+};
 // a click on the rail while the settings are open (they sit beside it) closes them first, keeping what was changed
-$('#rail').addEventListener('click', (e) => { if (overlayKind === 'settings' && !e.target.closest('#gear, #autoreply')) dismissOverlay(); }, true);
+$('#rail').addEventListener('click', (e) => {
+  if (overlayKind === 'settings' && !e.target.closest('#gear, #autoreply, #bcast')) dismissOverlay();
+  else if (overlayKind === 'broadcast' && !e.target.closest('#bcast, #gear, #autoreply, #add')) dismissOverlay();
+}, true);
 $('#bcast').onclick = () => openOverlay('broadcast');
 $('#upd').onclick = () => openOverlay('update');
 // «Все чаты» and «Входящие» are the two tabs of one column: a tile opens it on its tab, or closes it when that tab is open
@@ -2091,8 +2121,12 @@ function openFeedTab(t) {
 $('#feed').onclick = () => openFeedTab('all');
 $('#inbox').onclick = () => openFeedTab('new');
 // «Автоответы»: the settings, on their «Автоответы» section (the same as clicking it in the section list)
+// the settings opened from «Автоответы»: the rail's pill stands on «Автоответы», not on the gear
+let autoFromRail = false;
 $('#autoreply').onclick = async () => {
+  autoFromRail = true;
   if (overlayKind !== 'settings') await openOverlay('settings');
+  else { $('#gear').classList.remove('active'); $('#autoreply').classList.add('active'); moveIndicator(); }
   if (overlayKind !== 'settings') return;
   const b = [...document.querySelectorAll('#set-nav button')].find((x) => x.textContent.trim() === 'Автоответы');
   if (b) b.click(); else { const l = $('#set-auto'); if (l) l.scrollIntoView({ block: 'start' }); }
