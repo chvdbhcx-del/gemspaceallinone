@@ -987,3 +987,7 @@ body:not([data-view="grid"]):not([data-view="list"]) #gear::after { position: st
 body:not([data-view="grid"]):not([data-view="list"]) #gear:hover { background: color-mix(in srgb, var(--fg) 6%, var(--rail)); }
 body:not([data-view="grid"]):not([data-view="list"]) #gear.active { background: color-mix(in srgb, var(--fg) 9%, var(--rail)); color: var(--fg); }
 body:not([data-view="grid"]):not([data-view="list"]) #gear.active::after { color: var(--fg); font-weight: 700; }
+/* «Кнопки на полосе»: a line on top of the card, «Открыть» beside a hidden button's switch */
+.set-note { margin: 0; padding: 12px 0 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.rail-row .rail-open { margin-right: 6px; color: var(--accent); }
+.rail-row .rail-open[hidden] { display: none; }

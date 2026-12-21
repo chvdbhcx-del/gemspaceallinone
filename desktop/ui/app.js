@@ -346,11 +346,10 @@ function renderRail(prev) {
   if ([...was.keys()].some((t) => Math.abs(was.get(t).top - t.getBoundingClientRect().top) > 1)) glide(was);
   // with no accounts the welcome screen has its own big button, and the feed has nothing to show
   const none = !state.accounts.length;
-  // «Все чаты» can be turned off in the settings; an open column closes with it
-  const noFeed = state.settings && state.settings.show_feed === false;
-  if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; const noTools = state.settings && state.settings.tools_on_rail === false;
-  $('#bcast').hidden = none || noTools; $('#autoreply').hidden = none || noTools; $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line $('#add').hidden = none;
+  // «Кнопки на полосе»: each button can be hidden (right click, or Настройки → Кнопки на полосе)
+  const off = (k) => !!state.settings && state.settings[k] === false;
+  $('#feed').hidden = none || off('rail_feed'); $('#inbox').hidden = none || off('rail_inbox');
+  $('#bcast').hidden = none || off('rail_bcast'); $('#autoreply').hidden = none || off('rail_autoreply'); $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -1510,6 +1509,10 @@ async function openOverlay(kind, a) {
     $('#ov-title').textContent = '';
     const row = (ic, id, on, title, text) => `<label class="set-row"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span>
       <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span class="switch"></span></label>`;
+    // a button of «Кнопки на полосе»: its switch, and «Открыть» while it is hidden (`for`: a click on the row is
+    // the switch's, not that of the first button in the label)
+    const railRow = (ic, k, title, text, open) => `<label class="set-row rail-row" for="s-${k}"><span class="af-ic">${icon(ic)}</span><span class="af-txt"><b>${title}</b><small>${nb(text)}</small></span>
+      <button type="button" class="link-btn rail-open" data-open="${open}"${s[k] !== false ? ' hidden' : ''}>Открыть</button><input type="checkbox" id="s-${k}" data-rail="${k}" ${s[k] !== false ? 'checked' : ''}><span class="switch"></span></label>`;
     const key = (k, text) => `<div class="key-row"><span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('<i>+</i>')}</span><span>${text}</span></div>`;
     body.innerHTML = `<div class="acc-form settings-form">
       <div class="af-hero">
@@ -1522,15 +1525,20 @@ async function openOverlay(kind, a) {
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
-        ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопки «Входящие» и «Все чаты»', 'Сверху панели аккаунтов: новые сообщения и чаты всех аккаунтов одним списком')}
-        ${row(MEGA_PATH, 's-tools', s.tools_on_rail !== false, 'Кнопки «Рассылка» и «Автоответы»', 'Сверху панели аккаунтов. Без них «Автоответы» здесь, в настройках, а «Рассылка» в «Все чаты» и по кнопке ниже')}
-        <div class="set-row" id="s-bc-row"${s.tools_on_rail !== false ? ' hidden' : ''}><span class="af-ic">${icon(MEGA_PATH)}</span><span class="af-txt"><b>Рассылка</b><small>По базе всех аккаунтов</small></span><button type="button" class="link-btn" id="s-open-bc">Открыть</button></div>
-        ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Кнопка поиска на полосе', 'Под кнопками сверху панели. Без неё поиск аккаунтов открывается по Ctrl+K')}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
           <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
+      </div>
+      <div class="set-label" id="set-rail">Кнопки на полосе</div>
+      <div class="af-card set-card">
+        <p class="set-note">Что показывать сверху панели аккаунтов. Скрытое открывается здесь, кнопкой «Открыть». Скрыть можно и правым кликом по кнопке.</p>
+        ${railRow(BELL_PATH, 'rail_inbox', 'Входящие', 'Новые сообщения всех аккаунтов', 'inbox')}
+        ${railRow(CHATS_PATH, 'rail_feed', 'Все чаты', 'Чаты всех аккаунтов одним списком', 'feed')}
+        ${railRow(MEGA_PATH, 'rail_bcast', 'Рассылка', 'Рассылка по базе', 'bcast')}
+        ${railRow(ROBOT_PATH, 'rail_autoreply', 'Автоответы', 'В нерабочее время и ответы ИИ', 'autoreply')}
+        ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Поиск', 'Без кнопки поиск аккаунтов открывается по Ctrl+K')}
       </div>
       <div class="set-label">Спящий режим</div>
       <div class="af-card set-card">
@@ -1764,8 +1772,15 @@ async function openOverlay(kind, a) {
       sm.textContent = list ? 'В виде «Список» поиск всегда над аккаунтами' : sm.dataset.on;
     };
     syncFind();
-    $('#s-tools').addEventListener('change', () => { $('#s-bc-row').hidden = $('#s-tools').checked; });
-    $('#s-open-bc').onclick = async () => { if (await save()) openOverlay('broadcast'); };
+    for (const c of body.querySelectorAll('[data-rail]')) c.addEventListener('change', () => { c.parentElement.querySelector('.rail-open').hidden = c.checked; });
+    for (const b of body.querySelectorAll('.rail-open')) b.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (b.dataset.open === 'autoreply') { $('#autoreply').onclick(); return; } // its own section, on this sheet
+      if (!(await save())) return;
+      if (b.dataset.open === 'bcast') { openOverlay('broadcast'); return; }
+      await dismissOverlay();
+      openFeedTab(b.dataset.open === 'inbox' ? 'new' : 'all');
+    });
     // «Как часто проверять»: the preset's values, or the user's own under «Свои», and what they cost
     const paceOwn = () => {
       const n = (id, lo, hi, d) => Math.max(lo, Math.min(hi, parseInt($(id).value, 10) || d));
@@ -1853,14 +1868,13 @@ async function openOverlay(kind, a) {
       close_to_tray: $('#s-tray').checked,
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
-      show_feed: $('#s-feed').checked,
       find_on_rail: $('#s-find').checked,
-      tools_on_rail: $('#s-tools').checked,
+      ...Object.fromEntries([...body.querySelectorAll('[data-rail]')].map((c) => [c.dataset.rail, c.checked])),
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'find_on_rail', 'tools_on_rail']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : k === 'find_on_rail' ? state.settings[k] === true : k === 'tools_on_rail' ? state.settings[k] !== false : state.settings[k]));
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'find_on_rail' ? state.settings[k] === true : k.startsWith('rail_') ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
       paintSort();
@@ -1975,7 +1989,8 @@ async function openOverlay(kind, a) {
       sec.className = 'set-sec';
       l.before(sec);
       // «Автоответы» carries the family's robot, not the icon of its first row
-      const ic = l.id === 'set-auto' ? document.createRange().createContextualFragment(icon(ROBOT_PATH)).firstElementChild : card && card.querySelector('.af-ic svg');
+      const own = { 'set-auto': ROBOT_PATH, 'set-rail': VIEW_PATH }[l.id]; // «Кнопки на полосе»: the rail's own icon, not the bell of its first row
+      const ic = own ? document.createRange().createContextualFragment(icon(own)).firstElementChild : card && card.querySelector('.af-ic svg');
       if (ic) l.prepend(ic.cloneNode(true));
       sec.append(l);
       if (card) sec.append(card);
@@ -2098,10 +2113,9 @@ const toolMenu = (key, el, text) => async (e) => {
   ] });
   await toolMenuRef.popup();
 };
-$('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты» (вернуть: Настройки → Окно)');
-$('#bcast').oncontextmenu = toolMenu('tools_on_rail', $('#bcast'), 'Скрыть «Рассылку» и «Автоответы» (вернуть: Настройки → Общие)');
-$('#autoreply').oncontextmenu = toolMenu('tools_on_rail', $('#autoreply'), 'Скрыть «Рассылку» и «Автоответы» (вернуть: Настройки → Общие)');
-$('#find').oncontextmenu = toolMenu('find_on_rail', $('#find'), 'Скрыть кнопку поиска (вернуть: Настройки → Окно)');
+for (const [id, key, name] of [['inbox', 'rail_inbox', 'Входящие'], ['feed', 'rail_feed', 'Все чаты'], ['bcast', 'rail_bcast', 'Рассылка'], ['autoreply', 'rail_autoreply', 'Автоответы'], ['find', 'find_on_rail', 'Поиск']]) {
+  $('#' + id).oncontextmenu = toolMenu(key, $('#' + id), `Скрыть «${name}» (вернуть: Настройки → Кнопки на полосе)`);
+}
 $('#p-close').onclick = () => setPanel(false);
 // the search waits for a pause in typing: every letter would go through some thousands of chats
 let pqTimer = 0;

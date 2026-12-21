@@ -113,6 +113,12 @@ pub struct Settings {
     /// the «Рассылка» and «Автоответы» buttons on top of the rail. Off: «Рассылка» opens from «Все чаты» and the
     /// settings, «Автоответы» from the settings (their section)
     pub tools_on_rail: bool,
+    /// «Кнопки на полосе» (since 21.12.2026, one switch per button; `show_feed` and `tools_on_rail` set
+    /// to false by an older version move here in `clamp`): «Входящие», «Все чаты», «Рассылка», «Автоответы»
+    pub rail_inbox: bool,
+    pub rail_feed: bool,
+    pub rail_bcast: bool,
+    pub rail_autoreply: bool,
     /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
     pub grid_width: u32,
     /// «Сортировка чатов» of «Все чаты», as in Hivogram and Hivo WA: off = by the time of the last message
@@ -217,6 +223,13 @@ impl Settings {
 
     /// Keeps the broadcast limits sane whatever the rail or a backup file says.
     pub fn clamp(&mut self) {
+        // the two-button switches of older versions become the switches of their buttons
+        if !self.show_feed {
+            (self.rail_inbox, self.rail_feed, self.show_feed) = (false, false, true);
+        }
+        if !self.tools_on_rail {
+            (self.rail_bcast, self.rail_autoreply, self.tools_on_rail) = (false, false, true);
+        }
         self.max_awake = self.max_awake.clamp(1, 60);
         self.ui_scale = self.ui_scale.clamp(80, 150);
         self.bc_limit = self.bc_limit.clamp(1, BC_LIMIT_MAX);
@@ -258,6 +271,10 @@ impl Default for Settings {
             show_feed: true,
             find_on_rail: false,
             tools_on_rail: true,
+            rail_inbox: true,
+            rail_feed: true,
+            rail_bcast: true,
+            rail_autoreply: true,
             grid_width: GRID_WIDTH.0,
             chat_sort: ChatSort::default(),
         }
@@ -1111,6 +1128,14 @@ mod tests {
         assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
         assert!(!old.find_on_rail);
         assert!(old.tools_on_rail, "«Рассылка» and «Автоответы» stay on the rail for settings saved before the switch");
+        assert!(old.rail_inbox && old.rail_feed && old.rail_bcast && old.rail_autoreply);
+        let mut was: Settings = serde_json::from_str(r#"{"show_feed":false,"tools_on_rail":false}"#).unwrap();
+        was.clamp();
+        assert_eq!((was.rail_inbox, was.rail_feed, was.rail_bcast, was.rail_autoreply), (false, false, false, false));
+        assert!(was.show_feed && was.tools_on_rail, "the old switches are moved once, not kept");
+        let mut feed: Settings = serde_json::from_str(r#"{"tools_on_rail":false}"#).unwrap();
+        feed.clamp();
+        assert_eq!((feed.rail_inbox, feed.rail_feed, feed.rail_bcast, feed.rail_autoreply), (true, true, false, false));
         let was: Settings = serde_json::from_str(r#"{"show_find":true}"#).unwrap();
         assert!(!was.find_on_rail, "the old search button setting does not bring the button back");
         assert_eq!(old.grid_width, 76);
