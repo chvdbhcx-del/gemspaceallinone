@@ -133,6 +133,13 @@ class MainActivity : AppCompatActivity() {
     /** the fade under the capsule, and the frame that holds the pages and the capsule */
     private var dockFade: View? = null
     private var stageRef: FrameLayout? = null
+    /** the capsule's own window and its live glass: a small blurred copy of the page under it */
+    private var dockPopup: android.widget.PopupWindow? = null
+    private var dockPic: androidx.core.graphics.drawable.RoundedBitmapDrawable? = null
+    private var dockShot: android.graphics.Bitmap? = null
+    private var dockCapturing = false
+    private var dockCapturePosted = false
+    private var dockCapturedAt = 0L
     private var shownFeed = 0
     private var shownInbox = 0
     private var shownBcLive = false
@@ -534,6 +541,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         closeFmenu(now = true)
+        try { dockPopup?.dismiss() } catch (_: Exception) {}
+        dockPopup = null
         bcHandler.removeCallbacksAndMessages(null)
         aiPool.shutdownNow()
         // answer what the pages still wait for while they exist
@@ -795,20 +804,36 @@ class MainActivity : AppCompatActivity() {
         val stage = FrameLayout(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.page)) }
         stageRef = stage
         stage.addView(pages, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // a soft fade under the capsule, as on the iPhone sites: what scrolls down dissolves into the page colour
+        // the page melts into the navigation bar under the capsule (as Hivogram), and the capsule above it stays clear glass
         dockFade = View(this).apply {
             val page = ContextCompat.getColor(context, R.color.page)
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(page, (0xE6 shl 24) or (page and 0xFFFFFF), (0x80 shl 24) or (page and 0xFFFFFF), page and 0xFFFFFF))
             visibility = View.INVISIBLE
         }
-        stage.addView(dockFade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H + DOCK_GAP + 36), Gravity.BOTTOM))
+        stage.addView(dockFade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_GAP + 30), Gravity.BOTTOM))
         dock = buildDock()
-        stage.addView(dock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H), Gravity.BOTTOM).apply {
-            setMargins(dp(12), 0, dp(12), dp(DOCK_GAP))
+        // the capsule floats in its own little window over the page (a popup), so a copy of the page's window shows
+        // what lies under it without the capsule itself: that copy, blurred, is its live glass (captureDock)
+        dockPopup?.dismiss()
+        val host = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        host.addView(dock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H), Gravity.BOTTOM).apply {
+            setMargins(dp(12), dp(DOCK_ROOM_TOP), dp(12), dp(DOCK_ROOM_BOTTOM))
         })
+        dockPopup = android.widget.PopupWindow(host, ViewGroup.LayoutParams.MATCH_PARENT, dp(DOCK_H + DOCK_ROOM_TOP + DOCK_ROOM_BOTTOM), false).apply {
+            isTouchable = true
+            isOutsideTouchable = false
+            inputMethodMode = android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED
+            setBackgroundDrawable(null)
+            animationStyle = 0
+            elevation = 0f
+        }
+        dockPic = null
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        root.post { placeDockPopup() }
+        // every frame the page or the list draws, the glass follows (at most ~16 times a second)
+        root.viewTreeObserver.addOnDrawListener { scheduleDockCapture() }
         // the status bar takes the account bar's colour (not AppCompat's grey #757575), dark icons in the light theme
         paintBars(window, ContextCompat.getColor(this, R.color.bar))
         // the navigation bar continues the page under the capsule, not the account bar's grey
@@ -821,6 +846,7 @@ class MainActivity : AppCompatActivity() {
             // the capsule sits above the navigation bar or gesture strip (the stage's padding), and hides with the keyboard
             v.setPadding(bars.left, bars.top, bars.right, 0)
             stageRef?.setPadding(0, 0, 0, maxOf(bars.bottom, ime.bottom))
+            v.post { placeDockPopup() }
             val kb = ime.bottom > bars.bottom
             if (kb != imeShown) { imeShown = kb; syncDock() }
             WindowInsetsCompat.CONSUMED
@@ -1079,6 +1105,8 @@ class MainActivity : AppCompatActivity() {
         if (away == dockAway && !first) return
         dockAway = away
         if (away) closeFmenu()
+        // a capsule that went away takes no touches (its window stays)
+        dockPopup?.let { pw -> if (pw.isShowing && pw.isTouchable == away) { pw.isTouchable = !away; pw.update() } }
         val off = (dp(DOCK_H + DOCK_GAP + 24)).toFloat()
         dock.animate().cancel()
         dockFade?.let { f ->
@@ -1096,6 +1124,85 @@ class MainActivity : AppCompatActivity() {
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
         }
     }
+
+    /** Shows the capsule's window at the bottom of the stage, DOCK_GAP above the navigation bar or keyboard, and
+     *  corrects its place once laid out (popups and insets differ between Android versions). */
+    private fun placeDockPopup() {
+        val pw = dockPopup ?: return
+        val stage = stageRef ?: return
+        if (isFinishing || !stage.isAttachedToWindow || stage.windowToken == null || stage.height == 0) return
+        val loc = IntArray(2).also { stage.getLocationOnScreen(it) }
+        val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(window.decorView.height)
+        // where the window's bottom edge must be, on the screen
+        val wantBottom = loc[1] + stage.height - stage.paddingBottom - dp(DOCK_GAP) + dp(DOCK_ROOM_BOTTOM)
+        val guess = (screenH - wantBottom).coerceAtLeast(0)
+        try {
+            if (!pw.isShowing) {
+                pw.width = stage.width
+                pw.showAtLocation(stage, Gravity.BOTTOM or Gravity.START, loc[0], guess)
+                pw.isTouchable = !dockAway; pw.update()
+            }
+            pw.contentView.post {
+                if (!pw.isShowing) return@post
+                val at = IntArray(2).also { pw.contentView.getLocationOnScreen(it) }
+                val off = at[1] + pw.contentView.height - wantBottom
+                val y = (pw.contentView.rootView.layoutParams as? android.view.WindowManager.LayoutParams)?.y ?: guess
+                if (off != 0 || pw.width != stage.width) pw.update(loc[0], y + off, stage.width, pw.height)
+                captureDock()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun scheduleDockCapture() {
+        if (dockCapturePosted || dockPopup?.isShowing != true || dockAway) return
+        dockCapturePosted = true
+        val wait = (60L - (android.os.SystemClock.uptimeMillis() - dockCapturedAt)).coerceAtLeast(0L)
+        bcHandler.postDelayed({ dockCapturePosted = false; captureDock() }, wait)
+    }
+
+    /** The capsule's live glass: PixelCopy of the page's window under the capsule into a small bitmap (the capsule is
+     *  in its own window, so it is not in the copy), blurred, saturated, under the family glass tint. */
+    private fun captureDock() {
+        if (dockCapturing || isFinishing || !::dock.isInitialized || !dock.isAttachedToWindow || dock.width == 0) return
+        val origin = IntArray(2).also { window.decorView.getLocationOnScreen(it) }
+        val at = IntArray(2).also { dock.getLocationOnScreen(it) }
+        val src = android.graphics.Rect(at[0] - origin[0], at[1] - origin[1], at[0] - origin[0] + dock.width, at[1] - origin[1] + dock.height)
+        if (!src.intersect(0, 0, window.decorView.width, window.decorView.height) || src.isEmpty) return
+        val sw = maxOf(1, src.width() / GLASS_SHRINK); val sh = maxOf(1, src.height() / GLASS_SHRINK)
+        val shot = dockShot?.takeIf { it.width == sw && it.height == sh }
+            ?: android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.ARGB_8888).also { dockShot = it }
+        dockCapturing = true
+        dockCapturedAt = android.os.SystemClock.uptimeMillis()
+        try {
+            android.view.PixelCopy.request(window, src, shot, { result ->
+                dockCapturing = false
+                if (result != android.view.PixelCopy.SUCCESS || isFinishing) return@request
+                val px = IntArray(sw * sh)
+                shot.getPixels(px, 0, sw, 0, 0, sw, sh)
+                repeat(3) { boxBlur(px, sw, sh, GLASS_BLUR) }
+                val pic = dockPic
+                if (pic != null && pic.bitmap?.width == sw && pic.bitmap?.height == sh) {
+                    pic.bitmap?.setPixels(px, 0, sw, 0, 0, sw, sh)
+                    pic.invalidateSelf()
+                } else {
+                    val soft = android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.ARGB_8888)
+                    soft.setPixels(px, 0, sw, 0, 0, sw, sh)
+                    val d = glassPicture(soft, DOCK_H / 2)
+                    dockPic = d
+                    dock.background = android.graphics.drawable.LayerDrawable(arrayOf(d, glass(DOCK_H / 2, GLASS_TINT)))
+                }
+            }, bcHandler)
+        } catch (_: Exception) { dockCapturing = false }
+    }
+
+    /** A blurred picture in [radius] dp corners, filtered when stretched, more saturated (the glass's colour). */
+    private fun glassPicture(soft: android.graphics.Bitmap, radius: Int) =
+        androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(resources, soft).apply {
+            cornerRadius = dp(radius).toFloat()
+            setAntiAlias(true)
+            paint.isFilterBitmap = true
+            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(GLASS_SATURATION) })
+        }
 
     /** «Функции»: a glass menu floats up out of the button, over the capsule (as on the Hivo iPhone sites). It is its
      *  own small window over a blurred copy of what lies under it (frosted), on every Android. */
@@ -1197,32 +1304,24 @@ class MainActivity : AppCompatActivity() {
         val src = android.graphics.Rect(left - origin[0], top - origin[1], left - origin[0] + w, top - origin[1] + h)
         val full = android.graphics.Rect(0, 0, window.decorView.width, window.decorView.height)
         if (h <= 0 || !src.intersect(full) || src.width() <= 0 || src.height() <= 0) { show(null); return }
-        val shot = try { android.graphics.Bitmap.createBitmap(src.width(), src.height(), android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { null }
+        val shot = try { android.graphics.Bitmap.createBitmap(maxOf(1, src.width() / GLASS_SHRINK), maxOf(1, src.height() / GLASS_SHRINK), android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { null }
         if (shot == null) { show(null); return }
         try {
             android.view.PixelCopy.request(window, src, shot, { result ->
-                show(if (result == android.view.PixelCopy.SUCCESS) frosted(shot, w, h) else null)
+                show(if (result == android.view.PixelCopy.SUCCESS) frosted(shot) else null)
             }, bcHandler)
         } catch (_: Exception) { show(null) }
     }
 
-    /** The menu's frosted glass: [shot] (what lies under it) shrunk, blurred, a little more saturated, with the
-     *  family glass tint, sheen and rim over it, in 26dp corners. */
-    private fun frosted(shot: android.graphics.Bitmap, w: Int, h: Int): android.graphics.drawable.Drawable? = try {
-        val k = 12
-        val sw = maxOf(1, shot.width / k); val sh = maxOf(1, shot.height / k)
-        val small = android.graphics.Bitmap.createScaledBitmap(shot, sw, sh, true)
+    /** The menu's frosted glass, the same as the capsule's: [shot] (a small copy of what lies under it) blurred and
+     *  saturated, under the family glass tint, sheen and rim, in 26dp corners. */
+    private fun frosted(shot: android.graphics.Bitmap): android.graphics.drawable.Drawable? = try {
+        val sw = shot.width; val sh = shot.height
         val px = IntArray(sw * sh)
-        small.getPixels(px, 0, sw, 0, 0, sw, sh)
-        repeat(3) { boxBlur(px, sw, sh, 5) }
-        val soft = android.graphics.Bitmap.createBitmap(px, sw, sh, android.graphics.Bitmap.Config.ARGB_8888)
-        val big = android.graphics.Bitmap.createScaledBitmap(soft, w, h, true)
-        val pic = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(resources, big).apply {
-            cornerRadius = dp(26).toFloat()
-            setAntiAlias(true)
-            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(1.6f) })
-        }
-        android.graphics.drawable.LayerDrawable(arrayOf(pic, glass(26, 0x9E)))
+        shot.getPixels(px, 0, sw, 0, 0, sw, sh)
+        repeat(3) { boxBlur(px, sw, sh, GLASS_BLUR) }
+        shot.setPixels(px, 0, sw, 0, 0, sw, sh)
+        android.graphics.drawable.LayerDrawable(arrayOf(glassPicture(shot, 26), glass(26, GLASS_TINT)))
     } catch (_: Throwable) { null }
 
     /** One pass of a box blur of radius [r] over ARGB pixels, rows then columns, in place. */
@@ -4432,6 +4531,15 @@ class MainActivity : AppCompatActivity() {
         private const val DOCK_H = 64
         private const val DOCK_GAP = 10
         private const val DOCK_ROOM = DOCK_H + DOCK_GAP + 8
+        /** room around the capsule in its window, for its shadow */
+        private const val DOCK_ROOM_TOP = 8
+        private const val DOCK_ROOM_BOTTOM = 6
+        /** the family glass (as Hivogram's capsule and the iPhone sites): the copy under it shrunk 10 times, three
+         *  box-blur passes of radius 4 (about 20dp of blur), saturation 1.8, the card or page colour at 62 % over it */
+        private const val GLASS_SHRINK = 10
+        private const val GLASS_BLUR = 4
+        private const val GLASS_SATURATION = 1.8f
+        private const val GLASS_TINT = 0x9E
         private const val UI_PREFS = "ui"
         private const val TIP_LONG_PRESS = "tipLongPress"
         private const val TILE_H = 66
