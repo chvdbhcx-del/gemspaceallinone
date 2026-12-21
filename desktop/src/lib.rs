@@ -1477,6 +1477,7 @@ fn sleep(app: &AppHandle, id: &str) {
 
 fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
     let st = app.state::<AppState>();
+    let animate: bool;
     {
         let store = st.store.lock().unwrap();
         if !store.accounts.iter().any(|a| a.id == id) {
@@ -1493,6 +1494,8 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
         if live.opening.as_deref() != Some(id) || !store.accounts.iter().any(|a| a.id == id) {
             return Ok(());
         }
+        // another account (not the first one shown): its page comes in from the left (inject.js)
+        animate = store.active.as_deref().is_some_and(|a| a != id);
         store.active = Some(id.to_string());
         live.attention.remove(id);
     }
@@ -1503,6 +1506,9 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
     layout(app);
     if let Some(wv) = app.get_webview(&label_of(id)) {
         let _ = wv.set_focus();
+        if animate {
+            let _ = wv.eval("window.__hvEnter && window.__hvEnter()");
+        }
     }
     save(app);
     publish(app);

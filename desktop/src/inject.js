@@ -7,6 +7,18 @@
   window.__gemspace = true;
   if (!/(^|\.)gemspace\.com$/.test(location.hostname)) return;
 
+  // Switching accounts (lib.rs switch_to): the page comes in softly from the left, the rail's side, as on every
+  // Hivo desktop app.
+  window.__hvEnter = function () {
+    try {
+      if (!document.body || !document.body.animate) return;
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      document.body.animate(
+        [{ opacity: 0, transform: 'translateX(-24px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 360, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+    } catch (e) {}
+  };
+
   function invoke(cmd, args) {
     try {
       var t = window.__TAURI_INTERNALS__;
