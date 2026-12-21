@@ -232,6 +232,28 @@ async function main() {
     await p.waitForSelector('#overlay', { state: 'hidden' });
   });
 
+  await step('«Рассылка» and «Автоответы» leave the rail by a switch, and «Рассылка» opens from the settings', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-tools');
+    assert.ok(await p.$eval('#s-tools', (x) => x.checked), 'the buttons are on the rail by default');
+    assert.ok(await p.$eval('#s-bc-row', (x) => x.hidden), '«Открыть» is shown only without the buttons');
+    await p.click('#s-tools + .switch');
+    await p.waitForFunction(() => document.querySelector('#bcast').hidden && document.querySelector('#autoreply').hidden);
+    assert.ok((await calls('set_settings')).some((a) => a.settings.tools_on_rail === false), 'tools_on_rail:false not saved');
+    assert.ok(!(await p.$eval('#s-bc-row', (x) => x.hidden)), '«Открыть» is not shown');
+    await p.click('#s-open-bc');
+    await p.waitForFunction(() => /Рассылка/.test(document.querySelector('#ov-body').textContent) && !document.querySelector('#s-notif'));
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    assert.ok(await p.$eval('#bcast', (x) => x.hidden), 'the buttons stay hidden');
+    await p.click('#gear');
+    await p.waitForSelector('#overlay:not([hidden]) #s-tools');
+    await p.click('#s-tools + .switch');
+    await p.waitForFunction(() => !document.querySelector('#bcast').hidden && !document.querySelector('#autoreply').hidden);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+  });
+
   await step('a chat picture that comes after its row replaces the initials', async () => {
     await p.click('#feed');
     await p.waitForSelector('#panel:not([hidden])');

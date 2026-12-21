@@ -110,6 +110,9 @@ pub struct Settings {
     /// the account search button under it (Ctrl+K works either way). Off by default since 20.12.2026: the Hivo
     /// family rail is Входящие, Все чаты, Рассылка, Автоответы (the old `show_find` is ignored)
     pub find_on_rail: bool,
+    /// the «Рассылка» and «Автоответы» buttons on top of the rail. Off: «Рассылка» opens from «Все чаты» and the
+    /// settings, «Автоответы» from the settings (their section)
+    pub tools_on_rail: bool,
     /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
     pub grid_width: u32,
     /// «Сортировка чатов» of «Все чаты», as in Hivogram and Hivo WA: off = by the time of the last message
@@ -254,6 +257,7 @@ impl Default for Settings {
             rail_view: RAIL_VIEWS[0].into(),
             show_feed: true,
             find_on_rail: false,
+            tools_on_rail: true,
             grid_width: GRID_WIDTH.0,
             chat_sort: ChatSort::default(),
         }
@@ -1106,6 +1110,7 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"ui_scale":110}"#).unwrap();
         assert_eq!((old.ui_scale, old.rail_view.as_str(), old.show_feed), (110, "classic", true));
         assert!(!old.find_on_rail);
+        assert!(old.tools_on_rail, "«Рассылка» and «Автоответы» stay on the rail for settings saved before the switch");
         let was: Settings = serde_json::from_str(r#"{"show_find":true}"#).unwrap();
         assert!(!was.find_on_rail, "the old search button setting does not bring the button back");
         assert_eq!(old.grid_width, 76);
