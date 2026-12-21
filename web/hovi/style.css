@@ -58,7 +58,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .gr:active { background: var(--bar); }
 .gw { position: relative; width: 54px; height: 54px; flex: none; }
 .gw .c { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 17px; background-size: cover; background-position: center; }
-.gw i { position: absolute; right: -1px; bottom: -1px; width: 21px; height: 21px; border-radius: 50%; border: 2px solid var(--page); box-sizing: border-box; color: #fff; font: 700 9.5px/17px "Nunito"; font-style: normal; text-align: center; }
+.gw i { position: absolute; right: -1px; bottom: -1px; width: 21px; height: 21px; border-radius: 50%; border: 2px solid var(--page); box-sizing: border-box; color: #fff; font: 700 10px/1 "Nunito", -apple-system, system-ui, sans-serif; font-style: normal; display: grid; place-items: center; padding-top: 1px; }
 .gm { flex: 1; min-width: 0; }
 .gt, .gb { display: flex; align-items: center; gap: 8px; }
 .gn { flex: 1; min-width: 0; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -232,7 +232,7 @@ input:checked + .box svg { opacity: 1; }
 .pk b { background: var(--acc); color: #fff; border-radius: 10px; min-width: 20px; height: 20px; font-size: 11px; display: grid; place-items: center; padding: 0 6px; box-sizing: border-box; }
 .gw.sm { width: 36px; height: 36px; }
 .gw.sm .c { width: 36px; height: 36px; font-size: 13px; }
-.gw.sm i { width: 16px; height: 16px; font-size: 8px; line-height: 12px; }
+.gw.sm i { width: 16px; height: 16px; font-size: 8px; }
 .ck { display: flex; align-items: center; gap: 12px; padding: 12px 4px 16px; font-weight: 600; cursor: pointer; position: relative; }
 .bul { margin: 0 0 8px; padding-left: 20px; color: var(--fg); font-size: 14.5px; }
 .bul li { margin: 4px 0; }
@@ -344,3 +344,67 @@ body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .
 .sh-head .x { width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--group); color: var(--muted); font-size: 16px; font-family: inherit; }
 .sh-head .x:active { scale: .96; }
 .ver { text-align: center; color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+
+/* Нижняя панель — плавающая стеклянная капсула (как в Hivogram, Hivo WA и Hivo Max для iPhone, iOS 26):
+   полупрозрачная заливка, размытие фона, блик сверху, светлый кант и тень. Страницы аккаунтов идут под ней. */
+:root { --dockH: 64px; --dockGap: max(calc(var(--bot) + 6px), 14px); --dock: calc(var(--dockH) + var(--dockGap) + 8px);
+  --glass: color-mix(in srgb, var(--bar) 55%, transparent); --glass-hi: #ffffffc7; --glass-bd: #0000000f; --el2: 0 0 0 1px #1616160f, 0 4px 16px #16161614; }
+@media (prefers-color-scheme: dark) { :root { --glass-hi: #ffffff2e; --glass-bd: #ffffff17; --el2: 0 0 0 1px #ffffff14, 0 4px 16px #0000004d; } }
+.dock { z-index: 15; position: fixed; left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); bottom: var(--dockGap);
+  height: var(--dockH); padding: 4px; box-sizing: border-box; display: flex; border-radius: 999px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-hi) 45%, transparent), transparent 60%), var(--glass);
+  -webkit-backdrop-filter: blur(1.25rem) saturate(1.8); backdrop-filter: blur(1.25rem) saturate(1.8);
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-bd), var(--el2); }
+.dock button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; transition: background-color .2s, color .2s, transform .1s; touch-action: manipulation; }
+.dock button:active { transform: scale(.94); }
+.dock button.on { color: var(--acc); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.dock .di { position: relative; width: 28px; height: 26px; display: grid; place-items: center; }
+.dock .di svg { width: 25px; height: 25px; fill: currentColor; }
+.dock .badge { top: -4px; right: -12px; left: auto; }
+.dock .badge.dot { right: -2px; }
+body.lay-bottom .dock { bottom: calc(var(--dockGap) + 74px); }
+body.kb .dock { display: none; }
+/* списки не прячут последние строки под капсулой */
+.rows, .list .rows, #hrows { padding-bottom: var(--dock); }
+.welcome { padding-bottom: calc(24px + var(--dock)); }
+@media (prefers-reduced-motion: reduce) { .dock button { transition: none; } .dock button:active { transform: none; } }
+body.in-chat .dock { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+.dock { transition: transform .3s cubic-bezier(.2,.8,.2,1), opacity .2s; }
+
+/* меню «Функции»: стеклянное, выплывает из кнопки над капсулой */
+.fmenu { position: fixed; z-index: 16; bottom: calc(var(--dockGap) + var(--dockH) + 10px); width: min(300px, calc(100% - 24px)); padding: 6px; box-sizing: border-box; border-radius: 26px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-hi) 25%, transparent), transparent 50%), color-mix(in srgb, var(--bar) 35%, transparent);
+  -webkit-backdrop-filter: blur(1.5rem) saturate(1.8); backdrop-filter: blur(1.5rem) saturate(1.8);
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-bd), 0 12px 40px rgba(0,0,0,.25), var(--el2);
+  transform-origin: var(--ox, 50%) calc(100% + 40px); animation: fmIn .26s cubic-bezier(.2,.9,.25,1.15) both; }
+body.lay-bottom .fmenu { bottom: calc(var(--dockGap) + 74px + var(--dockH) + 10px); }
+.fmenu.out { animation: fmOut .16s ease-in both; }
+.fmenu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 20px; text-align: left; }
+.fmenu button:active { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.fmenu .fic { width: 30px; height: 30px; flex: none; color: var(--acc); display: grid; place-items: center; }
+.fmenu .fic svg { width: 26px; height: 26px; fill: currentColor; }
+.fmenu .fl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fmenu b { font-size: 16px; font-weight: 600; }
+.fmenu small { font-size: 12.5px; color: var(--muted); }
+.fmenu .fcnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--acc); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-sizing: border-box; }
+.dock button.open { color: var(--acc); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.dock:has(.open) button.on:not(.open) { background: none; color: var(--muted); }
+@keyframes fmIn { from { opacity: 0; transform: scale(.6) translateY(30px); } }
+@keyframes fmOut { to { opacity: 0; transform: scale(.8) translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .fmenu, .fmenu.out { animation: none; } }
+/* счётчики на капсуле: без тёмной обводки, цифры точно по центру */
+.dock .badge { border: 0; min-width: 18px; height: 18px; padding: 0 5px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.dock .badge.dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
+
+/* плавность: подложка активной кнопки переезжает, пункты меню выплывают по очереди */
+.dock button, .dock button.on, .dock button.open, .dock:has(.open) button.on:not(.open) { background: none; }
+.dock button { position: relative; z-index: 1; }
+.dock .tb-ind { position: absolute; top: 4px; bottom: 4px; left: 4px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 10%, transparent);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .42s cubic-bezier(.3,1.35,.4,1), opacity .2s; }
+.dock .tb-ind.off { opacity: 0; }
+body.kb .dock { display: flex; transform: translateY(calc(100% + 40px)); opacity: 0; pointer-events: none; }
+.fmenu button { animation: fmItem .34s cubic-bezier(.2,.9,.25,1.1) both; }
+.fmenu button:nth-child(2) { animation-delay: .03s; } .fmenu button:nth-child(3) { animation-delay: .06s; } .fmenu button:nth-child(4) { animation-delay: .09s; }
+@keyframes fmItem { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+@media (prefers-reduced-motion: reduce) { .dock .tb-ind, .fmenu button { transition: none; animation: none; } }

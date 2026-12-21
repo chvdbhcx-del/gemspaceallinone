@@ -33,6 +33,7 @@
   var css = function (s) { return String(s || '').replace(/['"()\\]/g, ''); };
   var I = {
     chats: 'M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z',
+    grid: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
     gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
     plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
     moon: 'M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z',
@@ -204,6 +205,7 @@
     for (var i = 0; i < list.length && over > 0; i++, over--) sleep(list[i].id);
   }
   function show(id) {
+    document.body.classList.toggle('in-chat', !!(live[id] && live[id].chatOpen));
     if (id === 'home' && S.layout !== 'list') id = 'chats';
     S.active = id;
     save();
@@ -345,6 +347,7 @@
     bridge: function (id, o) {
       if (!o || !acc(id)) return;
       var l = live[id] || {};
+      if (o.t === 'chatOpen') { l.chatOpen = !!o.open; if (id === S.active) document.body.classList.toggle('in-chat', l.chatOpen); return; }
       if (o.t === 'chats') {
         var c = cache(id);
         c.chats = (o.chats || []).slice(0, 300).map(function (x) {
@@ -414,19 +417,74 @@
   function avaStyle(a) {
     return a.avatar ? 'background-color:' + a.color + ';background-image:url(\'' + css(a.avatar) + '\')' : 'background:' + a.color;
   }
+  /** Нижняя панель — плавающая стеклянная капсула, как в Hivogram, Hivo WA и Hivo Max для iPhone:
+   *  Чаты, Функции (Входящие, Рассылка, Автоответы), Настройки. */
+
+  // motion: подложка активной кнопки капсулы плавно переезжает (как в Hivogram и iOS 26)
+  var indWas = {};
+  function slideInd(box, key) {
+    if (!box) return;
+    var bs = Array.prototype.filter.call(box.children, function (x) { return x.tagName === 'BUTTON'; });
+    var i = -1;
+    bs.forEach(function (b, k) { if (b.classList.contains('open')) i = k; });
+    if (i < 0) bs.forEach(function (b, k) { if (i < 0 && b.classList.contains('on')) i = k; });
+    var ind = box.querySelector('.tb-ind');
+    if (!ind) { ind = document.createElement('span'); ind.className = 'tb-ind'; ind.setAttribute('aria-hidden', 'true'); box.insertBefore(ind, box.firstChild); }
+    ind.style.width = 'calc((100% - 8px) / ' + bs.length + ')';
+    var from = indWas[key];
+    if (from === undefined || from < 0 || i < 0) { ind.style.transition = 'none'; ind.style.setProperty('--i', i < 0 ? from || 0 : i); ind.offsetWidth; ind.style.transition = ''; }
+    else { ind.style.transition = 'none'; ind.style.setProperty('--i', from); ind.offsetWidth; ind.style.transition = ''; ind.style.setProperty('--i', i); }
+    ind.classList.toggle('off', i < 0);
+    indWas[key] = i;
+  }
+  function renderDock(t, fn) {
+    var d = $('dock'), fon = S.active === 'chats' && tab === 'feed', busy = (bc && !bc.done) || autoOn();
+    var cnt = function (n) { return n ? '<span class="badge">' + (n > 999 ? '999+' : n) + '</span>' : ''; };
+    d.innerHTML =
+      '<button data-act="dchats" class="' + (S.active === 'chats' && !fon ? 'on' : '') + '"><span class="di">' + ico('chats') + cnt(t) + '</span>Чаты</button>' +
+      '<button data-act="feats" class="' + (fon ? 'on' : '') + '"><span class="di">' + ico('grid') + (fn ? cnt(fn) : busy ? '<span class="badge dot honey"></span>' : '') + '</span>Функции</button>' +
+      '<button data-act="settings"><span class="di">' + ico('gear') + '</span>Настройки</button>';
+    d.hidden = !S.accounts.length;
+    slideInd(d, 'dock');
+  }
+  // «Функции»: стеклянное меню выплывает над кнопкой капсулы (как в Hivo WA и Hivo Max для iPhone)
+  var fmenu = null;
+  function featsSheet() {
+    if (fmenu) return closeFmenu();
+    var fn = S.feed.length, items = [
+      ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }],
+      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'одно сообщение в выбранные чаты', 0, function () { broadcastSheet(); }],
+      ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }],
+    ];
+    var m = document.createElement('div');
+    m.id = 'fmenu'; m.className = 'fmenu'; m.setAttribute('role', 'menu');
+    m.innerHTML = items.map(function (it, i) {
+      return '<button role="menuitem" data-i="' + i + '"><span class="fic">' + ico(it[0]) + '</span><span class="fl"><b>' + it[1] + '</b><small>' + esc(it[2]) + '</small></span>' +
+        (it[3] ? '<span class="fcnt">' + (it[3] > 99 ? '99+' : it[3]) + '</span>' : '') + '</button>';
+    }).join('');
+    var btn = $('dock').querySelector('[data-act="feats"]'), r = btn.getBoundingClientRect();
+    document.body.appendChild(m);
+    var w = m.offsetWidth, left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    m.style.left = left + 'px';
+    m.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
+    fmenu = m; btn.classList.add('open'); slideInd($('dock'), 'dock');
+    m.addEventListener('click', function (e) { var b = e.target.closest('[data-i]'); if (b) { tap(); closeFmenu(); items[+b.dataset.i][4](); } });
+  }
+  function closeFmenu() {
+    if (!fmenu) return;
+    var m = fmenu; fmenu = null;
+    var b = $('dock').querySelector('[data-act="feats"]'); if (b) b.classList.remove('open'); slideInd($('dock'), 'dock');
+    m.classList.add('out'); setTimeout(function () { m.remove(); }, 160);
+  }
+  document.addEventListener('click', function (e) {
+    if (fmenu && !e.target.closest('#fmenu') && !e.target.closest('#dock [data-act="feats"]')) closeFmenu();
+  }, true);
   function renderStrip() {
-    document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '');
+    document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '');
     var t = total();
     // Hivo family order: Входящие, Все чаты, Рассылка, Автоответы, the accounts, Добавить, Настройки
     var fn = S.feed.length, h = '';
-    if (S.bar.inbox) h += '<button class="tile' + (S.active === 'chats' && tab === 'feed' ? ' on' : '') + '" data-act="inbox" aria-label="Входящие' + (fn ? ', новых: ' + fn : '') + '"><span class="ring"></span><span class="ic' + (fn ? ' feed' : '') + '">' + ico('bell') + '</span>' +
-      '<span class="lbl">Входящие</span>' + (fn ? '<span class="badge">' + (fn > 99 ? '99+' : fn) + '</span>' : '') + '</button>';
-    h += '<button class="tile' + (S.active === 'chats' && tab !== 'feed' ? ' on' : '') + '" data-id="chats" aria-label="Все чаты"><span class="ring"></span><span class="ic feed">' + ico('chats') + '</span>' +
-      '<span class="lbl">Все чаты</span>' + (t ? '<span class="badge">' + (t > 999 ? '999+' : t) + '</span>' : '') + '</button>';
-    if (S.bar.bc) h += '<button class="tile" data-act="bc" aria-label="Рассылка' + (bc && !bc.done ? ', идёт' : '') + '"><span class="ic' + (bc && !bc.done ? ' feed' : '') + '">' + ico('mega') + '</span><span class="lbl">Рассылка</span>' +
-      (bc && !bc.done ? '<span class="badge dot"></span>' : '') + '</button>';
-    if (S.bar.auto) h += '<button class="tile" data-act="auto" aria-label="Автоответы' + (autoOn() ? ', включены' : '') + '"><span class="ic">' + ico('bot') + '</span><span class="lbl">Автоответы</span>' +
-      (autoOn() ? '<span class="badge dot honey"></span>' : '') + '</button>';
+    // Входящие, Все чаты, Рассылка и Автоответы — в плавающей капсуле снизу (renderDock), на полосе только аккаунты
     S.accounts.forEach(function (a) {
       var l = live[a.id], asleep = !(l && l.frame) || l.patrol, u = unreadOf(a);
       var due = Object.keys(M.reminders).some(function (k) { return k.indexOf(a.id + '|') === 0 && M.reminders[k] <= Date.now(); });
@@ -436,9 +494,9 @@
         '<span class="lbl">' + esc(a.name) + '</span>' + (a.proxyDead && proxyOf(a) ? '<span class="badge warn">!</span>' : u ? '<span class="badge">' + (u > 999 ? '999+' : u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
     });
     h += '<button class="tile" data-act="add" aria-label="Добавить аккаунт"><span class="ic">' + ico('plus') + '</span><span class="lbl">Добавить</span></button>';
-    h += '<button class="tile" data-act="settings" aria-label="Настройки"><span class="ic">' + ico('gear') + '</span><span class="lbl">Настройки</span></button>';
     var strip = $('strip'), sl = strip.scrollLeft;
     strip.innerHTML = h; strip.scrollLeft = sl;
+    renderDock(t, fn);
     $('welcome').hidden = S.accounts.length > 0;
     strip.hidden = !S.accounts.length;
     if (!S.accounts.length) { $('home').hidden = true; $('nav').hidden = true; $('list').hidden = true; }
@@ -479,6 +537,8 @@
     if (name === 'home') return show('home');
     if (name === 'add') return editSheet(null);
     if (name === 'settings') return settings();
+    if (name === 'dchats') { tap(); return openTab('chats'); }
+    if (name === 'feats') { tap(); return featsSheet(); }
     if (name === 'close') return closeSheet();
     if (name === 'bc') return broadcastSheet();
     if (name === 'inbox') return openTab(S.active === 'chats' && tab === 'feed' && S.layout !== 'list' ? 'chats' : 'feed');
@@ -1593,10 +1653,6 @@
       '<button class="mi" data-go="labels">' + ico('tag') + '<span>Метки и статусы</span><small>' + (S.labels.length + M.statuses.length) + '</small></button>' +
       '<button class="mi" data-go="auto">' + ico('bot') + '<span>Автоответы</span><small>' + (autoOn() ? 'Вкл' : 'Выкл') + '</small></button>' +
       '<button class="mi" data-go="bc">' + ico('mega') + '<span>Рассылка</span><small>' + S.bc.min + '–' + S.bc.max + ' с, ' + S.bc.limit + ' в день</small></button></div>' +
-      '<div class="slbl">Кнопки на полосе</div><div class="scard">' +
-      [['inbox', 'Входящие', 'Новые сообщения всех аккаунтов одной лентой'], ['bc', 'Рассылка', 'Одно сообщение в выбранные чаты. Остаётся и в «Все чаты»'], ['auto', 'Автоответы', 'Автоответ в нерабочее время']].map(function (x) {
-        return '<div class="srow"><div class="st"><b>' + x[1] + '</b><small>' + x[2] + '</small></div><button class="sw' + (S.bar[x[0]] ? ' on' : '') + '" data-bar="' + x[0] + '" role="switch" aria-checked="' + !!S.bar[x[0]] + '" aria-label="Кнопка «' + x[1] + '»"></button></div>';
-      }).join('') + '</div>' +
       '<div class="slbl">Память</div><div class="scard">' +
       '<div class="srow"><div class="st"><b>Загружено одновременно</b><small>Остальные спят и просыпаются по нажатию. Больше трёх iPhone может не потянуть</small></div>' +
       '<div class="stp"><button data-s="-" aria-label="Меньше">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+" aria-label="Больше">+</button></div></div>' +
