@@ -63,14 +63,23 @@ const REMIND_QUICK = [
 ];
 
 // the status pill and the note / reminder marks of a row in "Все чаты"
+// the row's status and the first words of its note, so the note is read without opening it
 function metaHtml(key) {
-  const s = statusOf(key);
-  return s ? `<span class="st" style="--c:${esc(s.color)}"><i></i>${esc(s.name)}</span>` : '';
+  const s = statusOf(key); const n = noteOf(key);
+  return (s ? `<span class="st" style="--c:${esc(s.color)}"><i></i>${esc(s.name)}</span>` : '')
+    + (n ? `<span class="gs-note" title="${esc(n)}">${icon(NOTE_PATH)}<span>${esc(String(n).split('\n')[0].slice(0, 80))}</span></span>` : '');
+}
+// the reminder with the time it was set for: «17:00» today, «завтра 09:00», «23 дек. 09:00»
+function remindShort(at) {
+  const d = new Date(at);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(new Date())) / 86400000);
+  const hm = RU_HM.format(d);
+  return diff === 0 ? hm : diff === 1 ? 'завтра ' + hm : diff === -1 ? 'вчера ' + hm : RU_DAY.format(d) + ' ' + hm;
 }
 function marksHtml(key) {
-  const n = noteOf(key); const at = remindOf(key);
-  return (n ? `<span class="mk" title="${esc(n)}">${icon(NOTE_PATH)}</span>` : '')
-    + (at ? `<span class="mk bell${at <= Date.now() ? ' due' : ''}" title="Напоминание ${esc(remindText(at))}">${icon(BELL_PATH)}</span>` : '');
+  const at = remindOf(key);
+  return at ? `<span class="mk bell wide${at <= Date.now() ? ' due' : ''}" title="Напоминание ${esc(remindText(at))}">${icon(BELL_PATH)}${esc(remindShort(at))}</span>` : '';
 }
 function metaTitle(key) {
   const n = noteOf(key); const at = remindOf(key); const s = statusOf(key);

@@ -1,5 +1,6 @@
 // Hivo Space: chat folders «Все / Личные» above Gem Space's own chat list, as in Telegram. «Личные» shows only
-// personal chats (one to one, bots, saved messages): no groups, no channels.
+// personal chats (one to one, bots, saved messages): no groups, no channels. After them a tab for every status
+// (shared/crm.js) that some chat has: it shows only the chats with that status.
 // Gem Space's list is virtualized (rows are placed by their index), so rows can't just be hidden. Instead
 // Gem Space's own chat store gives a shorter list: GroupsStore.chatGroups (the list of its «Чаты» panel) is
 // a MobX computed value, and its derivation is wrapped to drop groups and channels while «Личные» is on.
@@ -19,10 +20,34 @@
   var KEY = 'hovi.folder';
   var MX = null; // MobX, as Gem Space's bundle has it
   var ROOT = null; // Gem Space's stores
-  var box = null; // observable: «Личные» is in effect
+  var box = null; // observable: the folder in effect ('' none, 'p2p', 's:<status id>')
+  var ver = null; // observable: bumped when a chat's status changes (shared/crm.js), the status folder recomputes
   var folder = 'all';
   var prevPanel = '';
-  try { folder = localStorage.getItem(KEY) === 'p2p' ? 'p2p' : 'all'; prevPanel = localStorage.getItem(KEY + '.prev') || ''; } catch (e) {}
+  try { folder = localStorage.getItem(KEY) || 'all'; prevPanel = localStorage.getItem(KEY + '.prev') || ''; } catch (e) {}
+  if (folder !== 'p2p' && !/^s:/.test(folder)) folder = 'all';
+
+  // statuses, as shared/crm.js keeps them (by the chat's name, as the list shows it)
+  function statuses() {
+    try { var l = window.__hoviStatusList && window.__hoviStatusList(); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+  }
+  function titleOf(g) {
+    var t = '';
+    try { t = g.title || g.avatarTitle || ''; } catch (e) {}
+    return String(t).replace(/\s+/g, ' ').trim().slice(0, 80);
+  }
+  function statusIdOf(g) {
+    try { return (window.__hoviStatusIdOf && window.__hoviStatusIdOf(titleOf(g))) || ''; } catch (e) { return ''; }
+  }
+  function isFolder(f) {
+    if (f === 'all' || f === 'p2p') return true;
+    var id = /^s:/.test(f) ? f.slice(2) : '';
+    return !!id && statuses().some(function (s) { return s && s.id === id; });
+  }
+  function keep(f, g) {
+    if (f === 'p2p') return isP2P(g);
+    return statusIdOf(g) === f.slice(2);
+  }
 
   function find() {
     var req = null;
@@ -78,12 +103,14 @@
     var chat = computedOf(GS, 'chatGroups');
     var counters = ['hasNewGroupMessagesWithoutMute', 'newGroupMessagesWithoutMuteCount'].map(function (p) { return computedOf(GS, p); });
     if (!chat || !counters[0] || !counters[1]) return false;
-    box = MX.observable.box(false);
+    box = MX.observable.box('');
+    ver = MX.observable.box(0);
     var full = chat.derivation;
     chat.derivation = function () {
-      var on = box.get();
+      var f = box.get();
+      if (f && f !== 'p2p') ver.get();
       var list = full.call(this);
-      return on && list && list.filter ? list.filter(isP2P) : list;
+      return f && list && list.filter ? list.filter(function (g) { return keep(f, g); }) : list;
     };
     // the counters see the full list whatever the folder: their own derivation, with chatGroups unfiltered
     counters.forEach(function (cv) {
@@ -115,7 +142,15 @@
   }
   function apply() {
     if (!box) return;
-    var on = folder === 'p2p' && !dialogOpen();
+    // a status deleted (once the statuses have come: just after a start they are not there yet) ends its folder
+    if (folder !== 'all' && !isFolder(folder) && statuses().length) {
+      folder = 'all';
+      var m = panel();
+      if (prevPanel && (m === 'chats' || m === 'none')) setPanel(prevPanel);
+      prevPanel = '';
+      save();
+    }
+    var on = folder !== 'all' && isFolder(folder) && !dialogOpen() ? folder : '';
     if (box.get() !== on) {
       try { MX.runInAction(function () { box.set(on); }); } catch (e) {}
     }
@@ -127,6 +162,7 @@
   // ---------- the tabs ----------
   var strip = null, holder = null, bar = null;
   var counts = { all: 0, p2p: 0 };
+  var tabsSig = '';
 
   function style() {
     if (document.getElementById('hovi-folders-css')) return;
@@ -136,6 +172,9 @@
       '.hovi-folders{position:relative;display:flex;gap:2px;padding:0 10px;flex-shrink:0;border-bottom:1px solid var(--base-30,#e7e6e8);',
       'font:var(--font-subtitle-2,500 15px/20px Roboto,Arial,sans-serif)}',
       '.hovi-folders[hidden]{display:none}',
+      '.hovi-folders{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.hovi-folders::-webkit-scrollbar{display:none}',
+      '.hovi-ft{flex-shrink:0;white-space:nowrap}',
+      '.hovi-fd{width:8px;height:8px;border-radius:50%;flex-shrink:0}',
       // motion layer: the strip fades down into place when it shows (the animation replays on every show)
       '.hovi-folders{animation:hovi-fdrop .25s cubic-bezier(.22,1,.36,1) both}@keyframes hovi-fdrop{from{opacity:0;transform:translateY(-.5rem)}}',
       '.hovi-fn{animation:hovi-fbadge .15s cubic-bezier(.34,1.32,.64,1) both}@keyframes hovi-fbadge{from{transform:scale(0);opacity:0}}',
@@ -163,20 +202,52 @@
     strip.className = 'hovi-folders';
     strip.setAttribute('data-hovi', 'folders');
     strip.setAttribute('role', 'tablist');
-    strip.innerHTML = '<button class="hovi-ft" role="tab" data-f="all">Все<span class="hovi-fn"></span></button>' +
-      '<button class="hovi-ft" role="tab" data-f="p2p">Личные<span class="hovi-fn"></span></button><i class="hovi-fbar"></i>';
-    bar = strip.querySelector('.hovi-fbar');
+    tabsSig = '';
+    tabs();
     strip.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('.hovi-ft');
       if (b) choose(b.getAttribute('data-f'));
     });
     strip.addEventListener('keydown', function (e) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      var f = folder === 'p2p' ? 'all' : 'p2p';
+      var all = [].map.call(strip.querySelectorAll('.hovi-ft'), function (b) { return b.getAttribute('data-f'); });
+      var i = all.indexOf(folder);
+      var f = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
       choose(f);
-      strip.querySelector('[data-f="' + f + '"]').focus();
+      var b = strip.querySelector('[data-f="' + cssq(f) + '"]');
+      if (b) b.focus();
       e.preventDefault();
     });
+  }
+  function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function color(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#78909c'; }
+  // the statuses some chat of this account has (or the one chosen), in the user's order
+  function shownStatuses() {
+    var used = Object.create(null);
+    try {
+      ROOT.GroupsStore.groups.forEach(function (g) { var id = g && !g.isFake && statusIdOf(g); if (id) used[id] = 1; });
+    } catch (e) {}
+    return statuses().filter(function (s) { return s && s.id && (used[s.id] || folder === 's:' + s.id); });
+  }
+  // the tabs: «Все», «Личные», then a tab for each status in use (rebuilt only when that list changes)
+  function tabs() {
+    if (!strip) return;
+    var st = shownStatuses();
+    var sig = JSON.stringify(st.map(function (s) { return [s.id, s.name, s.color]; }));
+    if (sig === tabsSig && strip.querySelector('.hovi-fbar')) return;
+    tabsSig = sig;
+    strip.innerHTML = '<button class="hovi-ft" role="tab" data-f="all">Все<span class="hovi-fn"></span></button>' +
+      '<button class="hovi-ft" role="tab" data-f="p2p">Личные<span class="hovi-fn"></span></button>' +
+      st.map(function (s) {
+        return '<button class="hovi-ft" role="tab" data-f="s:' + esc(s.id) + '" title="Чаты со статусом «' + esc(s.name) + '»">' +
+          '<i class="hovi-fd" style="background:' + color(s.color) + '"></i>' + esc(s.name) + '<span class="hovi-fn"></span></button>';
+      }).join('') + '<i class="hovi-fbar"></i>';
+    bar = strip.querySelector('.hovi-fbar');
   }
 
   // the element that holds Gem Space's chat list, right under its search field: the tabs go in front of it
@@ -197,6 +268,9 @@
     if (!strip || strip.hidden) return;
     var b = strip.querySelector('.hovi-ft.on');
     if (!b || !b.offsetWidth) return;
+    if (anim && strip.scrollWidth > strip.clientWidth && b.scrollIntoView) {
+      try { b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    }
     if (!anim) bar.style.transition = 'none';
     bar.style.width = Math.max(0, b.offsetWidth - 24) + 'px';
     bar.style.transform = 'translateX(' + (b.offsetLeft + 12) + 'px)';
@@ -205,15 +279,16 @@
 
   function draw(anim) {
     if (!strip) return;
-    var tabs = strip.querySelectorAll('.hovi-ft');
-    for (var i = 0; i < tabs.length; i++) {
-      var f = tabs[i].getAttribute('data-f');
+    tabs();
+    var tabs_ = strip.querySelectorAll('.hovi-ft');
+    for (var i = 0; i < tabs_.length; i++) {
+      var f = tabs_[i].getAttribute('data-f');
       var on = f === folder;
-      tabs[i].classList.toggle('on', on);
-      tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
-      tabs[i].tabIndex = on ? 0 : -1;
+      tabs_[i].classList.toggle('on', on);
+      tabs_[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      tabs_[i].tabIndex = on ? 0 : -1;
       var n = counts[f] || 0;
-      var fn = tabs[i].querySelector('.hovi-fn'), txt = n ? (n > 99 ? '99+' : String(n)) : '';
+      var fn = tabs_[i].querySelector('.hovi-fn'), txt = n ? (n > 99 ? '99+' : String(n)) : '';
       if (fn.textContent !== txt) {
         var had = fn.textContent;
         fn.textContent = txt;
@@ -253,13 +328,13 @@
   }
 
   function choose(f) {
-    f = f === 'p2p' ? 'p2p' : 'all';
+    f = isFolder(f) ? f : 'all';
     if (!installed || f === folder) return;
     var m = panel();
-    if (f === 'p2p') {
-      // «Личные» is Gem Space's «Чаты» list without groups: the «Все» panel switches to it
-      prevPanel = m === 'chats' || m === 'none' ? '' : m;
-      folder = 'p2p';
+    if (f !== 'all') {
+      // «Личные» and a status are Gem Space's «Чаты» list, shortened: the «Все» panel switches to it
+      if (folder === 'all') prevPanel = m === 'chats' || m === 'none' ? '' : m;
+      folder = f;
       if (m !== 'chats' && m !== 'none') setPanel('chats');
     } else {
       folder = 'all';
@@ -276,19 +351,28 @@
 
   // unread chats (Gem Space's way: muted ones skipped, a chat marked unread counts) in each tab
   function count() {
-    var all = 0, p2p = 0;
+    var out = { all: 0, p2p: 0 };
     var wide = (prevPanel || panel()) === 'allGroups';
+    if (ver) ver.get();
     try {
       ROOT.GroupsStore.groups.forEach(function (g) {
         if (!g || g.muted || g.isFake) return;
         if (!(Number(g.numberOfUnread) > 0 || g.unread)) return;
         var mine = isP2P(g);
-        if (wide || mine || !g.isChannel) all++;
-        if (mine) p2p++;
+        if (wide || mine || !g.isChannel) out.all++;
+        if (mine) out.p2p++;
+        var sid = statusIdOf(g);
+        if (sid) out['s:' + sid] = (out['s:' + sid] || 0) + 1;
       });
     } catch (e) {}
-    return { all: all, p2p: p2p };
+    return out;
   }
+  // shared/crm.js: a status was set, removed, renamed or recoloured
+  window.__hoviFoldersChanged = function () {
+    if (!ver) return;
+    try { MX.runInAction(function () { ver.set(ver.get() + 1); }); } catch (e) {}
+    soon();
+  };
 
   var timer = null;
   function soon() {
@@ -302,7 +386,7 @@
     started = true;
     // a panel picked in Gem Space's own navigation (its «Все», «Каналы»...) ends «Личные»
     MX.reaction(panel, function (m) {
-      if (folder === 'p2p' && m !== 'chats' && m !== 'none') { folder = 'all'; prevPanel = ''; save(); apply(); }
+      if (folder !== 'all' && m !== 'chats' && m !== 'none') { folder = 'all'; prevPanel = ''; save(); apply(); }
       soon();
     });
     MX.autorun(function () { dialogOpen(); apply(); });
@@ -312,7 +396,7 @@
       counts = c;
       if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; draw(true); }); }
     });
-    if (folder === 'p2p') {
+    if (folder !== 'all') {
       var m = panel();
       if (m !== 'chats' && m !== 'none') setPanel('chats');
     }

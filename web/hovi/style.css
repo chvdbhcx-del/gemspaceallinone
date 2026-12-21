@@ -408,3 +408,20 @@ body.kb .dock { display: flex; transform: translateY(calc(100% + 40px)); opacity
 .fmenu button:nth-child(2) { animation-delay: .03s; } .fmenu button:nth-child(3) { animation-delay: .06s; } .fmenu button:nth-child(4) { animation-delay: .09s; }
 @keyframes fmItem { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 @media (prefers-reduced-motion: reduce) { .dock .tb-ind, .fmenu button { transition: none; animation: none; } }
+
+/* the chat list: the note's first words and the reminder's time (not only icons) */
+.gm .nt { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: 2px; color: var(--muted); font-size: 13px; font-style: italic; }
+.gm .nt span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gm .nt svg.ni { width: 13px; height: 13px; fill: var(--muted); flex: none; }
+.gt .rt { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.gt .rt.due { color: var(--acc); }
+/* broadcast: a chip shows its chats, the row under it ticks them all; templates over the text */
+.fldrow { display: flex; align-items: center; }
+.lnk { border: 0; background: none; color: var(--acc); font: inherit; font-size: 14px; font-weight: 600; padding: 4px 6px; cursor: pointer; }
+.fldrow .lnk { margin-left: auto; }
+.bsel { display: flex; align-items: center; gap: 6px; padding: 0 2px 8px; color: var(--muted); font-size: 13px; }
+.bsel #bshown { flex: 1; }
+.mgroup.tpls { margin: 6px 0 10px; max-height: 240px; overflow-y: auto; }
+.pk .pill { max-width: 35%; }
+.pk[hidden] { display: none; }
+.gt .rt svg.ni { width: 14px; height: 14px; fill: currentColor; flex: none; }

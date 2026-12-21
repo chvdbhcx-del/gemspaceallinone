@@ -499,7 +499,14 @@ div.set-row { cursor: default; }
 .bc-search svg { position: absolute; left: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; fill: var(--muted); pointer-events: none; }
 .bc-search input[type=text] { padding-left: 40px; }
 .bc-lead-more { display: inline; }
-.bc-chips { margin-bottom: 10px; }
+.bc-chips { margin-bottom: 8px; }
+.bc-tpl { margin-left: auto; font-size: 12px; padding: 4px 10px; text-transform: none; letter-spacing: 0; }
+.bc-sel { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 6px; }
+.bc-sel .hint { margin: 0; }
+.bc-sel .btn { margin-left: auto; font-size: 12px; padding: 4px 10px; }
+.bc-row .st { margin-left: 2px; }
+.bc-row .bc-name { flex: 0 0 auto; max-width: 45%; }
+.bc-row .tags { min-width: 0; overflow: hidden; }
 .bc-list { margin-top: 8px; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
 .bc-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; }
 .bc-row + .bc-row { border-top: 1px solid var(--line); }
@@ -557,6 +564,10 @@ div.set-row { cursor: default; }
 .mk svg { width: 14px; height: 14px; fill: currentColor; }
 .mk.bell { color: var(--warn); }
 .mk.bell.due { color: var(--danger); animation: ring-bell 1.2s ease 2; }
+.mk.wide { width: auto; display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-xs); font-weight: 800; line-height: 16px; white-space: nowrap; }
+.gs-note { flex: 0 1 auto; min-width: 0; max-width: 48%; display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: var(--fs-xs); font-weight: 700; font-style: italic; }
+.gs-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-note svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
 @keyframes ring-bell { 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: none; } }
 /* the name keeps its letters: the label only gets the room left after it, down to a 22px coloured stub */
 .gs-top .tags { flex: 1 1 0; min-width: 22px; max-width: 38%; }

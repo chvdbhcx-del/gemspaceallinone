@@ -55,7 +55,12 @@
     };
     metaVer++;
     soon();
+    folders();
   };
+  // the status folders over the chat list (shared/folders.js) read these, by the chat's name as the list shows it
+  window.__hoviStatusList = function () { return M.statuses; };
+  window.__hoviStatusIdOf = function (chat) { var s = statusOf(chat); return s ? s.id : ''; };
+  function folders() { try { if (window.__hoviFoldersChanged) window.__hoviFoldersChanged(); } catch (e) {} }
 
   function color(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#78909c'; }
   // text on a coloured pill: dark on light colours (yellow, cyan), white on dark ones
@@ -90,6 +95,11 @@
     return d.getDate() + '.' + two(d.getMonth() + 1) + ' ' + hm;
   }
 
+  // in the chat list: the time alone today, «завтра 9:00», «23.12 9:00»; «пора» once it is due
+  function remindShort(at) {
+    return at <= Date.now() ? 'пора' : remindText(at).replace(/^сегодня /, '');
+  }
+
   // the user's changes are shown at once and handed to Hivo Space, which sends the tidied state back
   function setNote(chat, note) {
     note = String(note || '').trim().slice(0, 1000);
@@ -103,6 +113,7 @@
     metaVer++;
     edit({ chat: chat, status: id || '' });
     soon();
+    folders();
   }
   function setReminder(chat, at) {
     if (at) M.reminders[chat] = at; else delete M.reminders[chat];
@@ -118,6 +129,7 @@
     M.statuses = list;
     edit({ statuses: list });
     soon();
+    folders();
   }
   function newId(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -160,6 +172,14 @@
       '.hovi-marks{display:inline-flex;align-items:center;gap:4px;margin-inline-start:6px;flex-shrink:0;color:var(--base-80,#65636b)}',
       '.hovi-marks svg{display:block}',
       '.hovi-marks .due{color:var(--hovi-warn,#a15c00)}',
+      // the note's first words and the reminder's time, right in the row (not only an icon)
+      '.hovi-mnote{display:inline-flex;align-items:center;gap:2px;max-width:160px;min-width:0;flex-shrink:1;font:400 12px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
+      '.hovi-mnote span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:italic}',
+      '.hovi-mtime{display:inline-flex;align-items:center;gap:1px;font:500 12px/16px var(--primary-font-family,Roboto,Arial,sans-serif);white-space:nowrap}',
+      '.hovi-marks svg{flex-shrink:0}',
+      // a long note gives way first, then the marks: the chat's name keeps its letters (up to half the row)
+      '.hovi-marks{flex-shrink:1;min-width:0;overflow:hidden;margin-inline-end:6px}.hovi-marks .hovi-pill,.hovi-mtime{flex-shrink:0}',
+      'h6:has(+ .hovi-marks){flex-shrink:0;max-width:50%;overflow:hidden;text-overflow:ellipsis}',
       '.hovi-pill{display:inline-block;max-width:120px;padding:0 7px;border-radius:9px;color:#fff;font:500 11px/18px var(--primary-font-family,Roboto,Arial,sans-serif);',
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hovi-head{display:inline-flex;align-items:center;gap:6px;margin-inline-end:8px;min-width:0}',
@@ -777,7 +797,7 @@
     var h = row.querySelector('h6');
     if (!h || !h.parentElement) return;
     var st = statusOf(chat), note = M.notes[chat], rem = M.reminders[chat];
-    var sig = [st ? st.id + st.name + st.color : '', note ? 1 : '', rem ? remindText(rem) : ''].join('|');
+    var sig = [st ? st.id + st.name + st.color : '', note ? firstLine(note).slice(0, 60) : '', rem ? remindText(rem) : ''].join('|');
     var mine = h.parentElement.querySelector(':scope > .hovi-marks');
     if (sig === '||') { if (mine) mine.remove(); return; }
     if (mine && mine.getAttribute('data-sig') === sig) return;
@@ -789,8 +809,8 @@
     }
     mine.setAttribute('data-sig', sig);
     mine.innerHTML = (st ? '<span class="hovi-pill" style="background:' + color(st.color) + ';color:' + ink(st.color) + '"></span>' : '') +
-      (note ? '<span title="Есть заметка">' + svg('note', 14) + '</span>' : '') +
-      (rem ? '<span class="' + (rem <= Date.now() ? 'due' : '') + '" title="Напоминание: ' + esc(remindText(rem)) + '">' + svg('bell', 14) + '</span>' : '');
+      (note ? '<span class="hovi-mnote" title="' + esc('Заметка: ' + note) + '">' + svg('note', 14) + '<span>' + esc(firstLine(note).slice(0, 60)) + '</span></span>' : '') +
+      (rem ? '<span class="hovi-mtime' + (rem <= Date.now() ? ' due' : '') + '" title="Напоминание: ' + esc(remindText(rem)) + '">' + svg('bell', 14) + esc(remindShort(rem)) + '</span>' : '');
     var pill = mine.querySelector('.hovi-pill');
     if (pill) { pill.textContent = st.name; pill.title = 'Статус: ' + st.name; }
   }
@@ -886,6 +906,7 @@
     if (document.hidden) { dirty = true; return; }
     try {
       var rows = document.querySelectorAll(ROW);
+      if (rows.length) css();
       for (var i = 0; i < rows.length; i++) {
         var n = nameOf(rows[i]);
         if (!n) continue;

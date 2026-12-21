@@ -164,6 +164,8 @@
     if (diff === -1) return 'вчера в ' + hm(at);
     return new Date(at).toLocaleDateString('ru', { day: 'numeric', month: 'short' }) + ' в ' + hm(at);
   }
+  // in the chat list: the time it was set for, «17:00» today, «завтра 9:00», «23 дек. 9:00»
+  function remindShort(at) { return remindText(at).replace(/^сегодня в /, '').replace(' в ', ' '); }
   function tap() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
 
   // ---- account pages ----
@@ -688,11 +690,13 @@
       var av = c.avatar ? 'background-image:url(\'' + css(c.avatar) + '\')' : 'background:' + chatColor(c.name);
       var tags = (st ? '<span class="pill" style="--c:' + st.color + '"><i></i>' + esc(st.name) + '</span>' : '') +
         (ls.length ? '<span class="lab" style="--c:' + ls[0].color + '">' + esc(ls[0].name) + (ls.length > 1 ? ' +' + (ls.length - 1) : '') + '</span>' : '');
-      var icons = (M.notes[key] ? ico('note', 'mi') : '') + (at ? ico('bell', 'mi' + (at <= now ? ' due' : '')) : '');
+      // the note's first words on a line of their own, read without opening the chat
+      var noteLine = M.notes[key] ? '<span class="nt">' + ico('note', 'ni') + '<span>' + esc(String(M.notes[key]).split('\n')[0].slice(0, 120)) + '</span></span>' : '';
+      var icons = at ? '<span class="rt' + (at <= now ? ' due' : '') + '">' + ico('bell', 'ni') + esc(remindShort(at)) + '</span>' : '';
       var muted = a.personalOnly && (c.kind === 'group' || c.kind === 'channel');
       return '<button class="gr' + (c.unread && !muted ? ' u' : '') + '" data-acc="' + a.id + '" data-chat="' + esc(c.name) + '" data-hold="chat"><span class="gw"><span class="c" style="' + av + '">' + (c.avatar ? '' : esc(initials(c.name))) + '</span>' +
         '<i style="background:' + a.color + '">' + esc((a.name[0] || '').toUpperCase()) + '</i></span><span class="gm"><span class="gt"><span class="gn">' + esc(c.name) + '</span>' + icons + '<small>' + esc(c.time) + '</small></span>' +
-        '<span class="gb">' + tags + '<span class="gp">' + esc(c.preview) + '</span>' + (c.unread ? '<b' + (muted ? ' class="mute"' : '') + '>' + c.unread + '</b>' : '') + '</span></span></button>';
+        '<span class="gb">' + tags + '<span class="gp">' + esc(c.preview) + '</span>' + (c.unread ? '<b' + (muted ? ' class="mute"' : '') + '>' + c.unread + '</b>' : '') + '</span>' + noteLine + '</span></button>';
     }).join('');
     if (!h) h = '<p class="empty">' + (q || filter !== 'all' ? 'Ничего не найдено' : S.accounts.length ? 'Чаты появятся, когда аккаунты загрузятся.' : 'Добавьте аккаунт.') + '</p>';
     var loading = S.accounts.filter(function (a) { return !cache(a.id).chats.length && live[a.id] && live[a.id].frame; });
@@ -1066,29 +1070,71 @@
     if (bc && !bc.done) return note('Рассылка уже идёт');
     var all = rowsAll().sort(function (x, y) { return tv(y[1].time) - tv(x[1].time) || x[2] - y[2]; });
     if (!all.length) return note('Чаты появятся, когда аккаунты загрузятся');
-    var picked = {};
+    var picked = {}, bf = 'all';
+    var keyOf = function (r) { return metaKey(r[0].id, r[1].name); };
+    // a chip shows the chats of a status, a label or an account; then tick them one by one or all at once
+    var inF = function (f, r) {
+      if (f === 'all') return true;
+      if (f === 'unread') return !!r[1].unread;
+      if (f.indexOf('s:') === 0) return M.chat_status[keyOf(r)] === f.slice(2);
+      if (f.indexOf('l:') === 0) return (S.chatLabels[keyOf(r)] || []).indexOf(f.slice(2)) >= 0;
+      return f === 'a:' + r[0].id;
+    };
+    var bchip = function (f, label, dot) {
+      var n = all.filter(function (r) { return inF(f, r); }).length;
+      return n || f === 'all' ? '<button data-p="' + esc(f) + '"' + (f === 'all' ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + esc(label) + ' <b>' + n + '</b></button>' : '';
+    };
     var box = sheet('<h2>Рассылка</h2><p class="sub">Одно сообщение в выбранные чаты, по одному, с паузами</p>' +
-      '<div class="scard pad"><div class="fld">Текст</div><textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …"></textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
-      '<div class="slbl">Кому <span id="bn"></span></div><div class="chips flat noswipe"><button data-p="unread">Непрочитанные</button><button data-p="none">Снять все</button>' +
-      S.accounts.map(function (a) { return '<button data-p="a:' + a.id + '"><i style="background:' + a.color + '"></i>' + esc(a.name) + '</button>'; }).join('') + '</div>' +
+      '<div class="scard pad"><div class="fld fldrow">Текст' + (M.templates.length ? '<button class="lnk" id="btpl">Шаблоны</button>' : '') + '</div>' +
+      (M.templates.length ? '<div class="mgroup tpls" id="btpls" hidden>' + M.templates.slice(0, 30).map(function (t, i) { return '<button class="mi tpl" data-t="' + i + '">' + ico('bolt') + '<span><b>' + esc(t.title) + '</b><small>' + esc(t.text) + '</small></span></button>'; }).join('') + '</div>' : '') +
+      '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …"></textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
+      '<div class="slbl">Кому <span id="bn"></span></div><div class="chips flat noswipe">' + bchip('all', 'Все чаты') + bchip('unread', 'Непрочитанные') +
+      M.statuses.map(function (x) { return bchip('s:' + x.id, x.name, x.color); }).join('') +
+      S.labels.map(function (l) { return bchip('l:' + l.id, l.name, l.color); }).join('') +
+      (S.accounts.length > 1 ? S.accounts.map(function (a) { return bchip('a:' + a.id, a.name, a.color); }).join('') : '') + '</div>' +
+      '<div class="bsel"><span id="bshown"></span><button class="lnk" id="ball"></button><button class="lnk" id="bnone" hidden>Снять все</button></div>' +
       '<div class="picks">' + all.map(function (r, i) {
         var a = r[0], c = r[1];
-        return '<label class="pk"><input type="checkbox" data-i="' + i + '"><span class="box">' + ico('check') + '</span><span class="gw sm"><span class="c" style="background:' + chatColor(c.name) + '">' + esc(initials(c.name)) + '</span><i style="background:' + a.color + '">' + esc((a.name[0] || '').toUpperCase()) + '</i></span><span class="gn">' + esc(c.name) + '</span>' + (c.unread ? '<b>' + c.unread + '</b>' : '') + '</label>';
+        var st = statusOf(keyOf(r));
+        return '<label class="pk"><input type="checkbox" data-i="' + i + '"><span class="box">' + ico('check') + '</span><span class="gw sm"><span class="c" style="background:' + chatColor(c.name) + '">' + esc(initials(c.name)) + '</span><i style="background:' + a.color + '">' + esc((a.name[0] || '').toUpperCase()) + '</i></span><span class="gn">' + esc(c.name) + '</span>' + (st ? '<span class="pill" style="--c:' + st.color + '"><i></i>' + esc(st.name) + '</span>' : '') + (c.unread ? '<b>' + c.unread + '</b>' : '') + '</label>';
       }).join('') + '</div>' +
       '<div class="slbl">Осторожность</div><div class="scard"><div class="srow"><div class="st"><b>Пауза между сообщениями</b><small>Случайная, в секундах, не меньше ' + PAUSE_FLOOR + '</small></div><input class="num" id="bmin" inputmode="numeric" value="' + S.bc.min + '"><span class="dash">–</span><input class="num" id="bmax" inputmode="numeric" value="' + S.bc.max + '"></div>' +
       '<div class="srow"><div class="st"><b>Не больше в день</b><small>С одного аккаунта, вместе с пересылками. И не больше ' + HOUR_MAX + ' в час</small></div><input class="num" id="blim" inputmode="numeric" value="' + S.bc.limit + '"></div></div>' +
       '<button class="pbtn sticky" id="bgo">Начать рассылку</button><button class="gbtn" data-act="close">Отмена</button>', { tall: true });
-    var count = function () { var n = Object.keys(picked).length; box.querySelector('#bn').textContent = n ? '· ' + n : ''; box.querySelector('#bgo').textContent = n ? 'Начать рассылку · ' + n : 'Начать рассылку'; };
-    var sync = function () { Array.prototype.forEach.call(box.querySelectorAll('.pk input'), function (x) { x.checked = !!picked[x.dataset.i]; }); count(); };
+    var shownIdx = function () { var out = []; all.forEach(function (r, i) { if (inF(bf, r)) out.push(i); }); return out; };
+    var count = function () {
+      var n = Object.keys(picked).length; box.querySelector('#bn').textContent = n ? '· ' + n : ''; box.querySelector('#bgo').textContent = n ? 'Начать рассылку · ' + n : 'Начать рассылку';
+      var sh = shownIdx(), sel = sh.filter(function (i) { return picked[i]; }).length, every = sh.length && sel === sh.length;
+      box.querySelector('#bshown').textContent = 'Показано ' + sh.length + (sel ? ', отмечено ' + sel : '');
+      var ba = box.querySelector('#ball'); ba.textContent = every ? 'Снять отметки' : 'Отметить всех (' + sh.length + ')'; ba.dataset.all = every ? '1' : ''; ba.hidden = !sh.length;
+      box.querySelector('#bnone').hidden = !n;
+    };
+    var sync = function () {
+      Array.prototype.forEach.call(box.querySelectorAll('.pk input'), function (x) { x.checked = !!picked[x.dataset.i]; x.closest('.pk').hidden = !inF(bf, all[+x.dataset.i]); });
+      Array.prototype.forEach.call(box.querySelectorAll('.chips [data-p]'), function (b) { b.classList.toggle('on', b.dataset.p === bf); });
+      count();
+    };
     box.querySelector('.picks').addEventListener('change', function (e) { var i = e.target.dataset.i; if (e.target.checked) picked[i] = 1; else delete picked[i]; tap(); count(); });
     box.querySelector('.chips').addEventListener('click', function (e) {
       var b = e.target.closest('[data-p]'); if (!b) return; tap();
-      var p = b.dataset.p;
-      if (p === 'none') picked = {};
-      all.forEach(function (r, i) { if ((p === 'unread' && r[1].unread) || p === 'a:' + r[0].id) picked[i] = 1; });
+      bf = b.dataset.p;
       sync();
     });
-    count();
+    box.querySelector('#ball').addEventListener('click', function () {
+      tap(); var on = !this.dataset.all;
+      shownIdx().forEach(function (i) { if (on) picked[i] = 1; else delete picked[i]; });
+      sync();
+    });
+    box.querySelector('#bnone').addEventListener('click', function () { tap(); picked = {}; sync(); });
+    // «Шаблоны»: a saved text goes into the field
+    if (box.querySelector('#btpl')) {
+      box.querySelector('#btpl').addEventListener('click', function () { tap(); var l = box.querySelector('#btpls'); l.hidden = !l.hidden; });
+      box.querySelector('#btpls').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-t]'); if (!b) return; tap();
+        box.querySelector('#bt').value = M.templates[+b.dataset.t].text; box.querySelector('#btpls').hidden = true;
+      });
+    }
+    sync();
     box.querySelector('#bgo').addEventListener('click', function () {
       var text = box.querySelector('#bt').value.trim();
       if (!text) { box.querySelector('#bt').focus(); return note('Напишите текст рассылки'); }
