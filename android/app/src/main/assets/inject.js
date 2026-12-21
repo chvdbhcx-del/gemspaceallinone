@@ -105,6 +105,23 @@
   try { if (localStorage.getItem('hovi-signed-in') === '1') window.__gemspaceInstall(); } catch (e) {}
 
   // the chat list read by chats.js goes to Hivo Space's "Все чаты"
+  // Is a chat open: the message field shows at the bottom of the page. Hivo Space then slides its capsule away,
+  // so it does not cover the field (as Hivo Space, Hivo WA and Hivo Max do on iPhone).
+  (function () {
+    var was = null;
+    setInterval(function () {
+      var open = false;
+      var els = document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"], input:not([type])');
+      for (var i = 0; i < els.length && !open; i++) {
+        var r = els[i].getBoundingClientRect();
+        open = r.width > 120 && r.height > 0 && r.bottom > innerHeight - 160 && r.top < innerHeight;
+      }
+      if (open !== was) {
+        was = open;
+        try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chatOpen', open: open })); } catch (e) {}
+      }
+    }, 600);
+  })();
   window.__gemspaceSendChats = function (chats, personal) {
     var p = typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1;
     try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chats', chats: chats, personal: p })); } catch (e) {}
