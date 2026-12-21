@@ -1008,11 +1008,11 @@ class MainActivity : AppCompatActivity() {
                     scaleX = 0.3f; scaleY = 0.3f
                     animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
                 }
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(38) })
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(44) })
             else if (dot) iconBox.addView(View(context).apply {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.honey)) }
-            }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.START or Gravity.TOP).apply { leftMargin = dp(41); topMargin = dp(3) })
-            addView(iconBox, LinearLayout.LayoutParams(dp(64), dp(30)))
+            }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.START or Gravity.TOP).apply { leftMargin = dp(47); topMargin = dp(3) })
+            addView(iconBox, LinearLayout.LayoutParams(dp(76), dp(30))) // wide enough for «99+» right of the icon
             addView(TextView(context).apply {
                 text = label
                 textSize = 11f
