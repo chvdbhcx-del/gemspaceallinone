@@ -89,7 +89,7 @@ iframe{border:0;width:100%;height:calc(100% - 102px - 16px);display:block;backgr
 
 :root.light{--bar:#f4f4f5;--page:#fff;--card:#fff;--fg:#18181b;--muted:#6e6d73;--line:#e4e4e7;--float:#fff}
 /* the floating glass capsule (MainActivity.buildDock): a view over the pages, which Android cannot blur behind, so a denser tint, a top sheen, a light rim and a shadow.
-   The «Функции» menu is its own window: Android 12+ blurs what is behind it (setBackgroundBlurRadius), as backdrop-filter here */
+   The «Функции» menu is its own window over a blurred copy of the screen under it (MainActivity.frosted), as backdrop-filter here */
 .dock{position:fixed;z-index:5;left:12px;right:12px;bottom:26px;height:64px;padding:4px;box-sizing:border-box;display:flex;border-radius:32px;
   background:linear-gradient(to bottom,rgba(255,255,255,.07),rgba(255,255,255,0) 60%) #1d1c1ff2;box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 1px rgba(255,255,255,.09),0 0 0 1px rgba(255,255,255,.04),0 6px 20px rgba(0,0,0,.45)}
 .light .dock{background:linear-gradient(to bottom,rgba(255,255,255,.6),rgba(255,255,255,0) 60%) #fffffff2;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 1px rgba(0,0,0,.06),0 6px 20px rgba(22,22,22,.16)}
@@ -100,8 +100,8 @@ iframe{border:0;width:100%;height:calc(100% - 102px - 16px);display:block;backgr
 .dock .di{position:relative;width:28px;height:26px;display:grid;place-items:center}.dock .di svg{width:25px;height:25px;fill:currentColor}
 .dock .cnt{position:absolute;left:22px;top:-5px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:#d32f2f;color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;line-height:1}
 .fmenu{position:fixed;z-index:6;bottom:100px;width:300px;padding:6px;box-sizing:border-box;border-radius:26px;display:none;
-  background:linear-gradient(to bottom,rgba(255,255,255,.06),transparent 50%),rgba(29,28,31,.88);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 1px rgba(255,255,255,.09),0 12px 40px rgba(0,0,0,.5)}
-.light .fmenu{background:linear-gradient(to bottom,rgba(255,255,255,.6),transparent 50%),rgba(255,255,255,.88);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(0,0,0,.06),0 12px 40px rgba(0,0,0,.2)}
+  background:linear-gradient(to bottom,rgba(255,255,255,.06),transparent 50%),rgba(29,28,31,.62);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 1px rgba(255,255,255,.09),0 12px 40px rgba(0,0,0,.5)}
+.light .fmenu{background:linear-gradient(to bottom,rgba(255,255,255,.6),transparent 50%),rgba(255,255,255,.62);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(0,0,0,.06),0 12px 40px rgba(0,0,0,.2)}
 .fmenu .it{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:20px}
 .fmenu .fic{width:30px;height:30px;flex:none;display:grid;place-items:center}.fmenu .fic svg{width:26px;height:26px;fill:var(--acc)}.light .fmenu .fic svg{fill:#d32f2f}
 .fmenu .fl{flex:1;min-width:0;display:flex;flex-direction:column}.fmenu b{font-size:16px;font-weight:700}.fmenu small{font-size:12.5px;color:var(--muted);font-weight:600}

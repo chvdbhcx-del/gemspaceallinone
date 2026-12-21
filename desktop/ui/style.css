@@ -999,3 +999,7 @@ body:not([data-view="grid"]):not([data-view="list"]) #gear.active, body:not([dat
 #overlay.closing.section-mode.form-mode #ov-body { animation: hv-m-slide-out-back 150ms var(--hv-ease-exit) forwards; }
 @media (prefers-reduced-motion: reduce) { #overlay.section-mode.form-mode #ov-body { animation: none !important; } }
 #overlay.section-mode { left: var(--ov-left, 0px); }
+/* «Кнопки на полосе»: a line on top of the card, «Открыть» beside a hidden button's switch */
+.set-note { margin: 0; padding: 12px 0 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.rail-row .rail-open { margin-right: 6px; color: var(--accent); }
+.rail-row .rail-open[hidden] { display: none; }
