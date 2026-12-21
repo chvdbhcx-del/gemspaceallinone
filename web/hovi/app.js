@@ -428,14 +428,38 @@
       '<button data-act="settings"><span class="di">' + ico('gear') + '</span>Настройки</button>';
     d.hidden = !S.accounts.length;
   }
+  // «Функции»: стеклянное меню выплывает над кнопкой капсулы (как в Hivo WA и Hivo Max для iPhone)
+  var fmenu = null;
   function featsSheet() {
-    var fn = S.feed.length;
-    actionSheet('Функции', '', [
-      { icon: 'bell', label: 'Входящие', hint: fn ? 'новых: ' + fn : 'Новые сообщения всех аккаунтов одной лентой', go: function () { closeSheet(); openTab('feed'); } },
-      { icon: 'mega', label: 'Рассылка', hint: bc && !bc.done ? 'идёт' : 'Одно сообщение в выбранные чаты', go: function () { broadcastSheet(); } },
-      { icon: 'bot', label: 'Автоответы', hint: autoOn() ? 'включены' : 'Нерабочее время, ИИ, автоповтор', go: function () { autoSheet(); } },
-    ]);
+    if (fmenu) return closeFmenu();
+    var fn = S.feed.length, items = [
+      ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }],
+      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'одно сообщение в выбранные чаты', 0, function () { broadcastSheet(); }],
+      ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }],
+    ];
+    var m = document.createElement('div');
+    m.id = 'fmenu'; m.className = 'fmenu'; m.setAttribute('role', 'menu');
+    m.innerHTML = items.map(function (it, i) {
+      return '<button role="menuitem" data-i="' + i + '"><span class="fic">' + ico(it[0]) + '</span><span class="fl"><b>' + it[1] + '</b><small>' + esc(it[2]) + '</small></span>' +
+        (it[3] ? '<span class="fcnt">' + (it[3] > 99 ? '99+' : it[3]) + '</span>' : '') + '</button>';
+    }).join('');
+    var btn = $('dock').querySelector('[data-act="feats"]'), r = btn.getBoundingClientRect();
+    document.body.appendChild(m);
+    var w = m.offsetWidth, left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    m.style.left = left + 'px';
+    m.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
+    fmenu = m; btn.classList.add('open');
+    m.addEventListener('click', function (e) { var b = e.target.closest('[data-i]'); if (b) { tap(); closeFmenu(); items[+b.dataset.i][4](); } });
   }
+  function closeFmenu() {
+    if (!fmenu) return;
+    var m = fmenu; fmenu = null;
+    var b = $('dock').querySelector('[data-act="feats"]'); if (b) b.classList.remove('open');
+    m.classList.add('out'); setTimeout(function () { m.remove(); }, 160);
+  }
+  document.addEventListener('click', function (e) {
+    if (fmenu && !e.target.closest('#fmenu') && !e.target.closest('#dock [data-act="feats"]')) closeFmenu();
+  }, true);
   function renderStrip() {
     document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '');
     var t = total();

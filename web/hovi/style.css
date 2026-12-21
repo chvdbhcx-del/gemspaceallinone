@@ -348,12 +348,12 @@ body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .
 /* Нижняя панель — плавающая стеклянная капсула (как в Hivogram, Hivo WA и Hivo Max для iPhone, iOS 26):
    полупрозрачная заливка, размытие фона, блик сверху, светлый кант и тень. Страницы аккаунтов идут под ней. */
 :root { --dockH: 64px; --dockGap: max(var(--bot), 12px); --dock: calc(var(--dockH) + var(--dockGap) + 8px);
-  --glass: color-mix(in srgb, var(--bar) 84%, transparent); --glass-hi: #ffffffc7; --glass-bd: #0000000f; --el2: 0 0 0 1px #1616160f, 0 4px 16px #16161614; }
+  --glass: color-mix(in srgb, var(--bar) 55%, transparent); --glass-hi: #ffffffc7; --glass-bd: #0000000f; --el2: 0 0 0 1px #1616160f, 0 4px 16px #16161614; }
 @media (prefers-color-scheme: dark) { :root { --glass-hi: #ffffff2e; --glass-bd: #ffffff17; --el2: 0 0 0 1px #ffffff14, 0 4px 16px #0000004d; } }
 .dock { z-index: 15; position: fixed; left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); bottom: var(--dockGap);
   height: var(--dockH); padding: 4px; box-sizing: border-box; display: flex; border-radius: 999px;
   background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-hi) 45%, transparent), transparent 60%), var(--glass);
-  -webkit-backdrop-filter: blur(2rem) saturate(1.4); backdrop-filter: blur(2rem) saturate(1.4);
+  -webkit-backdrop-filter: blur(1.25rem) saturate(1.8); backdrop-filter: blur(1.25rem) saturate(1.8);
   box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-bd), var(--el2); }
 .dock button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 999px;
   font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; transition: background-color .2s, color .2s, transform .1s; touch-action: manipulation; }
@@ -371,3 +371,25 @@ body.kb .dock { display: none; }
 @media (prefers-reduced-motion: reduce) { .dock button { transition: none; } .dock button:active { transform: none; } }
 body.in-chat .dock { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 .dock { transition: transform .3s cubic-bezier(.2,.8,.2,1), opacity .2s; }
+
+/* меню «Функции»: стеклянное, выплывает из кнопки над капсулой */
+.fmenu { position: fixed; z-index: 16; bottom: calc(var(--dockGap) + var(--dockH) + 10px); width: min(300px, calc(100% - 24px)); padding: 6px; box-sizing: border-box; border-radius: 26px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-hi) 45%, transparent), transparent 60%), var(--glass);
+  -webkit-backdrop-filter: blur(1.25rem) saturate(1.8); backdrop-filter: blur(1.25rem) saturate(1.8);
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-bd), 0 12px 40px rgba(0,0,0,.25), var(--el2);
+  transform-origin: var(--ox, 50%) calc(100% + 40px); animation: fmIn .26s cubic-bezier(.2,.9,.25,1.15) both; }
+body.lay-bottom .fmenu { bottom: calc(var(--dockGap) + 74px + var(--dockH) + 10px); }
+.fmenu.out { animation: fmOut .16s ease-in both; }
+.fmenu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 20px; text-align: left; }
+.fmenu button:active { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.fmenu .fic { width: 34px; height: 34px; flex: none; border-radius: 11px; background: var(--acc); color: #fff; display: grid; place-items: center; }
+.fmenu .fic svg { width: 20px; height: 20px; fill: currentColor; }
+.fmenu .fl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fmenu b { font-size: 16px; font-weight: 600; }
+.fmenu small { font-size: 12.5px; color: var(--muted); }
+.fmenu .fcnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--acc); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-sizing: border-box; }
+.dock button.open { color: var(--acc); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.dock:has(.open) button.on:not(.open) { background: none; color: var(--muted); }
+@keyframes fmIn { from { opacity: 0; transform: scale(.6) translateY(30px); } }
+@keyframes fmOut { to { opacity: 0; transform: scale(.8) translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .fmenu, .fmenu.out { animation: none; } }
