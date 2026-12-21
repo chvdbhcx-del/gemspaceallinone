@@ -349,7 +349,8 @@ function renderRail(prev) {
   // «Все чаты» can be turned off in the settings; an open column closes with it
   const noFeed = state.settings && state.settings.show_feed === false;
   if (noFeed && panelOpen) setPanel(false);
-  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; $('#bcast').hidden = none; $('#autoreply').hidden = none; $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none; $('#add').hidden = none;
+  $('#feed').hidden = none || noFeed; $('#inbox').hidden = none || noFeed; const noTools = state.settings && state.settings.tools_on_rail === false;
+  $('#bcast').hidden = none || noTools; $('#autoreply').hidden = none || noTools; $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -1522,7 +1523,9 @@ async function openOverlay(kind, a) {
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
         ${row(CHATS_PATH, 's-feed', s.show_feed !== false, 'Кнопки «Входящие» и «Все чаты»', 'Сверху панели аккаунтов: новые сообщения и чаты всех аккаунтов одним списком')}
-        ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Кнопка поиска на полосе', 'Под «Автоответы». Без неё поиск аккаунтов открывается по Ctrl+K')}
+        ${row(MEGA_PATH, 's-tools', s.tools_on_rail !== false, 'Кнопки «Рассылка» и «Автоответы»', 'Сверху панели аккаунтов. Без них «Автоответы» здесь, в настройках, а «Рассылка» в «Все чаты» и по кнопке ниже')}
+        <div class="set-row" id="s-bc-row"${s.tools_on_rail !== false ? ' hidden' : ''}><span class="af-ic">${icon(MEGA_PATH)}</span><span class="af-txt"><b>Рассылка</b><small>По базе всех аккаунтов</small></span><button type="button" class="link-btn" id="s-open-bc">Открыть</button></div>
+        ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Кнопка поиска на полосе', 'Под кнопками сверху панели. Без неё поиск аккаунтов открывается по Ctrl+K')}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1761,6 +1764,8 @@ async function openOverlay(kind, a) {
       sm.textContent = list ? 'В виде «Список» поиск всегда над аккаунтами' : sm.dataset.on;
     };
     syncFind();
+    $('#s-tools').addEventListener('change', () => { $('#s-bc-row').hidden = $('#s-tools').checked; });
+    $('#s-open-bc').onclick = async () => { if (await save()) openOverlay('broadcast'); };
     // «Как часто проверять»: the preset's values, or the user's own under «Свои», and what they cost
     const paceOwn = () => {
       const n = (id, lo, hi, d) => Math.max(lo, Math.min(hi, parseInt($(id).value, 10) || d));
@@ -1850,11 +1855,12 @@ async function openOverlay(kind, a) {
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       show_feed: $('#s-feed').checked,
       find_on_rail: $('#s-find').checked,
+      tools_on_rail: $('#s-tools').checked,
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'find_on_rail']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : k === 'find_on_rail' ? state.settings[k] === true : state.settings[k]));
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'show_feed', 'find_on_rail', 'tools_on_rail']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'show_feed' ? state.settings[k] !== false : k === 'find_on_rail' ? state.settings[k] === true : k === 'tools_on_rail' ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
       paintSort();
@@ -2093,6 +2099,8 @@ const toolMenu = (key, el, text) => async (e) => {
   await toolMenuRef.popup();
 };
 $('#feed').oncontextmenu = toolMenu('show_feed', $('#feed'), 'Скрыть «Все чаты» (вернуть: Настройки → Окно)');
+$('#bcast').oncontextmenu = toolMenu('tools_on_rail', $('#bcast'), 'Скрыть «Рассылку» и «Автоответы» (вернуть: Настройки → Общие)');
+$('#autoreply').oncontextmenu = toolMenu('tools_on_rail', $('#autoreply'), 'Скрыть «Рассылку» и «Автоответы» (вернуть: Настройки → Общие)');
 $('#find').oncontextmenu = toolMenu('find_on_rail', $('#find'), 'Скрыть кнопку поиска (вернуть: Настройки → Окно)');
 $('#p-close').onclick = () => setPanel(false);
 // the search waits for a pause in typing: every letter would go through some thousands of chats
