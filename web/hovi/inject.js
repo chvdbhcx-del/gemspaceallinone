@@ -195,6 +195,20 @@
   function host() { try { return window.parent.__hoviHost || null; } catch (e) { return null; } }
   function post(o) { var h = host(); if (h) try { h.bridge(acc, o); } catch (e) {} }
   window.GemspaceBridge = { postMessage: function (s) { try { post(JSON.parse(s)); } catch (e) {} } };
+  // Открыт ли чат: внизу страницы видно поле ввода сообщения. Тогда оболочка прячет нижнюю капсулу,
+  // чтобы она не закрывала поле (как в Hivo WA и Hivo Max для iPhone).
+  (function () {
+    var was = null;
+    setInterval(function () {
+      var open = false;
+      var els = document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"], input:not([type])');
+      for (var i = 0; i < els.length && !open; i++) {
+        var r = els[i].getBoundingClientRect();
+        open = r.width > 120 && r.height > 0 && r.bottom > innerHeight - 160 && r.top < innerHeight;
+      }
+      if (open !== was) { was = open; post({ t: 'chatOpen', open: open }); }
+    }, 600);
+  })();
   window.__gemspaceSendChats = function (chats, personal) {
     post({ t: 'chats', chats: chats, personal: typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1 });
   };

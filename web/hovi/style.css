@@ -344,3 +344,30 @@ body:not(.lay-list) .list, body:not(.lay-list) .pages { animation: hvm-fade-in .
 .sh-head .x { width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--group); color: var(--muted); font-size: 16px; font-family: inherit; }
 .sh-head .x:active { scale: .96; }
 .ver { text-align: center; color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+
+/* Нижняя панель — плавающая стеклянная капсула (как в Hivogram, Hivo WA и Hivo Max для iPhone, iOS 26):
+   полупрозрачная заливка, размытие фона, блик сверху, светлый кант и тень. Страницы аккаунтов идут под ней. */
+:root { --dockH: 64px; --dockGap: max(var(--bot), 12px); --dock: calc(var(--dockH) + var(--dockGap) + 8px);
+  --glass: color-mix(in srgb, var(--bar) 84%, transparent); --glass-hi: #ffffffc7; --glass-bd: #0000000f; --el2: 0 0 0 1px #1616160f, 0 4px 16px #16161614; }
+@media (prefers-color-scheme: dark) { :root { --glass-hi: #ffffff2e; --glass-bd: #ffffff17; --el2: 0 0 0 1px #ffffff14, 0 4px 16px #0000004d; } }
+.dock { z-index: 15; position: fixed; left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); bottom: var(--dockGap);
+  height: var(--dockH); padding: 4px; box-sizing: border-box; display: flex; border-radius: 999px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-hi) 45%, transparent), transparent 60%), var(--glass);
+  -webkit-backdrop-filter: blur(2rem) saturate(1.4); backdrop-filter: blur(2rem) saturate(1.4);
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-bd), var(--el2); }
+.dock button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; transition: background-color .2s, color .2s, transform .1s; touch-action: manipulation; }
+.dock button:active { transform: scale(.94); }
+.dock button.on { color: var(--acc); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.dock .di { position: relative; width: 28px; height: 26px; display: grid; place-items: center; }
+.dock .di svg { width: 25px; height: 25px; fill: currentColor; }
+.dock .badge { top: -4px; right: -12px; left: auto; }
+.dock .badge.dot { right: -2px; }
+body.lay-bottom .dock { bottom: calc(var(--dockGap) + 74px); }
+body.kb .dock { display: none; }
+/* списки не прячут последние строки под капсулой */
+.rows, .list .rows, #hrows { padding-bottom: var(--dock); }
+.welcome { padding-bottom: calc(24px + var(--dock)); }
+@media (prefers-reduced-motion: reduce) { .dock button { transition: none; } .dock button:active { transform: none; } }
+body.in-chat .dock { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+.dock { transition: transform .3s cubic-bezier(.2,.8,.2,1), opacity .2s; }
