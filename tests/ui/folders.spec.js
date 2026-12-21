@@ -113,6 +113,12 @@ const BUNDLE = `(function () {
     if (u.pathname === '/bundle.js') return r.fulfill({ contentType: 'text/javascript', body: BUNDLE });
     return r.fulfill({ contentType: 'text/html', body: PAGE });
   });
+  // statuses as shared/crm.js gives them (by the chat's name)
+  await ctx.addInitScript({ content: `
+    window.__st = { list: [{ id: 's-inv', name: 'Инвестор', color: '#e53935' }, { id: 's-bank', name: 'Банки', color: '#1e88e5' }, { id: 's-none', name: 'Пусто', color: '#00a884' }],
+      of: { 'Ирина Морозова': 's-inv', 'Бухгалтерия': 's-inv', 'Ольга': 's-bank' } };
+    window.__hoviStatusList = () => window.__st.list;
+    window.__hoviStatusIdOf = (n) => window.__st.of[n] || '';` });
   await ctx.addInitScript({ content: FOLDERS });
   const p = await ctx.newPage();
   const errors = [];
@@ -134,7 +140,7 @@ const BUNDLE = `(function () {
   assert.ok(await p.evaluate(() => document.querySelector('.hovi-folders').nextElementSibling.id === 'holder'), 'tabs are not right above the list');
   await settle();
   let s = await state();
-  assert.deepStrictEqual(s.nums, ['5', '2'], 'tab counts: ' + s.nums);
+  assert.deepStrictEqual(s.nums, ['5', '2', '2', ''], 'tab counts: ' + s.nums);
   assert.strictEqual(s.on, 'all');
   assert.strictEqual(s.title, '(11) Gem Space');
   assert.strictEqual((await names()).length, 7);
@@ -155,7 +161,7 @@ const BUNDLE = `(function () {
   // a personal chat with a new message: the «Личные» count follows
   await p.evaluate(() => window.__act('g6', 'numberOfUnread', 1));
   await settle();
-  assert.deepStrictEqual((await state()).nums, ['6', '3']);
+  assert.deepStrictEqual((await state()).nums, ['6', '3', '2', '1']);
 
   // a Gem Space window lists every chat, and the folder comes back when it closes
   await p.click('#fwd');
@@ -193,6 +199,32 @@ const BUNDLE = `(function () {
   await p.fill('[data-test="group-search"] input', '');
   await settle();
   assert.strictEqual((await state()).hidden, false);
+
+  // a tab for every status some chat has (not «Пусто»); it shows only those chats, from Gem Space's «Чаты»
+  assert.deepStrictEqual(await p.$$eval('.hovi-ft', (b) => b.map((x) => x.getAttribute('data-f'))), ['all', 'p2p', 's:s-inv', 's:s-bank']);
+  await p.click('.hovi-ft[data-f="s:s-inv"]');
+  await settle();
+  s = await state();
+  assert.strictEqual(s.panel, 'chats');
+  assert.strictEqual(s.on, 's:s-inv');
+  assert.deepStrictEqual(await names(), ['Ирина Морозова', 'Бухгалтерия']);
+  assert.deepStrictEqual(s.nums, ['6', '3', '2', '1']);
+  assert.strictEqual(s.title, '(13) Gem Space', 'the page title changed with the status folder');
+  // a status set on another chat: the folder follows at once
+  await p.evaluate(() => { window.__st.of['Денис Карпов'] = 's-inv'; window.__hoviFoldersChanged(); });
+  await settle();
+  assert.deepStrictEqual(await names(), ['Ирина Морозова', 'Денис Карпов', 'Бухгалтерия']);
+  // the arrow keys go through every tab
+  await p.focus('.hovi-ft[data-f="s:s-inv"]');
+  await p.keyboard.press('ArrowRight');
+  await settle();
+  assert.deepStrictEqual(await names(), ['Ольга']);
+  // a status deleted: its folder ends, «Все» is back
+  await p.evaluate(() => { window.__st.list = window.__st.list.filter((x) => x.id !== 's-bank'); window.__hoviFoldersChanged(); });
+  await settle();
+  s = await state();
+  assert.strictEqual(s.on, 'all');
+  assert.strictEqual((await names()).length, 7);
 
   // the choice survives a reload
   await p.click('.hovi-ft[data-f="p2p"]');

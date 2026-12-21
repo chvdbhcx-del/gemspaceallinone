@@ -15,7 +15,7 @@ const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16
 const BC_HOUR = 30, BC_EVERY = 10, BC_REST_MIN = 180, BC_REST_MAX = 360;
 const bcClock = (ms) => new Date(Date.now() + ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
-let bcDraft = { text: '', picked: new Set(), q: '' }; // what the form shows, kept while the rail lives
+let bcDraft = { text: '', picked: new Set(), q: '', f: 'all' }; // what the form shows, kept while the rail lives
 let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open, visible }
 let bcStarting = false; // between «Начать» and the run: a double click must not start two broadcasts at once
 
@@ -50,7 +50,7 @@ async function bcRestore() {
   if (!left.length) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
   bc = { items, text: p.text, i: items.length, stop: true, done: true, open: false,
     reason: `Рассылка прервалась: Hivo Space был закрыт. Не отправлено ${left.length}, эти чаты уже выбраны в «Рассылке», чтобы продолжить.` };
-  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, picked: new Set(left), q: '' };
+  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, picked: new Set(left), q: '', f: 'all' };
   renderBc();
 }
 
@@ -92,16 +92,18 @@ function bcForm(body) {
     <div class="af-hero"><span class="af-ava set-ava">${icon(MEGA_PATH)}</span><h1>Рассылка</h1>
       <p>Текст уйдёт в выбранные чаты по очереди, с паузой между сообщениями.<span class="bc-lead-more"> Только в чаты, которые уже есть в ваших аккаунтах.</span></p></div>
     <div class="af-card">
-      <label class="af-field"><span>Текст</span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
+      <label class="af-field"><span class="bc-to">Текст<button type="button" class="btn ghost small bc-tpl" id="bc-tpl" aria-haspopup="menu">Шаблоны ▾</button></span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
       <div class="hint bad" id="bc-text-err" role="alert"></div>
       <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
     </div>
     <div class="af-card">
       <div class="af-field"><span class="bc-to">Кому <b id="bc-n" class="bc-n"></b><button type="button" class="btn ghost small bc-none" id="bc-none" hidden>Снять все</button></span>
-        <div class="chips bc-chips">
-          ${(state.labels || []).map((l) => `<button type="button" class="chip" data-l="${esc(l.id)}"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)}</button>`).join('')}
-          <button type="button" class="chip" data-k="all">Все чаты</button>
+        <div class="chips bc-chips" role="tablist" aria-label="Показать чаты">
+          <button type="button" class="chip" data-f="all">Все чаты <b></b></button>
+          ${(state.statuses || []).map((x) => `<button type="button" class="chip" data-f="s:${esc(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)} <b></b></button>`).join('')}
+          ${(state.labels || []).map((l) => `<button type="button" class="chip" data-f="l:${esc(l.id)}"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)} <b></b></button>`).join('')}
         </div>
+        <div class="bc-sel"><span class="hint" id="bc-shown"></span><button type="button" class="btn ghost small" id="bc-allin"></button></div>
         <label class="bc-search">${icon(SEARCH_PATH)}<input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
         <div class="bc-list" id="bc-list"></div>
         <div class="hint bad" id="bc-list-err" role="alert"></div>
@@ -119,38 +121,62 @@ function bcForm(body) {
   </div>`;
 
   const list = $('#bc-list');
+  // a chip shows the chats of a status or a label (or all of them); the user then ticks whom to send to,
+  // or every chat shown at once
+  const inF = (f, x) => f === 'all' || (f.startsWith('s:') ? (state.chat_status || {})[bcKey(x.account, x.name)] === f.slice(2) : labelIds(x.account, x.name).includes(f.slice(2)));
+  const chipEls = [...body.querySelectorAll('.bc-chips .chip')];
+  if (!chipEls.some((c) => c.dataset.f === bcDraft.f)) bcDraft.f = 'all';
+  chipEls.forEach((c) => { const n = chats.filter((x) => inF(c.dataset.f, x)).length; c.querySelector('b').textContent = n || ''; c.hidden = !n && c.dataset.f !== 'all' && c.dataset.f !== bcDraft.f; });
+  let shown = [];
   const draw = () => {
     const q = bcDraft.q.trim().toLowerCase();
-    const shown = chats.filter((c) => !q || c.name.toLowerCase().includes(q));
+    shown = chats.filter((c) => inF(bcDraft.f, c) && (!q || c.name.toLowerCase().includes(q)));
     list.innerHTML = shown.length ? shown.map((c) => {
       const a = accounts.get(c.account);
       const k = bcKey(c.account, c.name);
+      const st = statusOf(k);
       return `<label class="bc-row"><input type="checkbox" data-k="${esc(k)}" ${bcDraft.picked.has(k) ? 'checked' : ''}>
-        <span class="bc-dot" style="background:${esc(a.color)}"></span><span class="bc-name">${esc(c.name)}</span>${tagsHtml(c.account, c.name)}<span class="bc-acc">${esc(a.name)}</span></label>`;
-    }).join('') : `<div class="hint bc-empty">${chats.length ? 'Ничего не найдено' : 'Список чатов ещё не загрузился. Откройте аккаунты и подождите немного.'}</div>`;
+        <span class="bc-dot" style="background:${esc(a.color)}"></span><span class="bc-name">${esc(c.name)}</span>${st ? `<span class="st" style="--c:${esc(st.color)}"><i></i>${esc(st.name)}</span>` : ''}${tagsHtml(c.account, c.name)}<span class="bc-acc">${esc(a.name)}</span></label>`;
+    }).join('') : `<div class="hint bc-empty">${chats.length ? (bcDraft.f !== 'all' && !q ? 'Здесь чатов нет' : 'Ничего не найдено') : 'Список чатов ещё не загрузился. Откройте аккаунты и подождите немного.'}</div>`;
     list.querySelectorAll('input').forEach((cb) => { cb.onchange = () => { cb.checked ? bcDraft.picked.add(cb.dataset.k) : bcDraft.picked.delete(cb.dataset.k); count(); }; });
+    chipEls.forEach((c) => { const on = c.dataset.f === bcDraft.f; c.classList.toggle('on', on); c.setAttribute('aria-selected', on); });
     count();
   };
-  // the chats a chip stands for: "Все чаты" or every chat with that label
-  const chipKeys = (c) => chats.filter((x) => c.dataset.k === 'all' || labelIds(x.account, x.name).includes(c.dataset.l)).map((x) => bcKey(x.account, x.name));
-  const chipEls = [...body.querySelectorAll('.bc-chips .chip')];
   const count = () => {
     const n = bcDraft.picked.size;
     $('#bc-n').textContent = n ? `· выбрано ${n}` : '';
     $('#bc-none').hidden = !n;
     $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Начать рассылку';
     if (n) $('#bc-list-err').textContent = '';
-    chipEls.forEach((c) => { const keys = chipKeys(c); const on = keys.length > 0 && keys.every((k) => bcDraft.picked.has(k)); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
+    const keys = shown.map((x) => bcKey(x.account, x.name));
+    const all = keys.length > 0 && keys.every((k) => bcDraft.picked.has(k));
+    const sel = keys.filter((k) => bcDraft.picked.has(k)).length;
+    $('#bc-shown').textContent = keys.length ? `Показано ${keys.length}${sel ? `, отмечено ${sel}` : ''}` : '';
+    const b = $('#bc-allin');
+    b.hidden = !keys.length;
+    b.textContent = all ? 'Снять отметки' : `Отметить всех (${keys.length})`;
+    b.dataset.all = all ? '1' : '';
   };
-  chipEls.forEach((c) => {
-    c.onclick = () => {
-      const keys = chipKeys(c);
-      if (c.classList.contains('on')) keys.forEach((k) => bcDraft.picked.delete(k));
-      else keys.forEach((k) => bcDraft.picked.add(k));
-      draw();
-    };
-  });
+  chipEls.forEach((c) => { c.onclick = () => { bcDraft.f = c.dataset.f; draw(); }; });
+  $('#bc-allin').onclick = (e) => {
+    const keys = shown.map((x) => bcKey(x.account, x.name));
+    if (e.currentTarget.dataset.all) keys.forEach((k) => bcDraft.picked.delete(k)); else keys.forEach((k) => bcDraft.picked.add(k));
+    draw();
+  };
   $('#bc-none').onclick = () => { bcDraft.picked.clear(); draw(); };
+  // «Шаблоны»: a saved text goes into the field; the field's text can be kept as a new template (crm.js)
+  $('#bc-tpl').onclick = async () => {
+    const cur = $('#bc-text').value.trim();
+    const put = (t) => { $('#bc-text').value = t.text; bcDraft.text = t.text; textErr(''); $('#bc-text').focus(); };
+    const items = (state.templates || []).slice(0, 30).map((t) => ({ id: 'bt-' + t.id, text: t.title || t.text.split('\n')[0].slice(0, 40), action: () => put(t) }));
+    if (items.length) items.push({ item: 'Separator' });
+    items.push({ id: 'bt-save', text: 'Сохранить текст как шаблон', enabled: !!cur && (state.templates || []).length < 60, action: async () => {
+      const title = cur.split('\n')[0].slice(0, 40);
+      await saveTemplates((state.templates || []).concat({ id: newId('t'), title, text: cur }));
+      if (typeof toast === 'function') toast('Шаблон сохранён');
+    } });
+    try { const menu = await Menu.new({ items }); await menu.popup(); } catch (e) {}
+  };
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
   const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
   $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); };
@@ -179,7 +205,7 @@ function bcForm(body) {
       const order = bcChats().map((c) => bcKey(c.account, c.name)).filter((k) => bcDraft.picked.has(k));
       bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, i: 0, stop: false, done: false, open: true };
       bcStarting = false;
-      bcDraft = { text: '', picked: new Set(), q: '' };
+      bcDraft = { text: '', picked: new Set(), q: '', f: 'all' };
       bcPersist();
       await closeOverlay();
       if (!panelOpen) await setPanel(true);

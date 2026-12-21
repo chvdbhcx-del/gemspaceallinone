@@ -318,6 +318,32 @@ async function main() {
     assert.ok(rows.some((x) => /^Только личные сообщения/.test(x.text)), 'the personal item is there');
   });
 
+  await step('broadcast: a status chip shows its chats, they are ticked one by one or all at once, a template fills the text', async () => {
+    await p.evaluate(() => openOverlay('broadcast'));
+    await p.waitForSelector('#bc-list .bc-row');
+    const names = () => p.$$eval('#bc-list .bc-name', (n) => n.map((x) => x.textContent));
+    const all = (await names()).length;
+    assert.ok(all > 4, 'all chats are listed: ' + all);
+    // «Ждёт клиента»: Ирина Морозова and Павел only, nothing ticked yet
+    await p.click('.bc-chips .chip[data-f="s:s-wait"]');
+    assert.deepStrictEqual((await names()).sort(), ['Ирина Морозова', 'Павел']);
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '');
+    // one tick, then «Отметить всех», then the other chip keeps them
+    await p.click('#bc-list .bc-row:first-child input');
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 1');
+    await p.click('#bc-allin');
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 2');
+    assert.strictEqual(await p.$eval('#bc-allin', (e) => e.textContent), 'Снять отметки');
+    await p.click('.bc-chips .chip[data-f="l:l1"]');
+    assert.ok((await names()).includes('Денис Карпов'));
+    await p.click('.bc-chips .chip[data-f="all"]');
+    assert.strictEqual((await names()).length, all);
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 2');
+    // a status no chat has gets no chip
+    assert.ok(await p.$eval('.bc-chips', (b) => [...b.querySelectorAll('.chip')].every((c) => c.hidden || Number(c.querySelector('b').textContent) > 0)));
+    await p.evaluate(() => { bcDraft = { text: '', picked: new Set(), q: '', f: 'all' }; closeOverlay(); });
+  });
+
   await step('a broadcast goes on when one account signs out, sleeps or is removed', async () => {
     const res = await p.evaluate(async () => {
       const sent = [];

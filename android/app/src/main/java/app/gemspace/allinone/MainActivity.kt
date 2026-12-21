@@ -1682,8 +1682,15 @@ class MainActivity : AppCompatActivity() {
             fun mark(icon: Int, tint: Int, desc: String) = top.addView(ImageView(this).apply {
                 setImageResource(icon); setColorFilter(tint); contentDescription = desc
             }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(4) })
-            if (meta.notes.containsKey(key)) mark(R.drawable.ic_text, muted, "Заметка")
-            meta.reminders[key]?.let { at -> if (at <= System.currentTimeMillis()) mark(R.drawable.ic_bell, accentText, "Пора напомнить") else mark(R.drawable.ic_bell, muted, "Напоминание") }
+            // the reminder with the time it was set for («17:00», «завтра 9:00»), not only a bell
+            meta.reminders[key]?.let { at ->
+                val due = at <= System.currentTimeMillis()
+                mark(R.drawable.ic_bell, if (due) accentText else muted, "Напоминание ${remindText(at)}")
+                top.addView(TextView(this).apply {
+                    text = remindText(at).removePrefix("сегодня в ").replace(" в ", " ")
+                    textSize = 12f; typeface = fontBold; setTextColor(if (due) accentText else muted); maxLines = 1; setPadding(dp(2), 0, 0, 0)
+                })
+            }
         }
         top.addView(TextView(this).apply {
             text = c.time; textSize = 12f; setTextColor(if (c.unread > 0) accentText else muted); setPadding(dp(8), 0, 0, 0)
@@ -1737,6 +1744,18 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         texts.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+        // the note's first words on a line of their own, read without opening the chat
+        meta.notes[key]?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { n ->
+            texts.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                contentDescription = "Заметка: $n"
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_text); setColorFilter(muted) }, LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(4) })
+                addView(TextView(context).apply {
+                    text = n.take(120); textSize = 13f; setTextColor(muted); maxLines = 1
+                    setTypeface(typeface, Typeface.ITALIC); ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+        }
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
     }
@@ -2533,6 +2552,17 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(4000))
         })
         c1.addView(textField)
+        // «Шаблоны»: a saved text goes into the field (the same templates as «Ответить шаблоном»)
+        if (meta.templates.isNotEmpty()) c1.addView(TextView(this).apply {
+            text = "Шаблоны ▾"; textSize = 14f; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.accentText))
+            setPadding(0, dp(10), 0, dp(4)); minHeight = dp(40); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { v ->
+                HvDialog(this@MainActivity).setTitle("Шаблон для рассылки")
+                    .setAdapter(templateAdapter(meta.templates, edit = false, textLines = 1)) { _, i -> textField.setText(meta.templates[i].text); textField.setSelection(textField.text.length) }
+                    .setNegativeButton("Отмена", null).show()
+            }
+        })
         // a broadcast cut short by the app ending (bcRestore): its text and the chats not yet sent, ready to go on
         bcResume?.let { (t, keys) ->
             textField.setText(t)
@@ -2547,9 +2577,22 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         val checks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         c2.addView(checks)
+        val selRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val shownText = TextView(this).apply { textSize = 12f; setTextColor(muted) }
+        val allIn = TextView(this).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ContextCompat.getColor(context, R.color.accentText)); minHeight = dp(44); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        selRow.addView(shownText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        selRow.addView(allIn)
+        c2.addView(selRow, 1)
         lateinit var start: TextView
         var paintQuick: () -> Unit = {}
         var syncing = false
+        // a chip shows the chats of a status or a label (or all); they are then ticked one by one or all at once
+        var filter = "all"
+        fun inFilter(a: Account, c: ChatRow): Boolean = when {
+            filter == "all" -> true
+            filter.startsWith("s:") -> meta.chatStatus["${a.id}|${c.name}"] == filter.drop(2)
+            else -> filter.drop(2) in labelIds(a.id, c.name)
+        }
         fun count() {
             who.text = if (picked.isEmpty()) "КОМУ" else "КОМУ · ВЫБРАНО ${picked.size}"
             start.text = if (picked.isEmpty()) "Выберите чаты" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
@@ -2564,19 +2607,29 @@ class MainActivity : AppCompatActivity() {
             syncing = false
             count(); paintQuick()
         }
-        // quick picks toggle: on (filled) while every chat they stand for is picked, a tap then takes them off again
+        fun shownKeys() = all.filter { (a, c, _) -> inFilter(a, c) }.map { (a, c, _) -> "${a.id}|${c.name}" }
+        fun paintSel() {
+            val keys = shownKeys(); val sel = keys.count { it in picked }; val every = keys.isNotEmpty() && sel == keys.size
+            shownText.text = "Показано ${keys.size}" + if (sel > 0) ", отмечено $sel" else ""
+            allIn.text = if (every) "Снять отметки" else "Отметить всех (${keys.size})"
+            allIn.visibility = if (keys.isEmpty()) View.GONE else View.VISIBLE
+            allIn.setOnClickListener { if (every) picked.removeAll(keys.toSet()) else picked.addAll(keys); sync() }
+            for (i in 0 until checks.childCount) checks.getChildAt(i).let { v -> v.visibility = if (v.tag as String in keys) View.VISIBLE else View.GONE }
+        }
         fun keys(f: (Account, ChatRow) -> Boolean) = all.filter { (a, c, _) -> f(a, c) }.map { (a, c, _) -> "${a.id}|${c.name}" }
         paintQuick = {
             quick.removeAllViews()
-            fun quickChip(t: String, dot: Int?, group: List<String>) {
-                val on = group.isNotEmpty() && picked.containsAll(group)
-                quick.addView(chip(t, 0, dot, on) { if (on) picked.removeAll(group.toSet()) else picked.addAll(group); sync() },
+            fun quickChip(f: String, t: String, dot: Int?, group: List<String>) {
+                if (group.isEmpty() && f != "all" && f != filter) return
+                quick.addView(chip(t, group.size, dot, f == filter) { filter = f; sync() },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
             }
-            for (l in store.labels) quickChip(l.name, l.color, keys { a, c -> l.id in labelIds(a.id, c.name) })
-            quickChip("Все чаты", null, keys { _, _ -> true })
+            quickChip("all", "Все чаты", null, keys { _, _ -> true })
+            for (st in meta.statuses) quickChip("s:${st.id}", st.name, st.color, keys { a, c -> meta.chatStatus["${a.id}|${c.name}"] == st.id })
+            for (l in store.labels) quickChip("l:${l.id}", l.name, l.color, keys { a, c -> l.id in labelIds(a.id, c.name) })
             if (picked.isNotEmpty()) quick.addView(chip("Снять все", 0, null, false) { picked.clear(); sync() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+            paintSel()
         }
         for ((a, c, _) in all) {
             val key = "${a.id}|${c.name}"
@@ -2586,6 +2639,12 @@ class MainActivity : AppCompatActivity() {
                 minHeight = dp(48)
                 textSize = 15f; setTextColor(fg)
                 val sb = android.text.SpannableStringBuilder(c.name).append("  ")
+                meta.status(key)?.let { st ->
+                    val f0 = sb.length
+                    sb.append("● ${st.name}  ")
+                    sb.setSpan(android.text.style.ForegroundColorSpan(st.color), f0, sb.length - 2, 0)
+                    sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), f0, sb.length, 0)
+                }
                 val from = sb.length
                 sb.append("● ${a.name}")
                 sb.setSpan(android.text.style.ForegroundColorSpan(a.color), from, from + 1, 0)
