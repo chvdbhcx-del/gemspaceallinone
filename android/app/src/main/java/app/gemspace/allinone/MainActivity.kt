@@ -3142,6 +3142,8 @@ class MainActivity : AppCompatActivity() {
             shownBar = barColor
             appRoot.setBackgroundColor(barColor)
             paintBars(window, barColor)
+            // the navigation bar continues the page under the capsule, not the account bar's grey
+            if (night || Build.VERSION.SDK_INT >= 27) window.navigationBarColor = ContextCompat.getColor(this, R.color.page)
         }
         postKeepAliveText()
     }
