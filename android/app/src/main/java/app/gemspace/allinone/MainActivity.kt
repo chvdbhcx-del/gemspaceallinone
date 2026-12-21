@@ -1098,7 +1098,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** «Функции»: a glass menu floats up out of the button, over the capsule (as on the Hivo iPhone sites). It is its
-     *  own small window, so on Android 12+ what lies behind it is blurred for real; elsewhere the glass is denser. */
+     *  own small window over a blurred copy of what lies under it (frosted), on every Android. */
     @SuppressLint("ClickableViewAccessibility")
     private fun openFmenu() {
         if (fmenu != null || isFinishing || !dock.isAttachedToWindow) return
@@ -1157,9 +1157,9 @@ class MainActivity : AppCompatActivity() {
         val cx = loc[0] + btn.width / 2
         val left = (cx - w / 2).coerceIn(dp(12), maxOf(dp(12), screenW - w - dp(12)))
         val top = dockLoc[1] - dp(10) - h
-        val blur = Build.VERSION.SDK_INT >= 31 && windowManager.isCrossWindowBlurEnabled
         d.window?.apply {
-            setBackgroundDrawable(glass(26, if (blur) 0xF0 else 0xFA))
+            // the plain glass until the blurred picture of what lies under the menu is ready
+            setBackgroundDrawable(glass(26, 0xF5))
             setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.TOP or Gravity.START)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
@@ -1168,24 +1168,81 @@ class MainActivity : AppCompatActivity() {
                 x = left; y = top
                 if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
             }
-            if (blur && Build.VERSION.SDK_INT >= 31) setBackgroundBlurRadius(dp(24))
         }
         d.setOnDismissListener { if (fmenu === d) { fmenu = null; renderDock() } }
         fmenu = d
-        d.show()
-        // it grows out of the button: scale and fade from a point under the menu, then the items rise one by one
-        d.window?.decorView?.let { v ->
-            v.pivotX = (cx - left).toFloat().coerceIn(0f, w.toFloat())
-            v.pivotY = (h + dp(40)).toFloat()
-            v.scaleX = 0.6f; v.scaleY = 0.6f; v.alpha = 0f
-            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.15f)).start()
-        }
-        for (i in 0 until list.childCount) list.getChildAt(i).apply {
-            alpha = 0f; translationY = dp(10).toFloat(); scaleX = 0.96f; scaleY = 0.96f
-            animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(30L * i).setDuration(340)
-                .setInterpolator(OvershootInterpolator(1.1f)).start()
-        }
         renderDock()
+        // Real frosted glass on every Android, as on the iPhone sites: a copy of the screen under the menu (PixelCopy,
+        // the pages included), blurred and lightly tinted, is the menu's background. Nothing scrolls under an open menu,
+        // so the copy stays true while it is open.
+        val show = { bg: android.graphics.drawable.Drawable? ->
+            if (fmenu === d && !isFinishing) {
+                if (bg != null) d.window?.setBackgroundDrawable(bg)
+                d.show()
+                // it grows out of the button: scale and fade from a point under the menu, then the items rise one by one
+                d.window?.decorView?.let { v ->
+                    v.pivotX = (cx - left).toFloat().coerceIn(0f, w.toFloat())
+                    v.pivotY = (h + dp(40)).toFloat()
+                    v.scaleX = 0.6f; v.scaleY = 0.6f; v.alpha = 0f
+                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.15f)).start()
+                }
+                for (i in 0 until list.childCount) list.getChildAt(i).apply {
+                    alpha = 0f; translationY = dp(10).toFloat(); scaleX = 0.96f; scaleY = 0.96f
+                    animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(30L * i).setDuration(340)
+                        .setInterpolator(OvershootInterpolator(1.1f)).start()
+                }
+            }
+        }
+        val origin = IntArray(2).also { window.decorView.getLocationOnScreen(it) }
+        val src = android.graphics.Rect(left - origin[0], top - origin[1], left - origin[0] + w, top - origin[1] + h)
+        val full = android.graphics.Rect(0, 0, window.decorView.width, window.decorView.height)
+        if (h <= 0 || !src.intersect(full) || src.width() <= 0 || src.height() <= 0) { show(null); return }
+        val shot = try { android.graphics.Bitmap.createBitmap(src.width(), src.height(), android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { null }
+        if (shot == null) { show(null); return }
+        try {
+            android.view.PixelCopy.request(window, src, shot, { result ->
+                show(if (result == android.view.PixelCopy.SUCCESS) frosted(shot, w, h) else null)
+            }, bcHandler)
+        } catch (_: Exception) { show(null) }
+    }
+
+    /** The menu's frosted glass: [shot] (what lies under it) shrunk, blurred, a little more saturated, with the
+     *  family glass tint, sheen and rim over it, in 26dp corners. */
+    private fun frosted(shot: android.graphics.Bitmap, w: Int, h: Int): android.graphics.drawable.Drawable? = try {
+        val k = 12
+        val sw = maxOf(1, shot.width / k); val sh = maxOf(1, shot.height / k)
+        val small = android.graphics.Bitmap.createScaledBitmap(shot, sw, sh, true)
+        val px = IntArray(sw * sh)
+        small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        repeat(3) { boxBlur(px, sw, sh, 5) }
+        val soft = android.graphics.Bitmap.createBitmap(px, sw, sh, android.graphics.Bitmap.Config.ARGB_8888)
+        val big = android.graphics.Bitmap.createScaledBitmap(soft, w, h, true)
+        val pic = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(resources, big).apply {
+            cornerRadius = dp(26).toFloat()
+            setAntiAlias(true)
+            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(1.6f) })
+        }
+        android.graphics.drawable.LayerDrawable(arrayOf(pic, glass(26, 0x9E)))
+    } catch (_: Throwable) { null }
+
+    /** One pass of a box blur of radius [r] over ARGB pixels, rows then columns, in place. */
+    private fun boxBlur(px: IntArray, w: Int, h: Int, r: Int) {
+        val tmp = IntArray(px.size)
+        fun pass(src: IntArray, dst: IntArray, len: Int, lines: Int, step: Int, lineStep: Int) {
+            for (line in 0 until lines) {
+                val base = line * lineStep
+                for (i in 0 until len) {
+                    var a = 0; var rr = 0; var g = 0; var b = 0; var n = 0
+                    for (j in maxOf(0, i - r)..minOf(len - 1, i + r)) {
+                        val c = src[base + j * step]
+                        a += c ushr 24; rr += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF; n++
+                    }
+                    dst[base + i * step] = ((a / n) shl 24) or ((rr / n) shl 16) or ((g / n) shl 8) or (b / n)
+                }
+            }
+        }
+        pass(px, tmp, w, h, 1, w)
+        pass(tmp, px, h, w, w, 1)
     }
 
     /** Closes the «Функции» menu: it shrinks back towards the capsule and fades ([now]: at once, as the screen goes). */
