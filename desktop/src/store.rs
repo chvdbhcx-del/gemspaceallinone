@@ -410,9 +410,11 @@ fn own_profile_dir(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
     Ok(account_dir(app, id)?.join("EBWebView").join("Default"))
 }
 
-/// Caches, rebuilt by the browser: not worth copying when an account moves.
+/// Caches, rebuilt by the browser: not worth copying when an account moves. The service worker's
+/// CacheStorage is kept: it is Gem Space's offline copy of its page, which still opens the account
+/// when web.gemspace.com itself does not answer (2026-12-21 it gave Firebase «Site Not Found»).
 fn is_cache(name: &str) -> bool {
-    matches!(name, "Cache" | "Code Cache" | "GPUCache" | "CacheStorage" | "GrShaderCache" | "ShaderCache" | "blob_storage")
+    matches!(name, "Cache" | "Code Cache" | "GPUCache" | "GrShaderCache" | "ShaderCache" | "blob_storage")
         || name.starts_with("Dawn")
 }
 
@@ -1234,12 +1236,13 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_profile_leaves_its_caches_behind() {
+    fn a_moved_profile_leaves_its_caches_behind_but_keeps_the_offline_page() {
         let root = std::env::temp_dir().join(format!("hovi-copy-{}", new_id()));
         let from = root.join("from");
         fs::create_dir_all(from.join("Local Storage").join("leveldb")).unwrap();
         fs::create_dir_all(from.join("Cache").join("Cache_Data")).unwrap();
         fs::create_dir_all(from.join("Service Worker").join("CacheStorage")).unwrap();
+        fs::write(from.join("Service Worker").join("CacheStorage").join("index"), b"page").unwrap();
         fs::write(from.join("Local Storage").join("leveldb").join("000003.log"), b"signed in").unwrap();
         fs::write(from.join("Cookies"), b"c").unwrap();
         fs::write(from.join("Cache").join("Cache_Data").join("data_0"), vec![0u8; 1000]).unwrap();
@@ -1247,10 +1250,11 @@ mod tests {
         fs::create_dir_all(&to).unwrap();
         fs::write(to.join("stale"), b"x").unwrap();
         let bytes = copy_profile(&from, &to).unwrap();
-        assert_eq!(bytes, 10);
+        assert_eq!(bytes, 14);
         assert_eq!(fs::read(to.join("Local Storage").join("leveldb").join("000003.log")).unwrap(), b"signed in");
         assert!(to.join("Cookies").exists() && to.join("Service Worker").exists());
-        assert!(!to.join("Cache").exists() && !to.join("Service Worker").join("CacheStorage").exists() && !to.join("stale").exists());
+        assert_eq!(fs::read(to.join("Service Worker").join("CacheStorage").join("index")).unwrap(), b"page");
+        assert!(!to.join("Cache").exists() && !to.join("stale").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
