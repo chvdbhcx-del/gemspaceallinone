@@ -1137,7 +1137,7 @@ class MainActivity : AppCompatActivity() {
         val top = dockLoc[1] - dp(10) - h
         val blur = Build.VERSION.SDK_INT >= 31 && windowManager.isCrossWindowBlurEnabled
         d.window?.apply {
-            setBackgroundDrawable(glass(26, if (blur) 0x9E else 0xF5))
+            setBackgroundDrawable(glass(26, if (blur) 0xB8 else 0xF5))
             setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.TOP or Gravity.START)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
