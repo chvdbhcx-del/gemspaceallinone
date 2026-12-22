@@ -15,13 +15,17 @@ const PAGE = `<!doctype html><body>page<script>window.sent = [];
     if (chat === 'Тишина') return;
     setTimeout(function () { if (chat === 'Отказ') return cb(false, 'E_BUSY: занято'); sent.push([chat, text]); cb(true); }, 30);
   };</script>`;
-let asked = 0;
+let asked = 0, lastAsk = null;
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
   if (u === '/__ai') {
     const n = ++asked;
+    let got = '';
+    q.on('data', (d) => { got += d; });
     setTimeout(() => {
       r.setHeader('content-type', 'application/json');
+      lastAsk = JSON.parse(got);
+      if (/:generateContent$/.test(lastAsk.url)) return r.end(JSON.stringify({ status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Буду в пять. ' }] } }] }) }));
       r.end(JSON.stringify({ status: 200, body: JSON.stringify({ choices: [{ message: { content: 'ответ ' + n } }] }) }));
     }, 1200);
     return;
@@ -76,6 +80,17 @@ try {
   await p.say('a1', { ...msg, body: 'И есть ли доставка?' });
   await p.waitForTimeout(3500);
   same(await p.sent('a1'), [['Клиент 0', 'ответ 2']], 'AI: a second message meanwhile gets one answer to both');
+
+  // «ИИ» in a chat's header: the answer goes back to the page that asked, nothing is sent
+  const help = (id, job) => p.evaluate(([i, j]) => window.__hoviHost.ai(i, j).then((t) => 'ok ' + t, (e) => e.message), [id, job]);
+  const line = { out: false, who: 'Анна', text: 'Когда привезёте?' };
+  const [first, second] = await Promise.all([help('a1', { kind: 'draft', messages: [line, { out: true, text: 'Завтра' }] }), help('a1', { kind: 'summary', messages: [line] })]);
+  same([/^ok ответ/.test(first), second], [true, 'ИИ ещё отвечает на прошлый вопрос. Подождите немного'], '«ИИ» in a chat answers one question at a time');
+  same(lastAsk.body.messages[1].content, 'Анна: Когда привезёте?\nЯ: Завтра', 'the AI reads the chat with names');
+  same([await help('a1', { kind: 'voice', mime: 'audio/wav', audio: 'UklG' }), lastAsk.body.contents[0].parts[0].inlineData], ['ok Буду в пять.', { mimeType: 'audio/wav', data: 'UklG' }], 'a voice message goes to Gemini and comes back as text');
+  same([await help('a1', { kind: 'send' }), await help('a1', { kind: 'draft', messages: [] }), await help('zz', { kind: 'draft' })],
+    ['Не удалось прочитать сообщения чата', 'В этом чате не нашлось сообщений с текстом', 'ИИ сейчас недоступен'], 'what cannot be asked is said');
+  same((await p.sent('a1')).length, 1, 'and nothing is sent to the chat');
 
   await p.click('[data-act="feats"]');
   await p.waitForTimeout(300);

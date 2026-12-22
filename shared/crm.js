@@ -141,6 +141,8 @@
   function newId(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
   var ICON = {
+    mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3m-1-9a1 1 0 0 1 2 0v6a1 1 0 0 1-2 0zm6 6a5 5 0 0 1-10 0H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92z',
+    translate: 'm12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17A15.7 15.7 0 0 1 9 11.35 15.6 15.6 0 0 1 6.69 8h-2a17.6 17.6 0 0 0 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z',
     flag: 'M6 3a1 1 0 0 1 1 1v1h11a1 1 0 0 1 .8 1.6L16.25 10l2.55 3.4A1 1 0 0 1 18 15H7v6a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1m1 4v6h9l-1.8-2.4a1 1 0 0 1 0-1.2L16 7z',
     bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5z',
     note: 'M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm15.01-1.13.71-.71a1 1 0 0 1 1.41 0l.71.71a1 1 0 0 1 0 1.41l-.71.71zm-.71.71-5.3 5.3V21h2.12l5.3-5.3z',
@@ -199,6 +201,9 @@
       '.hovi-hb.icon{width:32px;padding:0;justify-content:center}',
       '.hovi-hb.due{border-color:var(--hovi-warn,#a15c00);color:var(--hovi-warn,#a15c00)}',
       '.hovi-hb.set{color:var(--brand-secondary-40,#8c6df2)}',
+      '.hovi-hb.ai{font-weight:600}',
+      '.hovi-small{padding:4px 16px 6px;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif)}',
+      '.hovi-answer{max-height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text;outline:none}',
       '.hovi-bg{position:fixed;inset:0;z-index:2147483001;background:#0006;display:flex;align-items:center;justify-content:center}',
       '.hovi-modal{box-sizing:border-box;width:min(460px,92vw);max-height:86vh;overflow:auto;padding:20px 24px;border-radius:12px;',
       'background:var(--base-10,#fafafa);color:var(--base-110,#1f1f21);box-shadow:var(--box-shadow-12,0 0 16px #00000029);font:var(--font-body-4,15px/24px Roboto,Arial,sans-serif)}',
@@ -240,7 +245,7 @@
       '.hovi-modal textarea,.hovi-modal input:not([type=color]),.hovi-btn,.hovi-x.hovi-sure{background:var(--base-20,#323236);color:var(--base-110,#ececee)}',
       '.hovi-btn:not(.primary):not(.danger):not(.link):hover,.hovi-x:not(:disabled):hover{background:var(--base-30,#3a393d)}',
       '.hovi-hb{border-color:var(--base-30,#3a393d);color:var(--base-110,#ececee)}.hovi-hb:hover{background:var(--base-17,#2c2c30)}',
-      '.hovi-item .hovi-ic,.hovi-item .hovi-sub,.hovi-item .hovi-end,.hovi-marks,.hovi-hb.ghost,.hovi-modal .hovi-hint,.hovi-modal label,.hovi-row .hovi-grow small,.hovi-x,.hovi-empty{color:var(--base-80,#a9a8ad)}}',
+      '.hovi-item .hovi-ic,.hovi-item .hovi-sub,.hovi-item .hovi-end,.hovi-marks,.hovi-hb.ghost,.hovi-small,.hovi-modal .hovi-hint,.hovi-modal label,.hovi-row .hovi-grow small,.hovi-x,.hovi-empty{color:var(--base-80,#a9a8ad)}}',
       // a finger: bigger targets (an invisible margin where the look must stay) and a visible press
       '@media (pointer:coarse){.hovi-item{min-height:44px}.hovi-btn{height:44px}',
       '.hovi-hb,.hovi-x{position:relative}.hovi-hb:after,.hovi-x:after{content:"";position:absolute;inset:-6px}',
@@ -272,6 +277,7 @@
     pop = null;
   }
   // items: [{ icon, dot, title, sub, check, danger, sep, onClick }]
+  // { hint } is a line of small print
   function openPop(anchor, items, place, source) {
     closePop();
     css();
@@ -279,9 +285,10 @@
     el.className = 'hovi-pop';
     el.setAttribute('data-hovi', '1');
     items.forEach(function (it) {
-      if (it.sep) {
+      if (it.sep || it.hint) {
         var s = document.createElement('div');
-        s.className = 'hovi-sep';
+        s.className = it.hint ? 'hovi-small' : 'hovi-sep';
+        s.textContent = it.hint || '';
         el.appendChild(s);
         return;
       }
@@ -537,6 +544,90 @@
       }
       draw();
     });
+  }
+
+  // ---------- «ИИ» in a chat's header: a draft of an answer, the chat in short, a translation, a voice message as
+  // text. The page only reads the open chat (shared/forward.js, __hoviOpenChat); the request goes from Hivo Space
+  // with the key and the model of «Ответы ИИ» (__gemspaceAi in inject.js), and nothing is sent to the chat ----------
+
+  function aiShow(title, body, put) {
+    modal(function (box, close) {
+      box.innerHTML = '<h3></h3><div class="hovi-answer" role="status" tabindex="-1"></div>';
+      box.querySelector('h3').textContent = title;
+      var t = box.querySelector('.hovi-answer');
+      t.textContent = body;
+      function copied() { toast('Скопировано'); }
+      function select() {
+        var r = document.createRange(), s = getSelection();
+        r.selectNodeContents(t);
+        s.removeAllRanges();
+        s.addRange(r);
+        if (document.execCommand('copy')) copied();
+      }
+      buttons(box, [
+        { title: 'Закрыть', onClick: close },
+        { title: 'Скопировать', kind: put ? '' : 'primary', onClick: function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(body).then(copied, select);
+          else select();
+        } },
+        put && { title: 'Вставить', kind: 'primary', onClick: function () { close(); insert(body, ''); } },
+      ]);
+    });
+  }
+  // `job` gives what to ask, or { text } when nothing has to be asked; closing the box drops the answer
+  function aiRun(title, waiting, job, use) {
+    var OC = window.__hoviOpenChat, id = OC.id(), m = null;
+    var box = modal(function (b, close) {
+      b.innerHTML = '<h3></h3><p class="hovi-hint" role="status"></p>';
+      b.querySelector('h3').textContent = title;
+      m = b.querySelector('p');
+      m.textContent = waiting;
+      buttons(b, [{ title: 'Отмена', onClick: close }]);
+    });
+    Promise.resolve().then(job).then(function (j) { return j.text ? j.text : window.__gemspaceAi(j); }).then(function (body) {
+      if (!document.contains(box.box)) return;
+      box.close();
+      use(String(body), OC.id() === id);
+    }).catch(function (e) {
+      if (!document.contains(box.box)) return;
+      m.setAttribute('role', 'alert');
+      m.textContent = String((e && e.message) || e || 'ИИ не ответил. Попробуйте ещё раз');
+      box.box.querySelector('.hovi-btn').textContent = 'Закрыть';
+    });
+  }
+  function aiMessages() {
+    var l = window.__hoviOpenChat.messages();
+    if (!l.length) throw new Error('В этом чате не нашлось сообщений с текстом');
+    return l;
+  }
+  function aiItems(chat) {
+    var OC = window.__hoviOpenChat;
+    var items = [
+      { icon: 'edit', title: 'Черновик ответа', onClick: function () {
+        aiRun('Черновик ответа', 'Пишу черновик…', function () { return { kind: 'draft', messages: aiMessages() }; }, function (body, same) {
+          // never over what the user has typed, never into another chat
+          if (same && !OC.typed()) insert(body, '');
+          else aiShow(same ? 'Черновик ответа' : 'Черновик для чата «' + chat + '»', body, same);
+        });
+      } },
+      { icon: 'note', title: 'Кратко о чате', onClick: function () {
+        aiRun('Кратко о чате', 'Читаю последние сообщения…', function () { return { kind: 'summary', messages: aiMessages() }; },
+          function (body) { aiShow('Кратко о чате «' + chat + '»', body); });
+      } },
+      { icon: 'translate', title: 'Перевести на русский', onClick: function () {
+        aiRun('Перевод', 'Перевожу последние сообщения…', function () { return { kind: 'translate', messages: aiMessages().slice(-12) }; },
+          function (body) { aiShow('Перевод последних сообщений', body); });
+      } },
+    ];
+    OC.voices().forEach(function (v) {
+      items.push({ icon: 'mic', title: 'Голосовое в текст', sub: v.label, onClick: function () {
+        aiRun('Голосовое · ' + v.label, 'Расшифровываю голосовое…', function () {
+          return OC.voice(v).then(function (a) { return a.text ? a : { kind: 'voice', mime: a.mime, audio: a.audio }; });
+        }, function (body) { aiShow('Голосовое · ' + v.label, body); });
+      } });
+    });
+    items.push({ sep: true }, { hint: 'Модель и ключ из раздела «Ответы ИИ». Сообщения уйдут в выбранный сервис ИИ.' });
+    return items;
   }
 
   var EXAMPLES = [
@@ -861,6 +952,7 @@
     btn(rem ? (rem <= Date.now() ? 'due' : 'set') : 'ghost icon', svg('bell', 18) + (rem ? '<span>' + esc(remindText(rem)) + '</span>' : ''),
       rem ? 'Напоминание: ' + remindText(rem) : 'Напомнить', function (b) { openPop(b, remindItems(chat), 'down'); });
     btn(note ? 'set icon' : 'ghost icon', svg('note', 18), note ? 'Заметка: ' + note : 'Добавить заметку', function () { noteDialog(chat); });
+    if (window.__gemspaceAi && window.__hoviOpenChat) btn('ghost icon ai', 'ИИ', 'Помощь ИИ', function (b) { openPop(b, aiItems(chat), 'down'); });
   }
 
   function templatesButton() {

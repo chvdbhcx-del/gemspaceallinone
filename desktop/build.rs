@@ -38,6 +38,7 @@ fn main() {
         "acc_log",
         "acc_alive",
         "acc_meta",
+        "acc_ai",
         "acc_page",
         "acc_avatar",
         "login_report",

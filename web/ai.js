@@ -15,6 +15,6 @@ export function aiJob(job) {
   headers.set('user-agent', 'HivoSpace');
   if (!headers.has('content-type')) headers.set('content-type', 'application/json');
   const body = typeof job.body === 'string' ? job.body : JSON.stringify(job.body || {});
-  if (body.length > 300000) return { error: 'слишком большой запрос' };
+  if (body.length > 14500000) return { error: 'слишком большой запрос' };
   return { url: u.toString(), init: { method: 'POST', headers, body, redirect: 'manual' } };
 }

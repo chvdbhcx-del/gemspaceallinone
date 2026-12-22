@@ -709,6 +709,77 @@
     p.text = body;
     return p;
   }
+  // ---------- the open chat for «ИИ» in its header (shared/crm.js): read only ----------
+
+  function openGroup() {
+    if (!stores()) return null;
+    var id = get(ROOT.GroupsStore, 'activeGroupId');
+    var g = id ? ROOT.GroupsStore.getGroupById(id) : null;
+    return g || get(ROOT.GroupsStore, 'activeGroup') || null;
+  }
+  function serverTime(m) { return +get(m, 'expectedServerTime') || +get(m, 'serverTime') || 0; }
+  // the last messages, the oldest first; the page itself keeps them in batches, so they are put in order here
+  function lastOf(g, n) {
+    var out = [];
+    eachMessage(get(g, 'messagesStore'), function (m) {
+      if (m && m.payload && TYPES[m.payload.payloadType] && !get(m.payload, 'isSystem')) out.push(m);
+    });
+    return out.sort(function (a, b) { return serverTime(a) - serverTime(b); }).slice(-n);
+  }
+  function soundType(b, type) {
+    var s = String.fromCharCode.apply(null, b.slice(0, 12));
+    if (/^RIFF/.test(s)) return 'audio/wav';
+    if (/^OggS/.test(s)) return 'audio/ogg';
+    if (/^ID3/.test(s) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'audio/mp3';
+    if (s.slice(4, 8) === 'ftyp') return 'audio/mp4';
+    return /^audio\//.test(type) ? type.split(';')[0] : 'audio/wav';
+  }
+  window.__hoviOpenChat = {
+    id: function () { return String(get(openGroup() || {}, 'id') || ''); },
+    // the message field already has the user's own text
+    typed: draft,
+    messages: function () {
+      return lastOf(openGroup(), 30).map(function (m) {
+        var j = {};
+        try { j = m.payload.toJSON() || {}; } catch (e) {}
+        var said = String(j.text || j.comment || j.transcriptionText || '').trim();
+        var kind = m.payload.payloadType;
+        var u = get(m, 'senderUser');
+        return {
+          out: !!get(m, 'fromMe'),
+          who: String((u && (get(u, 'avatarTitle') || get(u, 'title'))) || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+          text: (kind === 'RichText' ? said : '[' + TYPES[kind] + ']' + (said ? ' ' + said : '')).slice(0, 1200),
+        };
+      }).filter(function (m) { return m.text; });
+    },
+    voices: function () {
+      return lastOf(openGroup(), 200).filter(function (m) { return m.payload.payloadType === 'VoiceMessage' && get(m.payload, 'url'); })
+        .slice(-3).reverse().map(function (m) {
+          var t = serverTime(m), d = new Date(t < 1e12 ? t * 1000 : t);
+          return { m: m, label: (get(m, 'fromMe') ? 'ваше, ' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes() };
+        });
+    },
+    // the words Gem Space already has for it, else the sound: { text } or { mime, audio (base64) }
+    voice: function (v) {
+      var p = v.m.payload, words = String(get(p, 'transcriptionText') || '').trim();
+      if (words) return Promise.resolve({ text: words });
+      return fetch(String(p.url)).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.blob();
+      }).then(function (blob) {
+        if (blob.size > 10485760) throw new Error('Голосовое слишком длинное: больше 10 МБ');
+        if (!blob.size) throw new Error('пусто');
+        return blob.arrayBuffer().then(function (buf) {
+          var b = new Uint8Array(buf), s = '';
+          for (var i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+          return { mime: soundType(b, blob.type), audio: btoa(s) };
+        });
+      }).catch(function (e) {
+        throw /МБ/.test(e && e.message) ? e : new Error('Не получилось взять голосовое со страницы. Попробуйте ещё раз');
+      });
+    },
+  };
+
   // ---------- group, channel or personal chat, by its name in the list (for «Покинуть группу» / «Удалить чат») ----------
 
   function kindOf(g) {

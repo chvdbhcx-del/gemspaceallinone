@@ -345,6 +345,11 @@
   window.__gemspaceSent = function (r) { invoke('acc_sent', { token: String(r.token || ''), ok: !!r.ok, error: String(r.error || '') }); };
   // a status, reminder, note or template changed in Gem Space's own menus (shared/crm.js), or the page asks for them
   window.__gemspaceMeta = function (e) { invoke('acc_meta', { edit: e }); };
+  // «ИИ» in a chat's header (shared/crm.js): the answer's text, or an error to show
+  window.__gemspaceAi = function (job) {
+    var t = window.__TAURI_INTERNALS__;
+    return t && t.invoke ? t.invoke('acc_ai', { job: job }) : Promise.reject(new Error('ИИ сейчас недоступен'));
+  };
 
   window.addEventListener('keydown', function (e) {
     // F12 or Ctrl+Shift+I: developer tools of this account, to see why something does not load

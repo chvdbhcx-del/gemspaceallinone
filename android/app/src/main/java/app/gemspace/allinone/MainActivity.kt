@@ -465,6 +465,7 @@ class MainActivity : AppCompatActivity() {
     private var aiProblem = ""
     private var aiProblemTold = 0L
     private val aiPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val aiHelpPool = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun aiKeyPlain(): String = store.aiKey.takeIf { it.isNotEmpty() }?.let { Secret.open(it) } ?: ""
 
@@ -511,6 +512,32 @@ class MainActivity : AppCompatActivity() {
                 aiTokens[token] = AiSent(account, chat, text, handoff, reply.reason)
                 if (!sendBg(account, chat, text, token)) aiResult(token, false, "Аккаунт не загружен")
                 else bcHandler.postDelayed({ aiResult(token, false, NO_ANSWER) }, 70_000)
+            }
+        }
+    }
+
+    /** accounts whose page waits for an answer of «ИИ» in a chat's header */
+    private val aiHelping = HashSet<String>()
+
+    /** «ИИ» in a chat's header (shared/crm.js): the text for the page that asked, nothing goes to the chat. */
+    private fun aiHelp(id: String, nonce: String, job: JSONObject?) {
+        if (!AiHelp.nonceOk(nonce) || store.find(id) == null) return
+        fun answer(ok: Boolean, text: String) {
+            views[id]?.evaluateJavascript("window.__hoviAiDone && window.__hoviAiDone('$nonce', $ok, ${JSONObject.quote(text)})", null)
+        }
+        val c = store.ai
+        val provider = Ai.Provider.of(c.provider)
+        if (job == null || provider == null) return answer(false, "ИИ сейчас недоступен")
+        if (!aiHelping.add(id)) return answer(false, "ИИ ещё отвечает на прошлый вопрос. Подождите немного")
+        val target = Ai.Target(provider, c.baseUrl, c.model, aiKeyPlain())
+        val persona = c.persona; val knowledge = c.knowledge
+        // not aiPool: a client's answer does not wait for this, nor this for it
+        aiHelpPool.execute {
+            val r = runCatching { AiHelp.run(target, persona, knowledge, job) }
+            bcHandler.post {
+                aiHelping -= id
+                if (isDestroyed) return@post
+                r.onSuccess { answer(true, it) }.onFailure { answer(false, Ai.explain(it.message ?: "Ошибка")) }
             }
         }
     }
@@ -644,6 +671,7 @@ class MainActivity : AppCompatActivity() {
         dockPopup = null
         bcHandler.removeCallbacksAndMessages(null)
         aiPool.shutdownNow()
+        aiHelpPool.shutdownNow()
         // answer what the pages still wait for while they exist
         pendingPermission?.deny()
         pendingPermission = null
@@ -4792,6 +4820,7 @@ class MainActivity : AppCompatActivity() {
             render()
             return
         }
+        if (o.optString("t") == "ai") { aiHelp(id, o.optString("nonce"), o.optJSONObject("job")); return }
         if (o.optString("t") == "meta") {
             if (store.find(id) == null) return
             val e = o.optJSONObject("edit") ?: return
