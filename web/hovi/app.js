@@ -70,7 +70,7 @@
   // «Сортировка чатов» of «Все чаты», as in Hivo Space on Windows (Settings.chat_sort) and Android (ChatSort.kt)
   var SORT_NAMES = {
     unread: ['Непрочитанные — выше', 'Чаты с новыми сообщениями поднимаются наверх'],
-    status: ['По статусу', 'В порядке ваших статусов («Открыт», «Ждёт клиента»…), затем чаты без статуса'],
+    status: ['По статусу', 'В порядке ваших статусов («Срочно», «Открыт», «В работе»…), затем чаты без статуса'],
     labels: ['С метками — выше', 'Чаты, у которых есть хотя бы одна метка'],
     done: ['«Готово» — в конец', 'Закрытые диалоги уходят вниз списка'],
   };
@@ -104,6 +104,8 @@
 
   // ---- state ----
   var FEATS = [['feed', 'Входящие'], ['bc', 'Рассылка'], ['auto', 'Автоответы'], ['rp', 'Автоповтор']]; // the «Функции» menu, in the family's order
+  var OLD_STATUSES = 's-openОткрыт#3aa0ff,s-waitЖдёт клиента#ffa726,s-doneГотово#66bb6a';
+  var FIRST_STATUSES = [{ id: 's-urgent', name: 'Срочно', color: '#e53935' }, { id: 's-open', name: 'Открыт', color: '#1e88e5' }, { id: 's-work', name: 'В работе', color: '#f57c00' }, { id: 's-wait', name: 'Ждёт клиента', color: '#8e24aa' }, { id: 's-done', name: 'Готово', color: '#00a884' }];
   var NIGHT_AWAY = [0, 5, 10, 15, 30, 60], AI_AWAY = [0, 2, 5, 10, 30, 60], AI_PAUSES = [2, 5, 10, 20, 30];
   var AI_STOPPED = 253402300799000; // «Не отвечать»: the AI keeps quiet in the chat until the user gives it back
   var DAY_TEXT = 'Здравствуйте! Спасибо за сообщение. Менеджер скоро ответит вам.';
@@ -136,7 +138,8 @@
     s.meta = s.meta || {};
     var m = s.meta;
     m.notes = m.notes || {}; m.chat_status = m.chat_status || {}; m.reminders = m.reminders || {};
-    if (!Array.isArray(m.statuses)) m.statuses = [{ id: 's-open', name: 'Открыт', color: '#3aa0ff' }, { id: 's-wait', name: 'Ждёт клиента', color: '#ffa726' }, { id: 's-done', name: 'Готово', color: '#66bb6a' }];
+    // the first set of every Hivo app; the shorter one of earlier versions, never touched by the user, grows to it
+    if (!Array.isArray(m.statuses) || m.statuses.map(function (x) { return x.id + x.name + x.color; }).join() === OLD_STATUSES) m.statuses = FIRST_STATUSES.map(function (x) { return Object.assign({}, x); });
     if (!Array.isArray(m.templates)) m.templates = [
       { id: 't-hello', title: 'Приветствие', text: 'Здравствуйте, {имя}! Чем могу помочь?' },
       { id: 't-bill', title: 'Счёт отправлен', text: '{имя}, счёт отправил. Проверьте, пожалуйста, и напишите, если будут вопросы.' },

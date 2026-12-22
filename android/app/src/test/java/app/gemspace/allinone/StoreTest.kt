@@ -78,7 +78,7 @@ class StoreTest {
         val s = Store(null)
         assertFalse(s.load("{not json"))
         assertTrue(s.accounts.isEmpty())
-        assertEquals(3, s.meta.statuses.size)
+        assertEquals(5, s.meta.statuses.size)
         val ok = Store(null)
         assertTrue(ok.load("""{"accounts":[{"id":"a1","name":"Продажи","color":1}],"settings":{"maxAwake":6}}"""))
         assertEquals(6, ok.settings.maxAwake)

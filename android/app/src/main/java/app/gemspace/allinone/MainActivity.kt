@@ -4137,26 +4137,14 @@ class MainActivity : AppCompatActivity() {
         val sheet = Sheet()
         // the family header, as in Hivo WA, Hivo Max and Hivogram: «⬢ Настройки» next to the close button
         sheet.page("Настройки", emptyList(), 0, hex = true)
-        // the family's order: the accounts, chats and answers, then the app itself
+        // the family's order: the accounts, the app itself, chats and answers, the net
         sheet.section("Аккаунты")
         val accountsCard = sheet.card()
         drawSettingsAccounts(sheet, accountsCard)
         val redraw = { drawSettingsAccounts(sheet, accountsCard) }
         settingsAccounts = redraw
-        sheet.section("Чаты и ответы")
-        val cl = sheet.card()
-        fun link(icon: Int, title: String, sub: String, act: () -> Unit) = sheet.row(cl, icon, title, sub, sheet.chevron()).apply { setOnClickListener { act() }; pressable(this, R_MD) }
-        val autoSub = { "обычные: " + (if (!store.night.enabled) "выключены" else if (store.night.from == store.night.to) "круглосуточно" else "с ${store.night.from} до ${store.night.to}") + " · ИИ: " + if (store.ai.enabled) "включён" else "выключен" }
-        link(R.drawable.ic_bot, "Автоответы", autoSub()) { sheet.dismiss(); autoPage() }
-        link(R.drawable.ic_repeat, "Автоповтор", if (store.repeat.enabled) "включён" else "выключен") { sheet.dismiss(); repeatPage() }
-        link(R.drawable.ic_megaphone, "Рассылка", "пауза ${s.bcPauseMin}–${s.bcPauseMax} с, ${s.bcLimit} в сутки") { sheet.dismiss(); openBroadcast() }
-        link(R.drawable.ic_text, "Шаблоны", if (meta.templates.isEmpty()) "готовые тексты для ответов" else "сохранено: ${meta.templates.size}") { templatesDialog() }
         val groupsSection = sheet.section("Группы аккаунтов")
         groupsCard(sheet)
-        val sortSection = sheet.section("Сортировка чатов")
-        sortCard(sheet)
-        val lockSection = sheet.section("Блокировка")
-        lockCard(sheet)
         sheet.section("Общие")
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
@@ -4205,7 +4193,8 @@ class MainActivity : AppCompatActivity() {
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
         barToggle(R.drawable.ic_bot, "Автоответы", "Готовый текст или ИИ, пока вас нет", s.showAuto) { s.showAuto = it }
         barToggle(R.drawable.ic_repeat, "Автоповтор", "Ещё одно сообщение тем, кто не ответил на рассылку", s.showRepeat) { s.showRepeat = it }
-        // «Спящий режим» right after «Общие»: the family order of settings sections
+        val lockSection = sheet.section("Блокировка")
+        lockCard(sheet)
         sheet.section("Спящий режим")
         val c2 = sheet.card()
         val sleepOn = sheet.toggle(c2, R.drawable.ic_moon, "Усыплять неактивные аккаунты", "Давно не открытые аккаунты выгружаются и не присылают уведомлений", s.sleepEnabled)
@@ -4308,6 +4297,17 @@ class MainActivity : AppCompatActivity() {
         patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
         sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
         syncMax(); syncPatrol()
+        // where the big screens of «Функции» are set up
+        sheet.section("Чаты и ответы")
+        val cl = sheet.card()
+        fun link(icon: Int, title: String, sub: String, act: () -> Unit) = sheet.row(cl, icon, title, sub, sheet.chevron()).apply { setOnClickListener { act() }; pressable(this, R_MD) }
+        val autoSub = { "обычные: " + (if (!store.night.enabled) "выключены" else if (store.night.from == store.night.to) "круглосуточно" else "с ${store.night.from} до ${store.night.to}") + " · ИИ: " + if (store.ai.enabled) "включён" else "выключен" }
+        link(R.drawable.ic_bot, "Автоответы", autoSub()) { sheet.dismiss(); autoPage() }
+        link(R.drawable.ic_repeat, "Автоповтор", if (store.repeat.enabled) "включён" else "выключен") { sheet.dismiss(); repeatPage() }
+        link(R.drawable.ic_megaphone, "Рассылка", "пауза ${s.bcPauseMin}–${s.bcPauseMax} с, ${s.bcLimit} в сутки") { sheet.dismiss(); openBroadcast() }
+        link(R.drawable.ic_text, "Шаблоны", if (meta.templates.isEmpty()) "готовые тексты для ответов" else "сохранено: ${meta.templates.size}") { templatesDialog() }
+        val sortSection = sheet.section("Сортировка чатов")
+        sortCard(sheet)
         val proxySection = sheet.section("Прокси")
         proxyCard(sheet)
         sheet.section("Резервная копия")

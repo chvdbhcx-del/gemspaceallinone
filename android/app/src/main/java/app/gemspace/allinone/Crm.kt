@@ -76,6 +76,7 @@ class ChatMeta {
             val mine = statuses.firstOrNull { it.id == j.optString("id") }
             if (mine != null) { mine.name = j.optString("name"); mine.color = c } else statuses += Label(j.optString("id"), j.optString("name"), c)
         }
+        if (!merge && statuses == OLD_STATUSES) { statuses.clear(); statuses += defaultStatuses() }
         o.optJSONObject("notes")?.let { m -> m.keys().forEach { k -> rekey(k)?.let { notes[it] = m.optString(k) } } }
         o.optJSONObject("chat_status")?.let { m -> m.keys().forEach { k -> rekey(k)?.let { chatStatus[it] = m.optString(k) } } }
         o.optJSONObject("reminders")?.let { m -> m.keys().forEach { k -> rekey(k)?.let { reminders[it] = m.optLong(k) } } }
@@ -151,6 +152,15 @@ class ChatMeta {
         const val MAX_TEMPLATES = 60
 
         fun defaultStatuses() = listOf(
+            Label("s-urgent", "Срочно", 0xFFE53935.toInt()),
+            Label("s-open", "Открыт", 0xFF1E88E5.toInt()),
+            Label("s-work", "В работе", 0xFFF57C00.toInt()),
+            Label("s-wait", "Ждёт клиента", 0xFF8E24AA.toInt()),
+            Label("s-done", "Готово", 0xFF00A884.toInt()),
+        )
+
+        /** the shorter first set of earlier versions: never touched by the user, it grows to the one of every Hivo app */
+        private val OLD_STATUSES = listOf(
             Label("s-open", "Открыт", 0xFF3AA0FF.toInt()),
             Label("s-wait", "Ждёт клиента", 0xFFFFA726.toInt()),
             Label("s-done", "Готово", 0xFF66BB6A.toInt()),

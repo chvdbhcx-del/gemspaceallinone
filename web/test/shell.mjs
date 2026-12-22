@@ -111,7 +111,7 @@ try {
   await p.say('a1', { t: 'meta', edit: { chat: 'Клиент 1', status: 's-open' } });
   await p.say('a1', { t: 'meta', edit: { del_statuses: ['s-open'], del_templates: ['t-bill'] } });
   same(await p.st((S) => [S.meta.statuses.map((x) => x.id), S.meta.chat_status, S.meta.templates.map((x) => x.id)]),
-    [['s-wait', 's-done'], {}, ['t-hello', 't-thanks']], 'a status and a template deleted in the page are gone');
+    [['s-urgent', 's-work', 's-wait', 's-done'], {}, ['t-hello', 't-thanks']], 'a status and a template deleted in the page are gone');
 
   // «Автоответы» is a page of its own: tabs, both kinds, the accounts
   await p.click('[data-act="feats"]');

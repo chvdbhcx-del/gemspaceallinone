@@ -59,7 +59,7 @@
     labels: [{ id: 'l1', name: 'Клиенты', color: '#26a69a' }, { id: 'l2', name: 'Ждут оплату', color: '#ab47bc' }],
     chat_labels: { 'a1|Ирина Морозова': ['l2'], 'a2|Денис Карпов': ['l1'], 'a1|Кафе «Терраса»': ['l1', 'l2'], 'a3|Опт: заявки': ['l1'] },
     // notes, statuses and reminders of chats, and the quick-reply templates (right click on a chat)
-    statuses: [{ id: 's-open', name: 'Открыт', color: '#3aa0ff' }, { id: 's-wait', name: 'Ждёт клиента', color: '#ffa726' }, { id: 's-done', name: 'Готово', color: '#66bb6a' }],
+    statuses: [{ id: 's-urgent', name: 'Срочно', color: '#e53935' }, { id: 's-open', name: 'Открыт', color: '#1e88e5' }, { id: 's-work', name: 'В работе', color: '#f57c00' }, { id: 's-wait', name: 'Ждёт клиента', color: '#8e24aa' }, { id: 's-done', name: 'Готово', color: '#00a884' }],
     chat_status: { 'a2|Денис Карпов': 's-open', 'a2|Светлана': 's-open', 'a1|Ирина Морозова': 's-wait', 'a2|Павел': 's-wait', 'a4|Ольга': 's-done', 'a1|Лиза': 's-done' },
     notes: { 'a1|Ирина Морозова': 'Оптовик, скидка 10%. Звонить после 15:00.', 'a3|Опт: заявки': 'Марк отвечает за закупки' },
     reminders: (function () { var t = Date.now(); return { 'a2|Павел': t - 5 * 60000, 'a1|Ирина Морозова': new Date(new Date().setHours(24 + 9, 0, 0, 0)).getTime() }; })(),

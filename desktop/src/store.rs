@@ -311,7 +311,7 @@ impl Default for Settings {
 }
 
 pub use crate::crm::{clean_color, clean_labels, clean_name, ChatMeta, Label, Template};
-use crate::crm::{default_statuses, merge_templates, safe_id};
+use crate::crm::{default_statuses, grow_statuses, merge_templates, safe_id};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -684,6 +684,7 @@ impl Store {
         if fresh {
             st.meta.statuses = default_statuses();
         }
+        grow_statuses(&mut st.meta.statuses);
         st.settings.clamp();
         st.clean_groups();
         // pictures saved as https addresses before only data URLs were taken: the initials instead
@@ -1095,7 +1096,7 @@ mod tests {
     #[test]
     fn old_state_files_get_statuses() {
         let old = Store::parse(r##"{"accounts":[{"id":"k1-0","name":"Продажи","color":"#26a69a"}],"labels":[]}"##).unwrap();
-        assert_eq!(old.meta.statuses.len(), 3);
+        assert_eq!(old.meta.statuses.len(), 5);
         assert!(old.templates.is_empty());
         let mut s = Store::default();
         s.meta.statuses.clear(); // the user deleted them all: they stay deleted
@@ -1124,7 +1125,7 @@ mod tests {
         // a file from before these existed still restores
         let old: Backup = serde_json::from_str(r#"{"app":"hovi-space","format":1,"platform":"windows","accounts":[]}"#).unwrap();
         assert!(b.restore(old).is_ok());
-        assert_eq!(b.meta.statuses.len(), 3);
+        assert_eq!(b.meta.statuses.len(), 5);
     }
 
     #[test]
