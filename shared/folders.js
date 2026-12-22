@@ -172,6 +172,7 @@
   var strip = null, holder = null, bar = null;
   var counts = { all: 0, p2p: 0 };
   var tabsSig = '';
+  var shownTab = ''; // the tab last brought into view: a redraw must not take back where the user scrolled the row
 
   function style() {
     if (document.getElementById('hovi-folders-css')) return;
@@ -182,8 +183,9 @@
       'font:var(--font-subtitle-2,500 15px/20px Roboto,Arial,sans-serif)}',
       '.hovi-folders[hidden]{display:none}',
       '.hovi-folders{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.hovi-folders::-webkit-scrollbar{display:none}',
-      '.hovi-ft{flex-shrink:0;white-space:nowrap}',
-      '.hovi-fd{width:8px;height:8px;border-radius:50%;flex-shrink:0}',
+      '.hovi-ft{flex-shrink:0;white-space:nowrap;-webkit-user-select:none;user-select:none}',
+      // level with the middle of the capital letters, a little above the middle of the line
+      '.hovi-fd{width:8px;height:8px;border-radius:50%;flex-shrink:0;transform:translateY(-.6px)}',
       // motion layer: the strip fades down into place when it shows (the animation replays on every show)
       '.hovi-folders{animation:hovi-fdrop .25s cubic-bezier(.22,1,.36,1) both}@keyframes hovi-fdrop{from{opacity:0;transform:translateY(-.5rem)}}',
       '.hovi-fn{animation:hovi-fbadge .15s cubic-bezier(.34,1.32,.64,1) both}@keyframes hovi-fbadge{from{transform:scale(0);opacity:0}}',
@@ -205,6 +207,43 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
+  // A mouse can't scroll a row sideways by itself: its wheel does it here, and so does pressing and pulling the row.
+  // A pull is not a click on the tab under it; a finger and a touchpad scroll the row themselves.
+  function sideScroll(el) {
+    var id = null, x0 = 0, left = 0, moved = false;
+    el.addEventListener('wheel', function (e) {
+      if (e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? el.clientWidth : 1);
+      e.preventDefault();
+    }, { passive: false });
+    el.addEventListener('pointerdown', function (e) {
+      moved = false;
+      id = e.pointerType === 'mouse' && e.button === 0 && el.scrollWidth > el.clientWidth ? e.pointerId : null;
+      x0 = e.clientX;
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (id === null || e.pointerId !== id) return;
+      if (!(e.buttons & 1)) { id = null; return; }
+      if (!moved) {
+        if (Math.abs(e.clientX - x0) < 5) return;
+        moved = true;
+        x0 = e.clientX;
+        left = el.scrollLeft;
+        try { el.setPointerCapture(id); } catch (err) {}
+      }
+      el.scrollLeft = left - (e.clientX - x0);
+    });
+    function end() {
+      id = null;
+      if (moved) setTimeout(function () { moved = false; }, 0); // after the click that ends the pull
+    }
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('click', function (e) {
+      if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  }
+
   function build() {
     style();
     strip = document.createElement('div');
@@ -213,6 +252,7 @@
     strip.setAttribute('role', 'tablist');
     tabsSig = '';
     tabs();
+    sideScroll(strip);
     strip.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('.hovi-ft');
       if (b) choose(b.getAttribute('data-f'));
@@ -277,8 +317,11 @@
     if (!strip || strip.hidden) return;
     var b = strip.querySelector('.hovi-ft.on');
     if (!b || !b.offsetWidth) return;
-    if (anim && strip.scrollWidth > strip.clientWidth && b.scrollIntoView) {
-      try { b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    if (shownTab !== folder) {
+      shownTab = folder;
+      if (strip.scrollWidth > strip.clientWidth && b.scrollIntoView) {
+        try { b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: anim ? 'smooth' : 'auto' }); } catch (e) {}
+      }
     }
     if (!anim) bar.style.transition = 'none';
     bar.style.width = Math.max(0, b.offsetWidth - 24) + 'px';

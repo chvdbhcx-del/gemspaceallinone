@@ -255,6 +255,40 @@ const BUNDLE = `(function () {
   await settle();
   assert.strictEqual((await state()).on, 'all');
 
+  // more tabs than fit: the mouse wheel and a pull with the button held scroll them, a pull picks no tab, a redraw
+  // leaves the row where the user scrolled it, and a plain click still picks a tab
+  await p.evaluate(() => {
+    window.__keepSt = window.__st;
+    const names = ['Ирина Морозова', 'Денис Карпов', 'Ольга', 'Бухгалтерия', 'Опт: заявки', 'Склад'];
+    window.__st = { list: names.map((n, i) => ({ id: 'w' + i, name: 'Длинный статус ' + i, color: '#1e88e5' })), of: Object.fromEntries(names.map((n, i) => [n, 'w' + i])) };
+    window.__hoviFoldersChanged();
+  });
+  await settle();
+  const left = () => p.$eval('.hovi-folders', (x) => Math.round(x.scrollLeft));
+  const row = await p.locator('.hovi-folders').boundingBox();
+  const y = row.y + row.height / 2;
+  assert.strictEqual(await left(), 0);
+  await p.mouse.move(row.x + 250, y);
+  await p.mouse.wheel(0, 150);
+  await settle();
+  assert.strictEqual(await left(), 150, 'the wheel did not scroll the tabs');
+  await p.evaluate(() => window.__act('g3', 'numberOfUnread', 7));
+  await settle();
+  assert.strictEqual(await left(), 150, 'a new message took the tabs back');
+  await p.mouse.down();
+  await p.mouse.move(row.x + 150, y, { steps: 10 });
+  await p.mouse.up();
+  await settle();
+  const pulled = await left();
+  assert.ok(pulled >= 230 && pulled <= 250, 'the pull did not scroll the tabs: ' + pulled);
+  assert.strictEqual((await state()).on, 'all', 'the pull picked a tab');
+  await p.mouse.click(row.x + 150, y);
+  await settle();
+  assert.ok(/^s:w/.test((await state()).on), 'a click after a pull picked no tab');
+  await p.click('.hovi-ft[data-f="all"]');
+  await p.evaluate(() => { window.__st = window.__keepSt; window.__act('g3', 'numberOfUnread', 1); window.__hoviFoldersChanged(); });
+  await settle();
+
   // the choice survives a reload
   await p.click('.hovi-ft[data-f="p2p"]');
   await settle();

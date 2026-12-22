@@ -174,7 +174,8 @@
       '.hovi-item .hovi-sub{display:block;color:var(--base-80,#65636b);font:var(--font-subtitle-4,13px/18px Roboto,Arial,sans-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hovi-item .hovi-end{flex-shrink:0;margin-inline-start:12px;color:var(--base-80,#65636b);display:flex}',
       '.hovi-item.danger{color:var(--danger-40,#e34646)}',
-      '.hovi-dot{display:inline-block;width:12px;height:12px;border-radius:50%}',
+      // level with the middle of the capital letters, a little above the middle of the line
+      '.hovi-dot{display:inline-block;width:12px;height:12px;border-radius:50%;transform:translateY(-.65px)}.hovi-item .hovi-dot{transform:translateY(-1.3px)}',
       '.hovi-sep{height:1px;margin:4px 16px;background:var(--base-120_08,#1c1b1e14)}',
       '.hovi-marks{display:inline-flex;align-items:center;gap:4px;margin-inline-start:6px;flex-shrink:0;color:var(--base-80,#65636b)}',
       '.hovi-marks svg{display:block}',

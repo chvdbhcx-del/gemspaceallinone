@@ -498,7 +498,36 @@ function hl(text, q) {
   while ((j = low.indexOf(q, i)) !== -1) { out += esc(s.slice(i, j)) + '<mark>' + esc(s.slice(j, j + q.length)) + '</mark>'; i = j + q.length; }
   return out + esc(s.slice(i));
 }
-// the filter chips scroll sideways with the ordinary mouse wheel; the fade shows only while more is to the right
+// A mouse can't scroll a row sideways by itself: its wheel does it here, and so does pressing and pulling the row.
+// A pull is not a click on the chip under it; a finger and a touchpad scroll the row themselves (as in shared/folders.js).
+function sideScroll(el) {
+  let id = null; let x0 = 0; let left = 0; let moved = false;
+  el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? el.clientWidth : 1);
+    e.preventDefault();
+  }, { passive: false });
+  el.addEventListener('pointerdown', (e) => {
+    moved = false;
+    id = e.pointerType === 'mouse' && e.button === 0 && el.scrollWidth > el.clientWidth ? e.pointerId : null;
+    x0 = e.clientX;
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (id === null || e.pointerId !== id) return;
+    if (!(e.buttons & 1)) { id = null; return; }
+    if (!moved) {
+      if (Math.abs(e.clientX - x0) < 5) return;
+      moved = true; x0 = e.clientX; left = el.scrollLeft;
+      try { el.setPointerCapture(id); } catch (err) { /* the pointer is gone */ }
+    }
+    el.scrollLeft = left - (e.clientX - x0);
+  });
+  const end = () => { id = null; if (moved) setTimeout(() => { moved = false; }, 0); }; // after the click that ends the pull
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('click', (e) => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
+}
+// the fade at the right edge of the filter chips shows only while more is to the right
 function chipsEdge(redrawn) {
   const c = $('#feed-chips'); const on = redrawn === true && c.querySelector('.chip.on');
   // the chosen filter stays in view after a redraw
@@ -2191,11 +2220,7 @@ $('#p-q').oninput = (e) => {
 };
 function clearQuery() { clearTimeout(pqTimer); $('#p-q').value = ''; chatQuery = ''; $('#p-q-x').hidden = true; chatSeen.clear(); renderFeed(); $('#p-q').focus(); }
 $('#p-q-x').onclick = (e) => { e.preventDefault(); clearQuery(); };
-$('#feed-chips').addEventListener('wheel', (e) => {
-  const c = e.currentTarget;
-  if (!e.deltaY || e.shiftKey || c.scrollWidth <= c.clientWidth) return;
-  c.scrollLeft += e.deltaY; e.preventDefault();
-}, { passive: false });
+sideScroll($('#feed-chips'));
 $('#feed-chips').addEventListener('scroll', () => chipsEdge(), { passive: true });
 // one listener each for the chips, the rows and the note under them, whatever was drawn since
 $('#feed-chips').addEventListener('click', (e) => {

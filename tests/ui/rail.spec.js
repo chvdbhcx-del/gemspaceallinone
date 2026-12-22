@@ -273,6 +273,32 @@ async function main() {
     await p.waitForSelector('#panel', { state: 'hidden' });
   });
 
+  await step('the filter chips of «Все чаты» scroll with the mouse wheel and by pulling, a pull picks no chip', async () => {
+    await p.click('#feed');
+    await p.waitForSelector('#panel:not([hidden])');
+    await p.waitForFunction(() => document.querySelectorAll('#feed-chips .chip').length > 1);
+    // a narrow row, so that the chips do not fit whatever the demo data
+    await p.$eval('#feed-chips', (c) => { c.style.width = '150px'; c.scrollLeft = 0; });
+    const at = () => p.$eval('#feed-chips', (c) => ({ left: Math.round(c.scrollLeft), max: c.scrollWidth - c.clientWidth, on: [...c.querySelectorAll('.chip.on')].map((x) => x.textContent).join() }));
+    const b = await p.locator('#feed-chips').boundingBox(); const y = b.y + b.height / 2;
+    const before = await at();
+    assert.ok(before.max > 60, 'the chips fit: ' + before.max);
+    await p.mouse.move(b.x + 120, y);
+    await p.mouse.wheel(0, 20);
+    await p.waitForTimeout(150);
+    assert.strictEqual((await at()).left, 20);
+    await p.mouse.down();
+    await p.mouse.move(b.x + 80, y, { steps: 8 });
+    await p.mouse.up();
+    await p.waitForTimeout(150);
+    const after = await at();
+    assert.ok(after.left >= 50 && after.left <= 60, 'the pull did not scroll the chips: ' + after.left);
+    assert.strictEqual(after.on, before.on, 'the pull picked a chip');
+    await p.$eval('#feed-chips', (c) => { c.style.width = ''; });
+    await p.click('#feed');
+    await p.waitForSelector('#panel', { state: 'hidden' });
+  });
+
   await step('a dragged tile moves the account and leaves no tile shifted', async () => {
     const ids = await p.$$eval('#tiles .tile', (t) => t.map((x) => x.dataset.id));
     const tile = p.locator(`#tiles .tile[data-id="${ids[0]}"]`);
