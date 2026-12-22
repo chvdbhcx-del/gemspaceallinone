@@ -1141,11 +1141,11 @@ class MainActivity : AppCompatActivity() {
                     scaleX = 0.3f; scaleY = 0.3f
                     animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(EASE_SPATIAL).start()
                 }
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(44) })
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(50) })
             else if (dot) iconBox.addView(View(context).apply {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.honey)) }
-            }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.START or Gravity.TOP).apply { leftMargin = dp(47); topMargin = dp(3) })
-            addView(iconBox, LinearLayout.LayoutParams(dp(76), dp(30))) // wide enough for «99+» right of the icon
+            }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.START or Gravity.TOP).apply { leftMargin = dp(53); topMargin = dp(3) })
+            addView(iconBox, LinearLayout.LayoutParams(dp(88), dp(30))) // wide enough for «99+» right of the icon
             addView(TextView(context).apply {
                 text = label
                 textSize = 12f
@@ -2763,12 +2763,12 @@ class MainActivity : AppCompatActivity() {
                 val sb = android.text.SpannableStringBuilder(c.name).append("  ")
                 meta.status(key)?.let { st ->
                     val f0 = sb.length
-                    sb.append("● ${st.name}  ")
+                    sb.append("●\u00A0${st.name}  ")
                     sb.setSpan(android.text.style.ForegroundColorSpan(labelInk(st.color)), f0, sb.length - 2, 0)
                     sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), f0, sb.length, 0)
                 }
                 val from = sb.length
-                sb.append("● ${a.name}")
+                sb.append("●\u00A0${a.name}")
                 sb.setSpan(android.text.style.ForegroundColorSpan(a.color), from, from + 1, 0)
                 sb.setSpan(android.text.style.ForegroundColorSpan(muted), from + 1, sb.length, 0)
                 sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), from, sb.length, 0)
@@ -3111,7 +3111,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(context).apply { text = "Рассылка"; typeface = fontHeavy; textSize = 14f; setTextColor(fg) })
                 addView(TextView(context).apply { text = line; textSize = 12f; setTextColor(muted) })
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
             addView(TextView(context).apply {
                 text = if (run.done) "Закрыть" else "Стоп"; typeface = fontHeavy; textSize = 13f
                 setTextColor(if (run.done) fg else accent); setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -3277,7 +3277,8 @@ class MainActivity : AppCompatActivity() {
             }
             val avatarRight = avatarRightPx()
             if (n > 0) {
-                tile.addView(TextView(this).apply {
+                val badge = TextView(this).apply {
+                    maxLines = 1
                     text = if (n > 99) "99+" else n.toString()
                     textSize = 12f
                     includeFontPadding = false
@@ -3294,8 +3295,12 @@ class MainActivity : AppCompatActivity() {
                         cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill))
                         setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
                     }
-                }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply {
-                    leftMargin = avatarRight - dp(12)
+                }
+                // a wide one («12», «99+») moves left so it ends inside its tile: the room to its right is about one digit
+                val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                badge.measure(any, any)
+                tile.addView(badge, FrameLayout.LayoutParams(badge.measuredWidth, dp(18), Gravity.START or Gravity.TOP).apply {
+                    leftMargin = minOf(avatarRight - dp(12), tileW() - badge.measuredWidth)
                     topMargin = dp(AVATAR_TOP - 4)
                 })
             } else if (a.id in attention) {
@@ -3785,10 +3790,11 @@ class MainActivity : AppCompatActivity() {
         val baseF = textField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", max = 300)
         fun syncBase() { setShown(baseF, Ai.Provider.of(ac.provider)?.ownBase == true) }
         syncBase()
-        val keyF = textField("", "", max = 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён (вставьте новый, чтобы заменить)" else "Ключ API: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
+        val keyF = textField("", "", max = 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; typeface = ResourcesCompat.getFont(context, R.font.nunito) }
+        val keyNote = hintText("")
+        fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён, можно заменить" else "Ключ API"; keyNote.text = "Ключ: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
         syncKeyHint()
-        val modelF = textField(ac.model, "Модель, например gemini-flash-latest", max = 200)
+        val modelF = textField(ac.model, "Название модели", max = 200)
         val aiStatus = hintText(if (aiProblem.isNotEmpty()) "В последний раз ИИ не ответил: $aiProblem" else "")
         if (aiProblem.isNotEmpty()) aiStatus.setTextColor(ContextCompat.getColor(this, R.color.accentText))
         fun syncProv() {
@@ -3837,7 +3843,7 @@ class MainActivity : AppCompatActivity() {
         val personaF = textField(ac.persona, "Кто отвечает и каким тоном: «Анна, менеджер салона, на вы, коротко»", lines = 2, max = 4000)
         val knowF = textField(ac.knowledge, "База знаний: услуги, цены, адрес, часы работы, частые вопросы", lines = 4, max = 20000)
         val handF = textField(ac.handoffText, "Текст при передаче человеку", lines = 2)
-        aiBox.addView(provBox, full(4)); aiBox.addView(baseF, full(8)); aiBox.addView(keyF, full(8))
+        aiBox.addView(provBox, full(4)); aiBox.addView(baseF, full(8)); aiBox.addView(keyF, full(8)); aiBox.addView(keyNote)
         aiBox.addView(modelF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         aiBox.addView(aiCheck, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         aiBox.addView(aiStatus)
