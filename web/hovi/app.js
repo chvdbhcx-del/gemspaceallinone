@@ -22,7 +22,7 @@
       });
     }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
   }
-  var VERSION = '0.3.1';
+  var VERSION = 'dev'; // web/build.mjs puts the build's date here
   var COLORS = ['#3aa0ff', '#26a69a', '#7e57c2', '#ef5350', '#ffa726', '#66bb6a', '#ec407a', '#8d6e63'];
   var PAL = ['#e53935', '#f4511e', '#fb8c00', '#43a047', '#00897b', '#039be5', '#3949ab', '#8e24aa', '#d81b60', '#6d4c41'];
   var KEY = 'hovi-shell';
@@ -101,9 +101,12 @@
     s.sent = s.sent || {};     // account -> { day, n }
     s.sentAt = s.sentAt || {}; // account -> times of the last hour
     s.told = s.told || {};     // reminder key -> time announced
-    // the Hivo family buttons on the strip (Входящие, Рассылка, Автоответы), each can be hidden in the settings
-    s.bar = s.bar || {};
-    ['inbox', 'bc', 'auto'].forEach(function (k) { if (s.bar[k] === undefined) s.bar[k] = true; });
+    // the items of the «Функции» menu; each can be hidden, as on Android
+    s.feats = s.feats && typeof s.feats === 'object' ? s.feats : {};
+    ['feed', 'bc', 'auto'].forEach(function (k) { s.feats[k] = s.feats[k] !== false; });
+    if (!s.feats.feed && !s.feats.bc && !s.feats.auto) s.feats.feed = true;
+    delete s.bar; // the strip's own buttons of older versions: they live in the capsule now
+    if (typeof s.bcDraft !== 'string') s.bcDraft = ''; // the text of a broadcast not started yet
     // «Автоответ в нерабочее время», as in Hivo Space on Windows and Android (Night.kt)
     s.night = s.night || {};
     var n = s.night;
@@ -135,11 +138,41 @@
     rp.waiting = rp.waiting && typeof rp.waiting === 'object' ? rp.waiting : {};
     rp.done = Array.isArray(rp.done) ? rp.done.slice(-2000) : [];
     rp.sent = rp.sent && typeof rp.sent === 'object' ? rp.sent : {};
+    // the accounts each automatic answer is switched off for (a new account takes part at once)
+    [n, ai, rp].forEach(function (c) { c.off = Array.isArray(c.off) ? c.off.filter(function (id) { return s.accounts.some(function (a) { return a.id === id; }); }) : []; });
     if (!s.active || (s.active !== 'chats' && s.active !== 'home' && !s.accounts.some(function (a) { return a.id === s.active; }))) s.active = s.accounts.length ? s.accounts[0].id : 'chats';
     return s;
   }
   var saveTimer = 0;
-  function saveNow() { clearTimeout(saveTimer); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+  // localStorage holds about 5 MB for the shell and every account's page together, so the chats' pictures are saved
+  // only while they are small; what is on screen keeps them all, and the pages send them again anyway.
+  var AVA_SAVED = 600000, saveBad = false;
+  function stateJson(budget) {
+    var c = {};
+    Object.keys(S.cache).forEach(function (id) {
+      var x = S.cache[id];
+      c[id] = Object.assign({}, x, { chats: (x.chats || []).map(function (ch) {
+        if (!ch.avatar || (budget -= ch.avatar.length) >= 0) return ch;
+        return Object.assign({}, ch, { avatar: '' });
+      }) });
+    });
+    return JSON.stringify(Object.assign({}, S, { cache: c }));
+  }
+  /** Saves the state; false when even the short form did not fit (the user is told, once until it fits again). */
+  function saveNow() {
+    clearTimeout(saveTimer);
+    var tries = [AVA_SAVED, 0, 0];
+    for (var i = 0; i < tries.length; i++) {
+      // the last try: the sign-in report is the one thing that may go to make room
+      if (i === 2) try { localStorage.removeItem('hovi-log'); } catch (e) {}
+      try { localStorage.setItem(KEY, stateJson(tries[i])); saveBad = false; return true; } catch (e) {}
+    }
+    if (!saveBad) {
+      saveBad = true;
+      setTimeout(function () { banner(null, { title: 'Память iPhone для Hivo Space заполнена', body: 'Новые заметки и настройки не сохраняются. Сохраните резервную копию и удалите лишний аккаунт' }); }, 0);
+    }
+    return false;
+  }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
   var live = {}; // id -> { frame, used, patrol, ready, chatsSeen, busy, metaSent }
   function acc(id) { for (var i = 0; i < S.accounts.length; i++) if (S.accounts[i].id === id) return S.accounts[i]; return null; }
@@ -168,6 +201,9 @@
   function remindShort(at) { return remindText(at).replace(/^сегодня в /, '').replace(' в ', ' '); }
   function tap() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
 
+  // answers on their way, by «id|chat» (the night text, the AI); the AI's short waits; the account of a repeat
+  var nightBusy = {}, aiTimers = {}, aiBusy = {}, aiTurn = {}, rpBusy = '';
+
   // ---- account pages ----
   var pages = $('pages');
   function wake(id) {
@@ -193,11 +229,16 @@
     renderStrip();
   }
   function awake() { return S.accounts.filter(function (a) { return live[a.id] && live[a.id].frame; }); }
-  // the open account, «Не усыплять», a forward in its page, a template or a broadcast message going into it
+  // an answer being written or sent: «id|chat» keys of the night text and the AI, or the repeat on its way
+  function answering(id) {
+    var p = id + '|', has = function (m) { return Object.keys(m).some(function (k) { return k.indexOf(p) === 0; }); };
+    return has(nightBusy) || has(aiBusy) || has(aiTimers) || rpBusy === id;
+  }
+  // the open account, «Не усыплять», a forward in its page, a template, a broadcast message or an answer going into it
   function keeps(id) {
     var a = acc(id), l = live[id] || {};
     if (id === S.active || (a && a.pinned) || id === tplAccount) return true;
-    if (l.busy && Date.now() - l.busy < 600000) return true;
+    if ((l.busy && Date.now() - l.busy < 600000) || answering(id)) return true;
     return !!(bc && !bc.done && bc.items[bc.i] && bc.items[bc.i].account === id);
   }
   function enforce() {
@@ -303,6 +344,11 @@
       try { w.__hoviMeta(JSON.parse(json)); } catch (e) {}
     });
   }
+  function dropStatus(id) {
+    M.statuses = M.statuses.filter(function (s) { return s.id !== id; });
+    Object.keys(M.chat_status).forEach(function (k) { if (M.chat_status[k] === id) delete M.chat_status[k]; });
+    if (filter === 's:' + id) filter = 'all';
+  }
   function saveMeta() { save(); pushMeta(); renderList(); remindCheck(); }
   // a change from the page's own menus (shared/crm.js): the same rules as Crm.kt apply()
   function applyMeta(id, e) {
@@ -326,6 +372,9 @@
       if (mine) { if (text) { mine.title = String(j.title || '').trim().slice(0, 40) || text.slice(0, 40); mine.text = text; } }
       else if (text && M.templates.length < 60) M.templates.push({ id: String(j.id).slice(0, 40), title: String(j.title || '').trim().slice(0, 40) || text.slice(0, 40), text: text });
     });
+    // deleted in the page's dialog: named by id (a list alone never deletes, the page may hold an old one)
+    if (Array.isArray(e.del_templates)) M.templates = M.templates.filter(function (t) { return e.del_templates.indexOf(t.id) < 0; });
+    if (Array.isArray(e.del_statuses)) e.del_statuses.forEach(dropStatus);
     saveMeta();
   }
   function countSent(id) {
@@ -433,7 +482,7 @@
    *  Чаты, Функции (Входящие, Рассылка, Автоответы), Настройки. */
 
   // motion: подложка активной кнопки капсулы плавно переезжает (как в Hivogram и iOS 26)
-  var indWas = {};
+  var indWas = {}, fmenu = null;
   function slideInd(box, key) {
     if (!box) return;
     var bs = Array.prototype.filter.call(box.children, function (x) { return x.tagName === 'BUTTON'; });
@@ -444,7 +493,7 @@
     if (!ind) { ind = document.createElement('span'); ind.className = 'tb-ind'; ind.setAttribute('aria-hidden', 'true'); box.insertBefore(ind, box.firstChild); }
     ind.style.width = 'calc((100% - 8px) / ' + bs.length + ')';
     var from = indWas[key];
-    if (from === undefined || from < 0 || i < 0) { ind.style.transition = 'none'; ind.style.setProperty('--i', i < 0 ? from || 0 : i); ind.offsetWidth; ind.style.transition = ''; }
+    if (from === undefined || from < 0 || i < 0) { ind.style.transition = 'none'; ind.style.setProperty('--i', i < 0 ? Math.max(from || 0, 0) : i); ind.offsetWidth; ind.style.transition = ''; }
     else { ind.style.transition = 'none'; ind.style.setProperty('--i', from); ind.offsetWidth; ind.style.transition = ''; ind.style.setProperty('--i', i); }
     ind.classList.toggle('off', i < 0);
     indWas[key] = i;
@@ -456,18 +505,18 @@
       '<button data-act="dchats" class="' + (S.active === 'chats' && !fon ? 'on' : '') + '"><span class="di">' + ico('chats') + cnt(t) + '</span>Чаты</button>' +
       '<button data-act="feats" class="' + (fon ? 'on' : '') + '"><span class="di">' + ico('grid') + (fn ? cnt(fn) : busy ? '<span class="badge dot honey"></span>' : '') + '</span>Функции</button>' +
       '<button data-act="settings"><span class="di">' + ico('gear') + '</span>Настройки</button>';
+    if (fmenu) d.querySelector('[data-act="feats"]').classList.add('open'); // the menu stays open over a redraw
     d.hidden = !S.accounts.length;
     slideInd(d, 'dock');
   }
   // «Функции»: стеклянное меню выплывает над кнопкой капсулы (как в Hivo WA и Hivo Max для iPhone)
-  var fmenu = null;
   function featsSheet() {
     if (fmenu) return closeFmenu();
     var fn = S.feed.length, items = [
-      ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }],
-      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'одно сообщение в выбранные чаты', 0, function () { broadcastSheet(); }],
-      ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }],
-    ];
+      ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }, 'feed'],
+      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'одно сообщение в выбранные чаты', 0, function () { broadcastSheet(); }, 'bc'],
+      ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }, 'auto'],
+    ].filter(function (it) { return S.feats[it[5]]; });
     var m = document.createElement('div');
     m.id = 'fmenu'; m.className = 'fmenu'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map(function (it, i) {
@@ -556,7 +605,8 @@
     if (name === 'inbox') return openTab(S.active === 'chats' && tab === 'feed' && S.layout !== 'list' ? 'chats' : 'feed');
     if (name === 'auto') return autoSheet();
     if (name === 'bc-stop') { if (bc && !bc.done) { bc.stop = true; bc.reason = 'Рассылка остановлена'; if (!bc.token) bcFinish(bc); renderBc(); } return; }
-    if (name === 'bc-close') { if (bc && bc.done) { bc = null; renderBc(); } return; }
+    if (name === 'bc-close') { if (bc && bc.done) { bc = null; bcKeep(); renderBc(); } return; }
+    if (name === 'bc-go') { tap(); return bcResume(); }
   }
 
   // ---- «Список аккаунтов» layout ----
@@ -628,7 +678,7 @@
   $('q').addEventListener('input', renderList);
   $('chips').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.f === 'clear-feed') { S.feed = []; save(); renderList(); return; }
+    if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить ленту?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = []; save(); renderList(); renderStrip(); }, true); return; }
     filter = filter === b.dataset.f && b.dataset.f !== 'all' ? 'all' : b.dataset.f; tap(); renderList();
   });
   function tv(t) {
@@ -876,7 +926,15 @@
       S.accounts = S.accounts.filter(function (x) { return x.id !== id; });
       delete S.cache[id]; delete live[id]; delete S.sent[id]; delete S.sentAt[id];
       S.feed = S.feed.filter(function (f) { return f.account !== id; });
-      save();
+      // the automatic answers' books too: nothing of a deleted account stays behind
+      [S.ai.hist, S.ai.handoff, S.night.done, S.rp.waiting, S.told].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k.indexOf(p) === 0) delete m[k]; }); });
+      S.ai.log = S.ai.log.filter(function (l) { return l.account !== id; });
+      [S.night, S.ai, S.rp].forEach(function (c) { c.off = c.off.filter(function (x) { return x !== id; }); });
+      S.rp.done = S.rp.done.filter(function (k) { return k.indexOf(p) !== 0; });
+      delete S.rp.sent[id];
+      Object.keys(aiTimers).forEach(function (k) { if (k.indexOf(p) === 0) { clearTimeout(aiTimers[k]); delete aiTimers[k]; } });
+      if (filter === 'a:' + id) filter = 'all';
+      saveNow();
       show(S.active === id ? (S.layout === 'list' ? 'home' : S.accounts[0] ? S.accounts[0].id : 'chats') : S.active);
     }, true);
   }
@@ -1047,7 +1105,7 @@
         nameColorSheet(l ? 'Метка' : 'Новая метка', l ? l.name : '', l ? l.color : COLORS[S.labels.length % COLORS.length], function (n, c) {
           if (l) { l.name = n; l.color = c; } else { if (S.labels.length >= 30) return note('Не больше 30 меток'); S.labels.push({ id: uid('l'), name: n, color: c }); }
           save(); renderList(); labelsEditor();
-        }, l ? function () { S.labels.splice(S.labels.indexOf(l), 1); Object.keys(S.chatLabels).forEach(function (k) { S.chatLabels[k] = S.chatLabels[k].filter(function (x) { return x !== l.id; }); if (!S.chatLabels[k].length) delete S.chatLabels[k]; }); save(); renderList(); labelsEditor(); } : null);
+        }, l ? function () { confirmSheet('Удалить метку «' + l.name + '»?', 'Она снимется со всех чатов.', 'Удалить', function () { S.labels.splice(S.labels.indexOf(l), 1); Object.keys(S.chatLabels).forEach(function (k) { S.chatLabels[k] = S.chatLabels[k].filter(function (x) { return x !== l.id; }); if (!S.chatLabels[k].length) delete S.chatLabels[k]; }); if (filter === 'l:' + l.id) filter = 'all'; save(); renderList(); labelsEditor(); }, true); } : null);
       }
       if (s) {
         tap();
@@ -1055,13 +1113,32 @@
         nameColorSheet(st ? 'Статус' : 'Новый статус', st ? st.name : '', st ? st.color : COLORS[M.statuses.length % COLORS.length], function (n, c) {
           if (st) { st.name = n; st.color = c; } else { if (M.statuses.length >= 12) return note('Не больше 12 статусов'); M.statuses.push({ id: uid('s'), name: n, color: c }); }
           saveMeta(); labelsEditor();
-        }, st ? function () { M.statuses.splice(M.statuses.indexOf(st), 1); Object.keys(M.chat_status).forEach(function (k) { if (M.chat_status[k] === st.id) delete M.chat_status[k]; }); saveMeta(); labelsEditor(); } : null);
+        }, st ? function () { confirmSheet('Удалить статус «' + st.name + '»?', 'Он снимется со всех чатов.', 'Удалить', function () { dropStatus(st.id); saveMeta(); labelsEditor(); }, true); } : null);
       }
     });
   }
 
   // ---- broadcast (рассылка): the same rules as Android's (MainActivity bc*) ----
   var bc = null;
+  // The run is kept after every step, so one cut short by iOS closing the app comes back stopped, with the chats
+  // not yet reached ready to go on. A message that was on its way then counts as sent: twice is worse than once less.
+  function bcKeep(now) {
+    S.bcRun = bc && !bc.done ? { text: bc.text, i: bc.i, sent: bc.sent, items: bc.items.map(function (it) { return { account: it.account, name: it.name, status: it.status, error: it.error || '' }; }) } : null;
+    if (now) return saveNow();
+    save(); return true;
+  }
+  function bcRestore() {
+    var r = S.bcRun;
+    if (!r || typeof r.text !== 'string' || !Array.isArray(r.items) || !r.items.length) { S.bcRun = null; return; }
+    bc = { text: r.text, items: r.items, i: r.items.length, sent: +r.sent || 0, fails: 0, token: '', late: {}, nextAt: 0, note: '', done: true, reason: 'Рассылка прервана' };
+    r.items.forEach(function (it) { if (it.status === 'sending') { it.status = 'skip'; it.error = 'могло уйти, проверьте чат'; } });
+    bc.items.some(function (it, k) { if (it.status === 'wait') { bc.i = k; return true; } });
+  }
+  function bcResume() {
+    if (!bc || !bc.done || !bc.items.some(function (it) { return it.status === 'wait'; })) return;
+    bc.done = false; bc.stop = false; bc.reason = ''; bc.fails = 0; bc.token = '';
+    bcStep(); renderStrip();
+  }
   function bcPersonal(text, name) {
     var first = String(name).replace(/[«»"“”]/g, '').trim().split(/\s+/)[0] || '';
     return text.replace(/\{имя\}/gi, function () { return first; });
@@ -1087,7 +1164,7 @@
     var box = sheet('<h2>Рассылка</h2><p class="sub">Одно сообщение в выбранные чаты, по одному, с паузами</p>' +
       '<div class="scard pad"><div class="fld fldrow">Текст' + (M.templates.length ? '<button class="lnk" id="btpl">Шаблоны</button>' : '') + '</div>' +
       (M.templates.length ? '<div class="mgroup tpls" id="btpls" hidden>' + M.templates.slice(0, 30).map(function (t, i) { return '<button class="mi tpl" data-t="' + i + '">' + ico('bolt') + '<span><b>' + esc(t.title) + '</b><small>' + esc(t.text) + '</small></span></button>'; }).join('') + '</div>' : '') +
-      '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …"></textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
+      '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …">' + esc(S.bcDraft) + '</textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
       '<div class="slbl">Кому <span id="bn"></span></div><div class="chips flat noswipe">' + bchip('all', 'Все чаты') + bchip('unread', 'Непрочитанные') +
       M.statuses.map(function (x) { return bchip('s:' + x.id, x.name, x.color); }).join('') +
       S.labels.map(function (l) { return bchip('l:' + l.id, l.name, l.color); }).join('') +
@@ -1126,12 +1203,13 @@
       sync();
     });
     box.querySelector('#bnone').addEventListener('click', function () { tap(); picked = {}; sync(); });
+    box.querySelector('#bt').addEventListener('input', function () { S.bcDraft = this.value; save(); });
     // «Шаблоны»: a saved text goes into the field
     if (box.querySelector('#btpl')) {
       box.querySelector('#btpl').addEventListener('click', function () { tap(); var l = box.querySelector('#btpls'); l.hidden = !l.hidden; });
       box.querySelector('#btpls').addEventListener('click', function (e) {
         var b = e.target.closest('[data-t]'); if (!b) return; tap();
-        box.querySelector('#bt').value = M.templates[+b.dataset.t].text; box.querySelector('#btpls').hidden = true;
+        box.querySelector('#bt').value = S.bcDraft = M.templates[+b.dataset.t].text; save(); box.querySelector('#btpls').hidden = true;
       });
     }
     sync();
@@ -1146,7 +1224,8 @@
       save(); pushMeta();
       var go = function () {
         bc = { text: text, items: idx.map(function (i) { return { account: all[i][0].id, name: all[i][1].name, status: 'wait' }; }), i: 0, sent: 0, fails: 0, token: '', late: {}, nextAt: 0, note: '' };
-        closeSheet(); tab = 'chats'; show('chats'); bcStep();
+        S.bcDraft = '';
+        closeSheet(); openTab('chats'); bcStep();
       };
       if (S.bc.warned) go(); else bcWarn(go);
     });
@@ -1169,7 +1248,7 @@
     if (sentToday(it.account) >= S.bc.limit) return bcSkip(run, it, 'Дневной лимит аккаунта (' + S.bc.limit + ')');
     var wait = hourWait(it.account);
     if (wait > 0) { run.note = 'лимит ' + HOUR_MAX + ' в час, продолжу в ' + hm(Date.now() + wait); run.nextAt = Date.now() + wait; renderBc(); setTimeout(function () { if (bc === run) { run.nextAt = 0; run.note = ''; bcStep(); } }, wait); return; }
-    it.status = 'sending'; renderBc();
+    it.status = 'sending'; renderBc(); bcKeep(true); // on disk before it goes, or a crash would send it twice
     // the page in the background, under the open one; it sends through Gem Space's own service when it can
     if (!live[it.account] || !live[it.account].frame) { wake(it.account); enforce(); }
     var token = uid('b'); run.token = token;
@@ -1190,7 +1269,7 @@
       setTimeout(function () { if (bc === run && run.token === token) { run.late[token] = it.account; bcResult(it.account, token, false, 'Страница не ответила', true); } }, it.visible ? 60000 : 65000);
     })();
   }
-  function bcSkip(run, it, why) { it.status = 'skip'; it.error = why; run.i++; renderBc(); setTimeout(function () { if (bc === run) bcStep(); }, 300); }
+  function bcSkip(run, it, why) { it.status = 'skip'; it.error = why; run.i++; bcKeep(); renderBc(); setTimeout(function () { if (bc === run) bcStep(); }, 300); }
   function bcResult(id, token, ok, error, skip) {
     var run = bc; if (!run) return;
     error = String(error || '');
@@ -1207,6 +1286,7 @@
     else if (refused) { it.status = 'err'; it.error = error.replace(/^[A-Z0-9_]+:\s*/, '').slice(0, 200); if (/^TIMEOUT/.test(error)) countSent(id); run.stop = true; run.reason = it.error + '. Рассылка остановлена, чтобы не рисковать аккаунтом.'; }
     else { it.status = 'err'; it.error = (error || 'Не отправлено').slice(0, 200); if (++run.fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; } }
     run.i++;
+    bcKeep(true);
     if (it.visible && S.active === id) show('chats');
     if (run.stop || run.i >= run.items.length) return bcFinish(run);
     var ms = ok || /^GONE/.test(error) ? (S.bc.min + Math.random() * (S.bc.max - S.bc.min)) * 1000 : 3000;
@@ -1219,6 +1299,7 @@
     if (run.done) return;
     run.items.forEach(function (it) { if (it.status === 'wait' || it.status === 'sending') { it.status = 'skip'; it.error = 'Остановлено'; } });
     run.done = true; run.nextAt = 0;
+    bcKeep(true);
     renderBc();
     note('Рассылка закончена: отправлено ' + run.items.filter(function (x) { return x.status === 'ok'; }).length + ' из ' + run.items.length);
   }
@@ -1235,8 +1316,8 @@
     var left = run.nextAt ? Math.max(0, Math.round((run.nextAt - Date.now()) / 1000)) : 0;
     var head = run.done ? (run.reason || 'Рассылка закончена') : run.note ? 'Пауза: ' + run.note + (left ? ', ' + left + ' с' : '') : left ? 'Следующее через ' + left + ' с' : 'Отправляю ' + (run.i + 1) + ' из ' + run.items.length;
     var open = card.querySelector('details') && card.querySelector('details').open;
-    card.innerHTML = '<div class="bch">' + ico('mega') + '<b>' + esc(head) + '</b>' + (run.done ? '<button data-act="bc-close">Закрыть</button>' : '<button class="red" data-act="bc-stop">Стоп</button>') + '</div>' +
-      '<div class="bar"><span style="width:' + Math.round(100 * run.i / run.items.length) + '%"></span></div>' +
+    card.innerHTML = '<div class="bch">' + ico('mega') + '<b>' + esc(head) + '</b>' + (run.done ? (cnt('wait') ? '<button data-act="bc-go">Продолжить</button>' : '') + '<button data-act="bc-close">Закрыть</button>' : '<button class="red" data-act="bc-stop">Стоп</button>') + '</div>' +
+      '<div class="bar"><span style="transform:scaleX(' + (run.i / run.items.length).toFixed(3) + ')"></span></div>' +
       '<p class="bcs">Отправлено ' + cnt('ok') + ' · ошибок ' + cnt('err') + ' · пропущено ' + cnt('skip') + (cnt('wait') ? ' · осталось ' + cnt('wait') : '') + '</p>' +
       '<details' + (open ? ' open' : '') + '><summary>Чаты рассылки</summary>' + run.items.map(function (it) {
         var a = acc(it.account) || { name: '?', color: '#999' };
@@ -1247,10 +1328,15 @@
 
   // ---- backup (the same file format as Windows and Android: "hovi-space", format 1, no logins) ----
   function backupJson() {
+    var on = function (c) { return S.accounts.map(function (a) { return a.id; }).filter(function (id) { return c.off.indexOf(id) < 0; }); };
     return JSON.stringify({
       app: 'hovi-space', format: 1, platform: 'ios',
       accounts: S.accounts.map(function (a) { return { id: a.id, name: a.name, color: a.color, pinned: !!a.pinned, personal_only: !!a.personalOnly }; }),
-      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout },
+      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout, bcLimit: S.bc.limit, bcPauseMin: S.bc.min, bcPauseMax: S.bc.max },
+      // the automatic answers under the names Windows uses; the AI key never leaves the phone
+      night: { enabled: S.night.enabled, from: S.night.from, to: S.night.to, away_min: S.night.away, text: S.night.text || NIGHT_TEXT, accounts: on(S.night) },
+      ai: { enabled: S.ai.enabled, provider: S.ai.provider, model: S.ai.model, persona: S.ai.persona, knowledge: S.ai.knowledge, handoff_text: S.ai.handoffText, away_min: S.ai.away, accounts: on(S.ai) },
+      repeat: { enabled: S.rp.enabled, after_h: S.rp.afterH, what: S.rp.what, text: S.rp.text, night: S.rp.night, daily_limit: S.rp.limit, accounts: on(S.rp) },
       labels: S.labels, chat_labels: S.chatLabels,
       notes: M.notes, statuses: M.statuses, chat_status: M.chat_status, reminders: M.reminders, templates: M.templates,
     }, null, 2);
@@ -1260,6 +1346,54 @@
     var file = new File([backupJson()], name, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(function () {}); return; }
     var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  /** The broadcast limits and the automatic answers of a file from any Hivo Space (the names are Windows's). */
+  function importAuto(o, re) {
+    var st = o.settings && typeof o.settings === 'object' ? o.settings : {};
+    var num = function (v, lo, hi, old) { v = Math.round(+v); return v >= lo ? Math.min(v, hi) : old; };
+    var str = function (v, n, old) { return typeof v === 'string' ? v.slice(0, n) : old; };
+    S.bc.limit = num(st.bcLimit || st.bc_limit, 1, LIMIT_MAX, S.bc.limit);
+    S.bc.min = num(st.bcPauseMin || st.bc_pause_min, PAUSE_FLOOR, 600, S.bc.min);
+    S.bc.max = Math.max(S.bc.min, num(st.bcPauseMax || st.bc_pause_max, PAUSE_FLOOR, 900, S.bc.max));
+    if (o.platform === 'ios') {
+      S.maxAwake = num(st.maxAwake, 1, 8, S.maxAwake);
+      if (typeof st.patrol === 'boolean') S.patrol = st.patrol;
+      if (['top', 'bottom', 'list'].indexOf(st.layout) >= 0) S.layout = st.layout;
+    }
+    var n = o.night, a = o.ai, r = o.repeat;
+    if (n && typeof n === 'object') {
+      S.night.enabled = !!n.enabled;
+      if (parseHm(n.from) !== null) S.night.from = n.from;
+      if (parseHm(n.to) !== null) S.night.to = n.to;
+      if (NIGHT_AWAY.indexOf(n.away_min) >= 0) S.night.away = n.away_min;
+      S.night.text = str(n.text, 1000, S.night.text); if (S.night.text === NIGHT_TEXT) S.night.text = '';
+    }
+    if (a && typeof a === 'object') {
+      if (AI_P[a.provider]) { S.ai.provider = a.provider; S.ai.model = str(a.model, 200, S.ai.model); }
+      S.ai.enabled = !!a.enabled && !!AI_P[a.provider];
+      S.ai.persona = str(a.persona, 3000, S.ai.persona); S.ai.knowledge = str(a.knowledge, 20000, S.ai.knowledge);
+      S.ai.handoffText = str(a.handoff_text, 300, '').trim() || S.ai.handoffText;
+      if (NIGHT_AWAY.indexOf(a.away_min) >= 0) S.ai.away = a.away_min;
+    }
+    if (r && typeof r === 'object') {
+      if (r.enabled && !S.rp.enabled) S.rp.enabledAt = Date.now();
+      S.rp.enabled = !!r.enabled;
+      if (RP_AFTER.indexOf(r.after_h) >= 0) S.rp.afterH = r.after_h;
+      S.rp.what = r.what === 'own' ? 'own' : 'same';
+      S.rp.text = str(r.text, 1000, '').trim() || S.rp.text;
+      if (typeof r.night === 'boolean') S.rp.night = r.night;
+      S.rp.limit = num(r.daily_limit, 1, 200, S.rp.limit);
+    }
+    // the file's accounts it does not work for; an empty list was never set up: it works for all
+    [[n, S.night], [a, S.ai], [r, S.rp]].forEach(function (x) {
+      if (!x[0] || !Array.isArray(x[0].accounts)) return;
+      (o.accounts || []).forEach(function (j) {
+        var id = j && (re[j.id] || j.id); if (!acc(id)) return;
+        x[1].off = x[1].off.filter(function (y) { return y !== id; });
+        if (x[0].accounts.length && x[0].accounts.indexOf(j.id) < 0) x[1].off.push(id);
+      });
+    });
+    save(); pushMeta();
   }
   function importBackup(text) {
     var o;
@@ -1280,6 +1414,7 @@
     Object.keys(cl).forEach(function (k) { var n = rk(k); if (n && Array.isArray(cl[k])) { var v = cl[k].filter(function (id) { return S.labels.some(function (l) { return l.id === id; }); }); if (v.length) S.chatLabels[n] = v; } });
     ['notes', 'chat_status', 'reminders'].forEach(function (m) { var src = o[m] || {}; Object.keys(src).forEach(function (k) { var n = rk(k); if (n) M[m][n] = src[k]; }); });
     applyMeta('', { statuses: o.statuses, templates: o.templates });
+    importAuto(o, re);
     renderStrip(); if (S.active === 'chats') renderList();
     note('Загружено: добавлено ' + added + ', обновлено ' + updated + '. В новые аккаунты войдите заново');
   }
@@ -1406,10 +1541,11 @@
     return inside ? Math.floor((localMin - from) / 1440) : null;
   }
   function nightText() { var n = S.night; return (n.text.trim() || NIGHT_TEXT).split('{с}').join(n.from).split('{до}').join(n.to); }
-  var nightBusy = {};
+  /** A send that ended without a clear refusal: the message may be in the chat (as lib.rs may_have_gone). */
+  function mayHaveGone(err) { return /^(TIMEOUT|GONE)/.test(err || '') || err === 'Страница не ответила'; }
   function nightReply(id, chat, kind) {
     var n = S.night;
-    if (!n.enabled || !chat || kind !== 'p2p') return false;
+    if (!n.enabled || !chat || kind !== 'p2p' || n.off.indexOf(id) >= 0) return false;
     var now = Date.now();
     if (n.away && now - touchedAt < n.away * 60000) return false;
     var from = parseHm(n.from), to = parseHm(n.to);
@@ -1426,9 +1562,17 @@
     // a short pause, as a person would take
     setTimeout(function () {
       var w = win(id);
-      if (!w || typeof w.__hoviSendBg !== 'function') { delete nightBusy[key]; return; }
-      try { w.__hoviSendBg(chat, nightText(), function (ok) { delete nightBusy[key]; if (ok) countSent(id); }); } catch (e) { delete nightBusy[key]; }
-      setTimeout(function () { delete nightBusy[key]; }, 70000);
+      // a text that surely did not go leaves the chat free for the person's next message
+      var free = function () { delete nightBusy[key]; if (n.done[key] === night) delete n.done[key]; save(); };
+      if (!w || typeof w.__hoviSendBg !== 'function') return free();
+      var over = false;
+      try {
+        w.__hoviSendBg(chat, nightText(), function (ok, err) {
+          if (over) return; over = true;
+          if (ok) { delete nightBusy[key]; countSent(id); } else if (mayHaveGone(err)) { delete nightBusy[key]; countSent(id); } else free();
+        });
+      } catch (e) { over = true; free(); }
+      setTimeout(function () { over = true; delete nightBusy[key]; }, 70000);
     }, 4000);
     return true;
   }
@@ -1518,84 +1662,132 @@
         return aiParse(text);
       });
   }
-  var aiTimers = {}, aiBusy = {};
   function aiOnMessage(id, chat, body, kind) {
     var a = S.ai;
     if (!a.enabled || kind !== 'p2p' || !chat || !a.key.trim()) return;
     var key = id + '|' + chat, now = Date.now();
+    if (a.off.indexOf(id) >= 0) return;
     aiRemember(key, false, body);
     save();
     if (a.away && now - touchedAt < a.away * 60000) return;
     if (a.handoff[key] && now - a.handoff[key] < AI_HANDOFF_MS) return;
     // the person may write in several messages: answer after a short pause
+    aiTurn[key] = (aiTurn[key] || 0) + 1;
+    aiSoon(id, chat, key);
+  }
+  function aiSoon(id, chat, key) {
     clearTimeout(aiTimers[key]);
-    aiTimers[key] = setTimeout(function () { aiAnswer(id, chat, key); }, AI_PAUSE);
+    aiTimers[key] = setTimeout(function () { delete aiTimers[key]; if (S.ai.enabled && acc(id)) aiAnswer(id, chat, key); }, AI_PAUSE);
   }
   function aiAnswer(id, chat, key) {
-    if (aiBusy[key]) return;
+    if (aiBusy[key]) return; // the answer on its way looks at aiTurn when it is done
     if (sentToday(id) >= S.bc.limit || hourWait(id) > 0) return aiLog(id, chat, '', 'лимит сообщений аккаунта');
     var msgs = aiMessages(S.ai.hist[key] || []);
     if (!msgs.length) return;
-    aiBusy[key] = true;
+    var turn = aiTurn[key], run = aiBusy[key] = {}, mine = function () { return aiBusy[key] === run; };
+    // the person wrote again meanwhile: the answer is about all of it
+    var end = function () { if (!mine()) return; delete aiBusy[key]; if (aiTurn[key] !== turn) aiSoon(id, chat, key); };
+    setTimeout(function () { if (mine()) { aiLog(id, chat, '', 'сервис ИИ не ответил вовремя'); end(); } }, 100000);
     aiAsk(msgs).then(function (ans) {
+      if (!mine() || !S.ai.enabled || !acc(id)) return end();
+      if (aiTurn[key] !== turn) return end();
       var text = ans.handoff ? S.ai.handoffText : ans.reply;
-      if (ans.handoff) S.ai.handoff[key] = Date.now();
-      if (!text) { delete aiBusy[key]; return; }
+      if (!text) return end();
       var w = win(id);
-      if (!w || typeof w.__hoviSendBg !== 'function') { delete aiBusy[key]; return aiLog(id, chat, text, 'страница аккаунта не загружена'); }
+      if (!w || typeof w.__hoviSendBg !== 'function') { aiLog(id, chat, text, 'страница аккаунта не загружена'); return end(); }
       w.__hoviSendBg(chat, text, function (ok, err) {
-        delete aiBusy[key];
-        if (ok) { countSent(id); aiRemember(key, true, text); }
+        if (!mine()) return;
+        if (ok || mayHaveGone(err)) { countSent(id); aiRemember(key, true, text); if (ans.handoff) S.ai.handoff[key] = Date.now(); }
         aiLog(id, chat, text, ok ? (ans.handoff ? 'передано человеку' + (ans.reason ? ': ' + ans.reason : '') : 'отвечено') : 'не отправлено: ' + (err || ''));
-        if (ans.handoff && ok) note('Чат «' + chat + '» передан вам: ' + (ans.reason || 'бот не знает ответа'));
+        if (ans.handoff) note('Чат «' + chat + '» передан вам: ' + (ans.reason || 'бот не знает ответа'));
+        end();
       });
     }).catch(function (e) {
-      delete aiBusy[key];
+      if (!mine()) return;
       aiLog(id, chat, '', 'ошибка ИИ: ' + (e && e.message || e));
+      aiProblem(String(e && e.message || e));
+      end();
     });
+  }
+  var aiToldAt = 0;
+  /** The AI service refuses: said once an hour, or the user would wait for answers that never go. */
+  function aiProblem(why) {
+    if (Date.now() - aiToldAt < 3600000) return;
+    aiToldAt = Date.now();
+    banner(null, { title: 'Ответы ИИ не работают', body: why }, autoSheet);
   }
 
   // ---- «Автоповтор» (as Repeat.kt): broadcast chats that did not answer get one more message after N hours ----
   var RP_NIGHT_FROM = 21 * 60, RP_NIGHT_TO = 9 * 60, RP_LATE = 3 * 864e5;
   function rpTrack(id, chat, text) {
     var r = S.rp, key = id + '|' + chat;
-    if (!r.enabled || Date.now() < r.enabledAt || r.waiting[key] || r.done.indexOf(key) >= 0) return;
+    if (!r.enabled || r.off.indexOf(id) >= 0 || Date.now() < r.enabledAt || r.waiting[key] || r.done.indexOf(key) >= 0) return;
     r.waiting[key] = { account: id, chat: chat, text: text, at: Date.now() };
     save();
   }
   function rpDone(key) { delete S.rp.waiting[key]; S.rp.done.push(key); if (S.rp.done.length > 2000) S.rp.done.shift(); save(); }
   function rpAnswered(id, chat) { var key = id + '|' + chat; if (S.rp.waiting[key]) rpDone(key); }
-  var rpBusy = false;
+  /** Every minute one repeat goes: the oldest due one whose account can send now, so a sleeping account or one at
+   *  its limit does not hold back the others. */
   function rpTick() {
     var r = S.rp; if (!r.enabled || rpBusy) return;
     var now = Date.now(), d = new Date(now), minute = d.getHours() * 60 + d.getMinutes();
     if (r.night && !(minute >= RP_NIGHT_TO && minute < RP_NIGHT_FROM)) return;
-    var after = r.afterH * 3600000;
-    var due = Object.keys(r.waiting).map(function (k) { return [k, r.waiting[k]]; })
-      .filter(function (e) { if (now > e[1].at + after + RP_LATE) { rpDone(e[0]); return false; } return now >= e[1].at + after; })
-      .sort(function (x, y) { return x[1].at - y[1].at; });
-    var e = due[0]; if (!e) return;
-    var t = e[1], day = today();
+    var after = r.afterH * 3600000, day = today(), woke = false;
     if (r.sent.day !== day) r.sent = { day: day };
-    if ((r.sent[t.account] || 0) >= r.limit || sentToday(t.account) >= S.bc.limit || hourWait(t.account) > 0) return;
-    var w = win(t.account);
-    if (!acc(t.account)) return rpDone(e[0]);
-    if (!w || typeof w.__hoviSendBg !== 'function') { wake(t.account); enforce(); return; }
-    rpBusy = true;
-    var text = r.what === 'own' ? r.text : t.text;
-    w.__hoviSendBg(t.chat, text, function (ok) {
-      rpBusy = false;
-      r.sent[t.account] = (r.sent[t.account] || 0) + 1;
-      if (ok) countSent(t.account);
-      rpDone(e[0]);
+    var due = Object.keys(r.waiting).map(function (k) { return [k, r.waiting[k]]; })
+      .filter(function (e) {
+        if (!acc(e[1].account) || now > e[1].at + after + RP_LATE) { rpDone(e[0]); return false; }
+        return r.off.indexOf(e[1].account) < 0 && now >= e[1].at + after && !(e[1].hold > now);
+      })
+      .sort(function (x, y) { return x[1].at - y[1].at; });
+    due.some(function (e) {
+      var t = e[1], id = t.account;
+      if ((r.sent[id] || 0) >= r.limit || sentToday(id) >= S.bc.limit || hourWait(id) > 0) return false;
+      var w = win(id);
+      if (!w || typeof w.__hoviSendBg !== 'function') { if (!woke && !(live[id] || {}).frame) { woke = true; wake(id); enforce(); } return false; }
+      rpSend(e[0], t, w);
+      return true;
     });
-    setTimeout(function () { rpBusy = false; }, 70000);
+  }
+  function rpSend(key, t, w) {
+    var r = S.rp, id = t.account, over = false;
+    rpBusy = id;
+    var end = function (ok, err) {
+      if (over) return; over = true;
+      rpBusy = '';
+      if (ok || mayHaveGone(err)) { r.sent[id] = (r.sent[id] || 0) + 1; countSent(id); rpDone(key); return; }
+      // no such chat, two of the name or closed for writing: trying again cannot help
+      if (/^E_DUP|^Нельзя писать|^Чат не найден/.test(err || '')) return rpDone(key);
+      if (r.waiting[key]) { r.waiting[key].hold = Date.now() + 600000; save(); }
+    };
+    setTimeout(function () { end(false, 'TIMEOUT'); }, 70000);
+    try { w.__hoviSendBg(t.chat, r.what === 'own' ? r.text : t.text, end); } catch (e) { end(false, String(e)); }
   }
   setInterval(rpTick, 60000);
   function autoOn() { return S.night.enabled || S.ai.enabled || S.rp.enabled; }
 
 
   function sw(id, on, label) { return '<button class="sw' + (on ? ' on' : '') + '" id="' + id + '" role="switch" aria-checked="' + on + '" aria-label="' + esc(label) + '"></button>'; }
+  /** «Для каких аккаунтов»: a chip for each one, for the config [k] ('night', 'ai' or 'rp'). */
+  function offHtml(k) {
+    if (S.accounts.length < 2) return '';
+    return '<div class="fld" style="padding-top:16px">Для каких аккаунтов</div><div class="chips flat noswipe" data-off="' + k + '">' + S.accounts.map(function (a) {
+      var on = S[k].off.indexOf(a.id) < 0;
+      return '<button data-id="' + a.id + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '><i style="background:' + a.color + '"></i>' + esc(a.name) + '</button>';
+    }).join('') + '</div>';
+  }
+  function offBind(box) {
+    Array.prototype.forEach.call(box.querySelectorAll('[data-off]'), function (el) {
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-id]'); if (!b) return; tap();
+        var c = S[el.dataset.off], id = b.dataset.id, on = c.off.indexOf(id) < 0;
+        if (on && c.off.length >= S.accounts.length - 1) return note('Нужен хотя бы один аккаунт');
+        c.off = on ? c.off.concat(id) : c.off.filter(function (x) { return x !== id; });
+        b.classList.toggle('on', !on); b.setAttribute('aria-pressed', !on); save();
+      });
+    });
+  }
   function aiHtml() {
     var a = S.ai;
     return '<div class="scard"><div class="srow"><div class="st"><b>Ответы ИИ</b><small>Ваш сервис ИИ отвечает в личных чатах по вашей персоне и базе знаний, а сложное передаёт вам</small></div>' + sw('aon', a.enabled, 'Ответы ИИ') + '</div></div>' +
@@ -1607,7 +1799,7 @@
       '<div class="fld" style="padding-top:16px">База знаний</div><textarea class="inp area" id="aknow" maxlength="20000" placeholder="Цены, адреса, часы работы, доставка, частые вопросы">' + esc(a.knowledge) + '</textarea>' +
       '<div class="fld" style="padding-top:16px">Отвечать</div><div class="seg3 seg5" id="aaway">' + NIGHT_AWAY.map(function (v) { return '<button data-v="' + v + '"' + (a.away === v ? ' class="on"' : '') + '>' + (v ? v + ' мин' : 'Всегда') + '</button>'; }).join('') + '</div>' +
       '<p class="sub" style="margin:8px 0 0">Через сколько минут без касаний телефона. Ночью отвечает «Автоответ в нерабочее время», если он включён</p>' +
-      '<div class="fld" style="padding-top:16px">Когда передаёт вам</div><input class="inp" id="ahand" maxlength="300" value="' + esc(a.handoffText) + '">' +
+      '<div class="fld" style="padding-top:16px">Когда передаёт вам</div><input class="inp" id="ahand" maxlength="300" value="' + esc(a.handoffText) + '">' + offHtml('ai') +
       (a.log.length ? '<div class="fld" style="padding-top:16px">Журнал</div>' + a.log.slice(0, 8).map(function (l) {
         var ac = acc(l.account);
         return '<p class="sub" style="margin:0 0 8px;text-align:left"><b>' + esc(l.chat) + '</b>' + (ac ? ' · ' + esc(ac.name) : '') + ' · ' + esc(hm(l.t)) + ' — ' + esc(l.result) + (l.text ? '<br>' + esc(l.text.slice(0, 120)) : '') + '</p>';
@@ -1646,7 +1838,7 @@
       '<div class="fld" style="padding-top:16px">Что отправить</div><div class="seg3" id="rwhat"><button data-v="same"' + (r.what === 'same' ? ' class="on"' : '') + '>То же сообщение</button><button data-v="own"' + (r.what === 'own' ? ' class="on"' : '') + '>Свой текст</button></div>' +
       '<textarea class="inp area" id="rtext" maxlength="1000"' + (r.what === 'own' ? '' : ' hidden') + '>' + esc(r.text) + '</textarea>' +
       '<div class="srow"><div class="st"><b>Не писать ночью</b><small>С 21:00 до 9:00 повтор ждёт утра</small></div>' + sw('rnight', r.night, 'Не писать ночью') + '</div>' +
-      '<p class="sub" style="margin:8px 0 0">Не больше ' + r.limit + ' повторов в день с аккаунта. Если человек ответил, повтора не будет</p></div>';
+      offHtml('rp') + '<p class="sub" style="margin:8px 0 0">Не больше ' + r.limit + ' повторов в день с аккаунта. Если человек ответил, повтора не будет</p></div>';
   }
   function rpBind(box) {
     var r = S.rp, q = function (x) { return box.querySelector(x); };
@@ -1670,18 +1862,18 @@
 
   function autoSheet() {
     var n = S.night;
-    var box = sheet('<div class="hero"><span class="hic">' + ico('bot') + '</span><h2>Автоответы</h2><p class="sub">Как в Hivo Space на компьютере и Android, в Hivo WA и Hivo Max</p></div>' +
+    var box = sheet('<div class="hero"><span class="hic">' + ico('bot') + '</span><h2>Автоответы</h2></div>' +
       '<div class="scard"><div class="srow"><div class="st"><b>Автоответ в нерабочее время</b><small>Ночью на личное сообщение один раз уходит ваш готовый текст, пока вас нет у телефона</small></div>' +
       '<button class="sw' + (n.enabled ? ' on' : '') + '" id="non" role="switch" aria-checked="' + n.enabled + '" aria-label="Автоответ в нерабочее время"></button></div></div>' +
       '<div class="scard pad"><div class="fld">Часы</div><div class="hmrow"><span>с</span><input class="inp" type="time" id="nfrom" value="' + esc(n.from) + '"><span>до</span><input class="inp" type="time" id="nto" value="' + esc(n.to) + '"></div>' +
       '<div class="fld" style="padding-top:16px">Отвечать</div><div class="seg3 seg5" id="naway">' + NIGHT_AWAY.map(function (v) { return '<button data-v="' + v + '"' + (n.away === v ? ' class="on"' : '') + '>' + (v ? v + ' мин' : 'Всегда') + '</button>'; }).join('') + '</div>' +
       '<p class="sub" style="margin:8px 0 0">Через сколько минут без касаний телефона. «Всегда» — в эти часы сразу</p>' +
-      '<div class="fld" style="padding-top:16px">Текст</div><textarea class="inp area" id="ntext" maxlength="1000" placeholder="' + esc(NIGHT_TEXT) + '">' + esc(n.text) + '</textarea>' +
+      '<div class="fld" style="padding-top:16px">Текст</div><textarea class="inp area" id="ntext" maxlength="1000" placeholder="' + esc(NIGHT_TEXT) + '">' + esc(n.text) + '</textarea>' + offHtml('night') +
       '<p class="sub" style="margin:8px 0 0">{с} и {до} заменятся на часы. Не больше ' + S.bc.limit + ' сообщений в день с аккаунта, вместе с рассылкой</p></div>' +
       aiHtml() + rpHtml() +
       '<div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, поэтому автоответы и автоповтор работают, только пока Hivo Space открыт на экране.</small></div></div></div>' +
       '<button class="gbtn" data-act="close">Готово</button>', { tall: true });
-    aiBind(box); rpBind(box);
+    aiBind(box); rpBind(box); offBind(box);
     var sync = function () {
       var f = box.querySelector('#nfrom').value, t = box.querySelector('#nto').value;
       if (parseHm(f) !== null) n.from = f;
@@ -1703,17 +1895,20 @@
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
     var box = sheet('<div class="sh-head"><h1 class="hv-titled">Настройки</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div>' +
-      '<div class="slbl">Вид</div><div class="seg3" id="slay">' + LAY.map(function (l) { return '<button data-lay="' + l[0] + '"' + (S.layout === l[0] ? ' class="on"' : '') + '>' + l[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="slbl">Общие</div><div class="seg3" id="slay">' + LAY.map(function (l) { return '<button data-lay="' + l[0] + '"' + (S.layout === l[0] ? ' class="on"' : '') + '>' + l[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="slbl">Меню «Функции»</div><div class="scard">' + [['feed', 'Входящие'], ['bc', 'Рассылка'], ['auto', 'Автоответы']].map(function (f) {
+        return '<div class="srow"><div class="st"><b>' + f[1] + '</b></div><button class="sw' + (S.feats[f[0]] ? ' on' : '') + '" data-feat="' + f[0] + '" role="switch" aria-checked="' + S.feats[f[0]] + '" aria-label="' + f[1] + ' в меню «Функции»"></button></div>';
+      }).join('') + '</div>' +
+      '<div class="slbl">Спящий режим</div><div class="scard">' +
+      '<div class="srow"><div class="st"><b>Загружено одновременно</b><small>Остальные спят и просыпаются по нажатию. Больше трёх iPhone может не потянуть</small></div>' +
+      '<div class="stp"><button data-s="-" aria-label="Меньше">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+" aria-label="Больше">+</button></div></div>' +
+      '<div class="srow"><div class="st"><b>Проверять спящие</b><small>По одному, пока приложение открыто, чтобы счётчики были свежими</small></div>' +
+      '<button class="sw' + (S.patrol ? ' on' : '') + '" data-s="patrol" role="switch" aria-checked="' + S.patrol + '" aria-label="Проверять спящие"></button></div></div>' +
       '<div class="slbl">Чаты</div><div class="mgroup">' +
       '<button class="mi" data-go="tpl">' + ico('bolt') + '<span>Шаблоны</span><small>' + M.templates.length + '</small></button>' +
       '<button class="mi" data-go="labels">' + ico('tag') + '<span>Метки и статусы</span><small>' + (S.labels.length + M.statuses.length) + '</small></button>' +
       '<button class="mi" data-go="auto">' + ico('bot') + '<span>Автоответы</span><small>' + (autoOn() ? 'Вкл' : 'Выкл') + '</small></button>' +
       '<button class="mi" data-go="bc">' + ico('mega') + '<span>Рассылка</span><small>' + S.bc.min + '–' + S.bc.max + ' с, ' + S.bc.limit + ' в день</small></button></div>' +
-      '<div class="slbl">Память</div><div class="scard">' +
-      '<div class="srow"><div class="st"><b>Загружено одновременно</b><small>Остальные спят и просыпаются по нажатию. Больше трёх iPhone может не потянуть</small></div>' +
-      '<div class="stp"><button data-s="-" aria-label="Меньше">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+" aria-label="Больше">+</button></div></div>' +
-      '<div class="srow"><div class="st"><b>Проверять спящие</b><small>По одному, пока приложение открыто, чтобы счётчики были свежими</small></div>' +
-      '<button class="sw' + (S.patrol ? ' on' : '') + '" data-s="patrol" role="switch" aria-label="Проверять спящие"></button></div></div>' +
       '<div class="slbl">Прокси</div><div class="mgroup"><button class="mi" data-go="proxy">' + ico('globe') + '<span>Для всех аккаунтов</span><small>' + (S.proxy ? esc(proxyHost(S.proxy)) : 'Нет') + '</small></button></div>' +
       '<div class="slbl">Резервная копия</div><div class="mgroup">' +
       '<button class="mi" data-go="save">' + ico('save') + '<span>Сохранить в файл<em>Без входа в аккаунты</em></span></button>' +
@@ -1735,12 +1930,17 @@
       }
       var g = e.target.closest('[data-go]');
       if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
-      var bb = e.target.closest('[data-bar]');
-      if (bb) { tap(); var k = bb.dataset.bar; S.bar[k] = !S.bar[k]; bb.classList.toggle('on', S.bar[k]); bb.setAttribute('aria-checked', S.bar[k]); save(); renderStrip(); return; }
+      var ft = e.target.closest('[data-feat]');
+      if (ft) {
+        tap(); var k = ft.dataset.feat, on = !S.feats[k];
+        if (!on && ['feed', 'bc', 'auto'].filter(function (x) { return S.feats[x]; }).length === 1) return note('Нужна хотя бы одна кнопка');
+        S.feats[k] = on; ft.classList.toggle('on', on); ft.setAttribute('aria-checked', on); save();
+        return;
+      }
       var b = e.target.closest('[data-s]'); if (!b) return; tap();
       if (b.dataset.s === '-') S.maxAwake = Math.max(1, S.maxAwake - 1);
       if (b.dataset.s === '+') S.maxAwake = Math.min(8, S.maxAwake + 1);
-      if (b.dataset.s === 'patrol') { S.patrol = !S.patrol; b.classList.toggle('on', S.patrol); }
+      if (b.dataset.s === 'patrol') { S.patrol = !S.patrol; b.classList.toggle('on', S.patrol); b.setAttribute('aria-checked', S.patrol); }
       box.querySelector('#smax').textContent = S.maxAwake;
       save(); enforce();
     });
@@ -1772,6 +1972,7 @@
   if (!standalone()) { $('install').innerHTML = installText(); $('install').hidden = false; }
   $('bcbtn').innerHTML = ico('mega');
   syncProxy();
+  bcRestore();
   renderStrip();
   if (S.accounts.length) show(S.layout === 'list' ? 'home' : S.active); else $('list').hidden = true;
   S.accounts.forEach(function (a) { if (a.pinned && a.id !== S.active) wake(a.id); });

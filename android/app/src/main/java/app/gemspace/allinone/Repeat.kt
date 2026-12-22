@@ -18,6 +18,8 @@ data class RepeatConfig(
     var dailyLimit: Int = 30,
     /** when it was switched on: broadcasts sent before it are not repeated */
     var enabledAt: Long = 0,
+    /** accounts it is switched off for; a new account takes part at once */
+    val off: MutableSet<String> = mutableSetOf(),
 ) {
     fun textFor(sent: String) = if (what == "own") text.ifBlank { REPEAT_TEXT } else sent
 }
@@ -41,7 +43,7 @@ class RepeatBook {
 
     fun sentByUs(c: RepeatConfig, account: String, chat: String, text: String, now: Long) {
         val k = repeatKey(account, chat)
-        if (!c.enabled || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
+        if (!c.enabled || account in c.off || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
         waiting[k] = RepeatTrack(account, chat, text, now)
     }
 
@@ -60,7 +62,7 @@ class RepeatBook {
         if (!c.enabled || (c.night && minute !in REPEAT_NIGHT_TO until REPEAT_NIGHT_FROM)) return emptyList()
         val after = c.afterH * 3600_000L
         waiting.entries.filter { now > it.value.at + after + REPEAT_LATE_MS }.map { it.key }.forEach { waiting.remove(it); done += it }
-        return waiting.values.filter { now >= it.at + after }.sortedBy { it.at }
+        return waiting.values.filter { it.account !in c.off && now >= it.at + after }.sortedBy { it.at }
     }
 
     /** Counts one repeat of [account] today; false when the day's limit is used up. */
@@ -77,6 +79,14 @@ class RepeatBook {
         val k = repeatKey(account, chat)
         waiting.remove(k)
         done += k
+    }
+
+    /** A repeat that surely did not go waits again, and the day's limit gets it back; not for an account removed meanwhile. */
+    fun putBack(t: RepeatTrack, today: String) {
+        val k = repeatKey(t.account, t.chat)
+        if (!done.remove(k)) return
+        if (day == today) sent[t.account]?.let { sent[t.account] = (it - 1).coerceAtLeast(0) }
+        waiting[k] = t
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -101,3 +111,16 @@ class RepeatBook {
 }
 
 fun repeatKey(account: String, chat: String) = "$account|$chat"
+
+/** The pause of an account after a repeat that could not go. */
+const val REPEAT_RETRY_MS = 10 * 60_000L
+
+/** What a send in the background counts as when its page never answered. */
+const val NO_ANSWER = "Страница не ответила"
+
+/** After this answer of the page the message may have gone out all the same: it is counted and never sent again. */
+fun mayHaveGone(error: String) = error.startsWith("TIMEOUT") || error.startsWith("GONE") || error == NO_ANSWER
+
+/** Whether trying the same message later can help: not in a chat that cannot be written to or whose name two chats have. */
+fun worthRetry(error: String) = !mayHaveGone(error) &&
+    listOf("E_DUP", "Два чата с именем", "Нельзя писать", "Чат не найден").none { error.startsWith(it) }

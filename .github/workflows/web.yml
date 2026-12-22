@@ -26,11 +26,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: node web/build.mjs
-      - name: Test (local Pages server against the live web.gemspace.com)
+      - name: Test (the shell alone, then a local Pages server against the live web.gemspace.com)
         working-directory: web
         run: |
-          npm i --no-save --no-audit --no-fund wrangler@4 playwright@1
+          npm i --no-save --no-audit --no-fund wrangler@4.176.2 playwright@1.66.1
           npx playwright install --with-deps chromium webkit
+          node test/shell.mjs
           HOVI_WEBKIT=1 node test/run.mjs
       - name: Deploy to Cloudflare Pages
         if: github.ref == 'refs/heads/main'

@@ -1,0 +1,177 @@
+// The iPhone shell (web/dist/hovi) on its own: the account pages are stubs, no network. Everything here is our code.
+// Run from web/ after `node build.mjs`: node test/shell.mjs (needs playwright).
+import http from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { extname } from 'node:path';
+import { createRequire } from 'node:module';
+import { aiJob } from '../ai.js';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+
+const dist = new URL('../dist', import.meta.url).pathname;
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.woff2': 'font/woff2' };
+// a stub account page: it keeps what was sent; the chat «Отказ» refuses, «Тишина» never answers
+const PAGE = `<!doctype html><body>page<script>window.sent = [];
+  window.__hoviSendBg = function (chat, text, cb) {
+    if (chat === 'Тишина') return;
+    setTimeout(function () { if (chat === 'Отказ') return cb(false, 'E_BUSY: занято'); sent.push([chat, text]); cb(true); }, 30);
+  };</script>`;
+let asked = 0;
+const srv = http.createServer((q, r) => {
+  const u = q.url.split('?')[0];
+  if (u === '/__ai') {
+    const n = ++asked;
+    setTimeout(() => {
+      r.setHeader('content-type', 'application/json');
+      r.end(JSON.stringify({ status: 200, body: JSON.stringify({ choices: [{ message: { content: 'ответ ' + n } }] }) }));
+    }, 1200);
+    return;
+  }
+  if (!u.startsWith('/hovi/')) { r.setHeader('content-type', 'text/html; charset=utf-8'); return r.end(PAGE); }
+  const f = dist + (u === '/hovi/' ? '/hovi/index.html' : u);
+  if (!existsSync(f)) { r.statusCode = 404; return r.end(); }
+  r.setHeader('content-type', TYPES[extname(f)] || 'text/plain');
+  let b = readFileSync(f);
+  // the waits a person would take are too long for a test
+  if (u === '/hovi/app.js') b = b.toString().replace('AI_PAUSE = 6000', 'AI_PAUSE = 200').replace('setInterval(rpTick, 60000)', 'window.__rpTick = rpTick');
+  r.end(b);
+}).listen(0);
+const base = 'http://localhost:' + srv.address().port + '/hovi/';
+
+const fail = [];
+const same = (got, want, what) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log((ok ? 'ok   ' : 'FAIL ') + what + (ok ? '' : ': ' + JSON.stringify(got) + ', expected ' + JSON.stringify(want)));
+  if (!ok) fail.push(what);
+};
+
+const HOUR = 3600e3;
+const accounts = () => [{ id: 'a1', name: 'Продажи', color: '#e53935', signed: true }, { id: 'a2', name: 'Поддержка', color: '#1e88e5', signed: true }];
+const b = await chromium.launch();
+/** The shell with a saved state; returns the page, its state `S` through `st(fn)` and the bridge `say`. */
+async function shell(seed) {
+  const ctx = await b.newContext({ ...devices['iPhone 14'], locale: 'ru-RU' });
+  await ctx.addInitScript((s) => { if (self === top && !localStorage.getItem('hovi-shell')) localStorage.setItem('hovi-shell', s); }, JSON.stringify({ accounts: accounts(), active: 'a1', ...seed }));
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', (e) => { console.log('page error:', e.message); fail.push('page error: ' + e.message); });
+  await p.goto(base);
+  await p.waitForTimeout(800);
+  p.say = (id, o) => p.evaluate(([i, x]) => window.__hoviHost.bridge(i, x), [id, o]);
+  p.st = (f) => p.evaluate('(' + f + ')(window.__hoviShell.S)');
+  p.sent = (id) => p.evaluate((i) => { const f = document.querySelector('iframe[name="hovi:' + i + '"]'); return f ? f.contentWindow.sent : null; }, id);
+  return p;
+}
+const chats = (n, more) => ({ t: 'chats', personal: 1, chats: Array.from({ length: n }, (_, i) => ({ name: 'Клиент ' + i, time: '10:0' + (i % 10), preview: 'Здравствуйте', unread: i ? 0 : 1, kind: 'p2p', ...more })) });
+
+try {
+  // the AI relay is no open proxy
+  same(!!aiJob({ url: 'https://api.openai.com/v1/chat/completions' }).url, true, 'the AI relay reaches a known service');
+  same([aiJob({ url: 'https://example.com/' }).url, aiJob({ url: 'https://gemim.gemspace.com/' }).url, aiJob({ url: 'http://api.openai.com/' }).url], [undefined, undefined, undefined], 'and nothing else');
+
+  let p = await shell({ ai: { enabled: true, provider: 'gemini', key: 'k' } });
+  await p.say('a1', chats(3));
+  const msg = { t: 'notify', title: 'Клиент 0', kind: 'p2p', nid: 1 };
+  await p.say('a1', { ...msg, body: 'Сколько стоит?' });
+  await p.waitForTimeout(600); // the first answer is being written
+  await p.say('a1', { ...msg, body: 'И есть ли доставка?' });
+  await p.waitForTimeout(3500);
+  same(await p.sent('a1'), [['Клиент 0', 'ответ 2']], 'AI: a second message meanwhile gets one answer to both');
+
+  await p.click('[data-act="feats"]');
+  await p.waitForTimeout(300);
+  await p.say('a2', chats(4));
+  await p.waitForTimeout(300);
+  same(await p.evaluate(() => [!!document.querySelector('#fmenu'), !!document.querySelector('#dock .open')]), [true, true], '«Функции» stays lit while its menu is open and the counters change');
+  await p.mouse.click(200, 200);
+  await p.waitForTimeout(300);
+
+  await p.evaluate(() => { window.__hoviShell.show('chats'); document.querySelector('[data-tab="feed"]').click(); });
+  await p.click('[data-f="clear-feed"]');
+  same(await p.st((S) => S.feed.length > 0), true, '«Очистить» asks first');
+  await p.click('.hv-dlg [data-v="1"]');
+  await p.waitForTimeout(400);
+  same(await p.st((S) => [S.feed.length, document.querySelectorAll('#dock [data-act="feats"] .badge:not(.dot)').length]), [0, 0], 'the feed and its counter are cleared together');
+
+  await p.say('a1', { t: 'meta', edit: { chat: 'Клиент 1', status: 's-open' } });
+  await p.say('a1', { t: 'meta', edit: { del_statuses: ['s-open'], del_templates: ['t-bill'] } });
+  same(await p.st((S) => [S.meta.statuses.map((x) => x.id), S.meta.chat_status, S.meta.templates.map((x) => x.id)]),
+    [['s-wait', 's-done'], {}, ['t-hello', 't-thanks']], 'a status and a template deleted in the page are gone');
+
+  // «Для каких аккаунтов»: an account can be left out, the last one cannot
+  await p.click('[data-act="feats"]');
+  await p.click('#fmenu >> text=Автоответы');
+  await p.click('[data-off="ai"] [data-id="a1"]');
+  await p.click('[data-off="ai"] [data-id="a2"]');
+  same(await p.st((S) => [S.ai.off, S.night.off]), [['a1'], []], 'the AI is off for one account, never for all');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.say('a1', { ...msg, nid: 9, body: 'Вы тут?' });
+  await p.waitForTimeout(2200);
+  same((await p.sent('a1')).length, 1, 'an account left out gets no answer of the AI');
+
+  // «Функции»: an item can be hidden
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-feat="bc"]');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.click('[data-act="feats"]');
+  same(await p.$$eval('#fmenu b', (x) => x.map((e) => e.textContent)), ['Входящие', 'Автоответы'], 'a hidden item is not in «Функции»');
+  await p.mouse.click(200, 200);
+  await p.waitForTimeout(300);
+
+  // deleting an account takes its answers' books with it
+  await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; });
+  await p.evaluate(() => window.__hoviShell.menu('a1'));
+  await p.click('#sheet >> text=Удалить аккаунт');
+  await p.click('.hv-dlg [data-v="1"]');
+  await p.waitForTimeout(400);
+  same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.ai.log.length, S.ai.off]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0, []], 'nothing of a deleted account stays');
+  await p.context().close();
+
+  // repeats: one account at its limit does not hold back the other; a refused one waits again
+  const now = Date.now(), d = new Date(now);
+  const wait = (a, c, h) => ({ account: a, chat: c, text: 'привет', at: now - h * HOUR });
+  p = await shell({ rp: { enabled: true, night: false, limit: 1, enabledAt: 1, sent: { day: d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(), a1: 1 },
+    waiting: { 'a1|X': wait('a1', 'X', 28), 'a2|Отказ': wait('a2', 'Отказ', 27), 'a2|Y': wait('a2', 'Y', 26) } } });
+  const tick = async () => { await p.evaluate(() => window.__rpTick()); await p.waitForTimeout(700); };
+  await tick(); // the sleeping a2 wakes
+  await tick(); // «Отказ» refuses
+  await tick(); // Y goes
+  same(await p.sent('a2'), [['Y', 'привет']], 'repeat: the other account goes on');
+  same(await p.st((S) => [Object.keys(S.rp.waiting), S.rp.waiting['a2|Отказ'].hold > Date.now(), S.rp.done]), [['a1|X', 'a2|Отказ'], true, ['a2|Y']], 'repeat: a refused one waits, only the sent one is done');
+  await p.context().close();
+
+  // a broadcast cut short by iOS: the message on its way is not sent twice, the rest can go on
+  p = await shell({ bc: { warned: true, min: 20, max: 20, limit: 50 }, bcRun: { text: 'Привет, {имя}', i: 1, sent: 1, items: [
+    { account: 'a1', name: 'Анна', status: 'ok' }, { account: 'a1', name: 'Борис', status: 'sending' }, { account: 'a1', name: 'Вера', status: 'wait' }] } });
+  await p.say('a1', chats(3));
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  await p.click('[data-act="bc-go"]');
+  await p.waitForTimeout(1500);
+  same(await p.sent('a1'), [['Вера', 'Привет, Вера']], 'broadcast: goes on after a restart without repeating anyone');
+  same(await p.st(() => JSON.parse(localStorage.getItem('hovi-shell')).bcRun), null, 'broadcast: nothing is left to restore when it is over');
+  await p.context().close();
+
+  // big pictures never push the notes out of the storage; a full storage is said aloud
+  p = await shell({});
+  await p.say('a1', chats(200, { avatar: 'data:image/png;base64,' + 'A'.repeat(50000) }));
+  await p.say('a1', { t: 'meta', edit: { chat: 'Клиент 1', note: 'важно' } });
+  await p.waitForTimeout(600);
+  const saved = () => p.evaluate(() => localStorage.getItem('hovi-shell').includes('важно'));
+  same([await saved(), await p.evaluate(() => localStorage.getItem('hovi-shell').length < 1.5e6)], [true, true], 'notes are saved next to 10 MB of chat pictures');
+  await p.evaluate(() => { for (let n = 100000; n > 10; n = Math.floor(n / 10)) try { for (let i = 0; ; i++) localStorage.setItem('hovi:a1:p' + n + i, 'x'.repeat(n)); } catch (e) {} });
+  await p.say('a1', { t: 'meta', edit: { chat: 'Клиент 2', note: 'я'.repeat(900000).slice(0, 1000) } });
+  await p.st((S) => { S.big = 'x'.repeat(900000); });
+  await p.say('a1', { t: 'meta', edit: { chat: 'Клиент 3', note: 'ещё' } });
+  await p.waitForTimeout(700);
+  same(await p.evaluate(() => /заполнена/.test(document.querySelector('#toast').textContent)), true, 'a full storage is reported');
+  await p.context().close();
+} catch (e) {
+  fail.push(String(e));
+  console.log(e);
+} finally {
+  await b.close();
+  srv.close();
+}
+console.log(fail.length ? '\n' + fail.length + ' failed' : '\nall passed');
+process.exit(fail.length ? 1 : 0);

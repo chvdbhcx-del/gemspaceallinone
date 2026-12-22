@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.MotionEvent
-import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -205,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         try {
             contentResolver.openOutputStream(uri, "wt")?.use {
-                it.write(Backup.write(store.accounts, store.settings, store.labels, store.chatLabels, store.meta).toByteArray())
+                it.write(Backup.write(store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat)).toByteArray())
             }
             Toast.makeText(this, "Резервная копия сохранена", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
@@ -221,7 +221,7 @@ class MainActivity : AppCompatActivity() {
                 if (bytes.size > 5_000_000) throw IllegalArgumentException("Файл слишком большой для резервной копии Hivo Space")
                 String(bytes)
             } ?: return@registerForActivityResult
-            val (added, updated) = Backup.restore(text, store.accounts, store.settings, store.labels, store.chatLabels, store.meta) { store.newId() }
+            val (added, updated) = Backup.restore(text, store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat)) { store.newId() }
             store.save()
             views.values.forEach { it.settings.textZoom = store.settings.uiScale }
             enforceSleep(); updateKeepAlive(); render(); refreshList()
@@ -338,11 +338,12 @@ class MainActivity : AppCompatActivity() {
 
     /** when Hivo Space last left the screen (0 = on screen since the start) */
     private var pausedAt = 0L
-    /** tokens of the after-hours texts in flight → their account (bridge "sent") */
-    private val nightTokens = HashMap<String, String>()
+    /** tokens of the after-hours texts in flight → (account, chat key) (bridge "sent") */
+    private val nightTokens = HashMap<String, Pair<String, String>>()
 
     /** A new message in a chat of [account] (bridge "notify"): at night, with Hivo Space off the screen, the ready
-     *  text goes to that chat once per night, in the background. */
+     *  text goes to that chat once per night, in the background. True: the chat has this night's text (now or
+     *  before), the AI keeps quiet there till the morning. */
     private fun nightReply(account: String, chat: String, kind: String): Boolean {
         val c = store.night
         if (safeMode || !c.enabled || chat.isBlank()) return false
@@ -350,30 +351,28 @@ class MainActivity : AppCompatActivity() {
         val away = c.awayMin == 0 || (!resumed && pausedAt > 0 && now - pausedAt >= c.awayMin * 60_000L) || (!resumed && pausedAt == 0L)
         val localMin = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L)
         val key = "$account|$chat"
-        val night = nightDecide(c, kind, key, away, localMin, store.nightDone) ?: return false
+        val night = nightDecide(c, kind, key, away, localMin, store.nightDone)
+            ?: return nightAnswered(c, kind, key, localMin, store.nightDone)
         if (hourWait(sentAt[account].orEmpty(), now) > 0 || store.sentToday(account) >= store.settings.bcLimit) return false
-        val wv = views[account] ?: return false
+        if (!views.containsKey(account)) return false
         store.nightDone.entries.removeAll { it.value < night - 1 }
         store.nightDone[key] = night
         store.save()
         val token = "n" + store.newId()
-        nightTokens[token] = account
-        val q = { v: String -> JSONObject.quote(v) }
+        nightTokens[token] = account to key
         // a short pause, as a person would take
-        bcHandler.postDelayed({
-            wv.evaluateJavascript(
-                "if (window.__hoviSendBg) window.__hoviSendBg(${q(chat)}, ${q(nightText(c))}, ${q(token)}); " +
-                    "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'E_NOBG' });", null)
-        }, 4_000)
+        bcHandler.postDelayed({ if (!sendBg(account, chat, nightText(c), token)) nightResult(token, false, "Аккаунт не загружен") }, 4_000)
         // no answer: it may still have gone out, the chat stays answered for this night
-        bcHandler.postDelayed({ nightTokens.remove(token) }, 70_000)
+        bcHandler.postDelayed({ nightResult(token, false, NO_ANSWER) }, 70_000)
         return true
     }
 
     /** The page's answer for an after-hours text; false when [token] is not one. */
-    private fun nightResult(token: String, ok: Boolean): Boolean {
-        val account = nightTokens.remove(token) ?: return false
-        if (ok) countSent(account)
+    private fun nightResult(token: String, ok: Boolean, error: String): Boolean {
+        val (account, key) = nightTokens.remove(token) ?: return false
+        if (ok || mayHaveGone(error)) countSent(account)
+        // it surely did not go: the chat's next message tonight gets the text
+        else if (store.nightDone.remove(key) != null) store.save()
         return true
     }
 
@@ -400,8 +399,14 @@ class MainActivity : AppCompatActivity() {
     private val aiHistory = HashMap<String, MutableList<Ai.ChatMsg>>()
     /** the newest message of each chat: a reply is only sent for it */
     private val aiTurn = HashMap<String, Int>()
-    /** tokens of the AI's texts in flight → (account, chat, text) */
-    private val aiTokens = HashMap<String, Triple<String, String, String>>()
+    private class AiSent(val account: String, val chat: String, val text: String, val handoff: Boolean, val reason: String)
+    /** the AI's texts in flight, by token */
+    private val aiTokens = HashMap<String, AiSent>()
+    /** chats ("<account>|<chat>") whose answer the AI is working on: their accounts stay awake */
+    private val aiPending = HashSet<String>()
+    /** why the AI could not answer last time, for the settings; "" once it answered */
+    private var aiProblem = ""
+    private var aiProblemTold = 0L
     private val aiPool = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun aiKeyPlain(): String = store.aiKey.takeIf { it.isNotEmpty() }?.let { Secret.open(it) } ?: ""
@@ -409,7 +414,7 @@ class MainActivity : AppCompatActivity() {
     /** A new message (bridge "notify") the after-hours text did not take: the AI answers it after a short pause. */
     private fun aiReply(account: String, chat: String, kind: String, body: String) {
         val c = store.ai
-        if (safeMode || !c.enabled || chat.isBlank() || body.isBlank()) return
+        if (safeMode || !c.enabled || account in c.off || chat.isBlank() || body.isBlank()) return
         val key = "$account|$chat"
         val now = System.currentTimeMillis()
         val skip = aiSkip(c, kind, awayFor(c.awayMin), store.aiKey.isNotEmpty(), store.aiHandoff[key], now)
@@ -417,54 +422,78 @@ class MainActivity : AppCompatActivity() {
         aiRemember(aiHistory.getOrPut(key) { mutableListOf() }, Ai.ChatMsg(false, body))
         val turn = (aiTurn[key] ?: 0) + 1
         aiTurn[key] = turn
+        aiPending += key
         bcHandler.postDelayed({ aiAsk(account, chat, key, turn) }, AI_PAUSE_MS)
     }
 
     private fun aiAsk(account: String, chat: String, key: String, turn: Int) {
         if (isDestroyed || aiTurn[key] != turn) return
         val c = store.ai
-        val provider = Ai.Provider.of(c.provider) ?: return
-        if (hourWait(sentAt[account].orEmpty(), System.currentTimeMillis()) > 0 || store.sentToday(account) >= store.settings.bcLimit) return
-        val history = aiHistory[key]?.toList() ?: return
+        val provider = Ai.Provider.of(c.provider)
+        val history = aiHistory[key]?.toList()
+        if (provider == null || history == null ||
+            hourWait(sentAt[account].orEmpty(), System.currentTimeMillis()) > 0 || store.sentToday(account) >= store.settings.bcLimit) { aiPending -= key; return }
         val target = Ai.Target(provider, c.baseUrl, c.model, aiKeyPlain())
         val persona = c.persona; val knowledge = c.knowledge
         aiPool.execute {
             val r = runCatching { AiNet.ask(target, persona, knowledge, history) }
             bcHandler.post {
                 if (isDestroyed || aiTurn[key] != turn) return@post
+                aiPending -= key
                 val reply = r.getOrElse { e ->
                     android.util.Log.w("HivoSpace", "AI: ${e.message}")
+                    aiFailed(account, chat, Ai.explain(e.message ?: "Ошибка"))
                     return@post
                 }
+                aiProblem = ""
                 val handoff = reply.handoff || reply.reply.isBlank()
                 val text = if (handoff) store.ai.handoffText.ifBlank { Ai.HANDOFF_TEXT } else reply.reply
-                if (handoff) {
-                    store.aiHandoff[key] = System.currentTimeMillis()
-                    store.save()
-                    store.find(account)?.let { a -> if (!demo) Notifier.reminder(this, a, chat, "ИИ передал диалог вам" + if (reply.reason.isNotBlank()) ": ${reply.reason}" else "") }
-                }
+                // marked now, so a message that comes while the text goes out starts no second answer
+                if (handoff) { store.aiHandoff[key] = System.currentTimeMillis(); store.save() }
                 val token = "i" + store.newId()
-                aiTokens[token] = Triple(account, chat, text)
-                if (!sendBg(account, chat, text, token)) aiTokens.remove(token)
-                bcHandler.postDelayed({ aiTokens.remove(token) }, 70_000)
+                aiTokens[token] = AiSent(account, chat, text, handoff, reply.reason)
+                if (!sendBg(account, chat, text, token)) aiResult(token, false, "Аккаунт не загружен")
+                else bcHandler.postDelayed({ aiResult(token, false, NO_ANSWER) }, 70_000)
             }
         }
     }
 
+    /** The AI did not answer a client: said in the settings, and by a notification at most once an hour. */
+    private fun aiFailed(account: String, chat: String, why: String) {
+        aiProblem = why
+        val now = System.currentTimeMillis()
+        if (demo || now - aiProblemTold < 3_600_000L) return
+        aiProblemTold = now
+        store.find(account)?.let { Notifier.reminder(this, it, chat, "ИИ не ответил: $why", "Ответы ИИ") }
+    }
+
     /** The page's answer for an AI text; false when [token] is not one. */
-    private fun aiResult(token: String, ok: Boolean): Boolean {
-        val (account, chat, text) = aiTokens.remove(token) ?: return false
-        if (ok) {
-            countSent(account)
-            aiRemember(aiHistory.getOrPut("$account|$chat") { mutableListOf() }, Ai.ChatMsg(true, text))
+    private fun aiResult(token: String, ok: Boolean, error: String): Boolean {
+        val t = aiTokens.remove(token) ?: return false
+        val key = "${t.account}|${t.chat}"
+        val gone = ok || mayHaveGone(error)
+        if (gone) {
+            countSent(t.account)
+            aiRemember(aiHistory.getOrPut(key) { mutableListOf() }, Ai.ChatMsg(true, t.text))
         }
+        if (t.handoff) {
+            // the client was not told that a person will answer: the chat is not handed over
+            if (!gone) { store.aiHandoff.remove(key); store.save() }
+            store.find(t.account)?.let { a -> if (!demo) Notifier.reminder(this, a, t.chat, "ИИ передал диалог вам" + if (t.reason.isNotBlank()) ": ${t.reason}" else "", "Ответы ИИ") }
+        } else if (!gone) aiFailed(t.account, t.chat, dupText(error).replace(Regex("^E_[A-Z0-9_]+:\\s*"), "").ifBlank { "сообщение не отправлено" })
         return true
     }
 
+    /** An answer of ours is on its way in a chat of [id] (after-hours text, AI, repeat): the page must stay loaded. */
+    private fun answering(id: String): Boolean = nightTokens.values.any { it.first == id } || aiTokens.values.any { it.account == id } ||
+        repeatTokens.values.any { it.account == id } || aiPending.any { it.startsWith("$id|") }
+
     // ---------- «Автоповтор» (Repeat.kt) ----------
 
-    /** tokens of the repeats in flight → (account, chat) */
-    private val repeatTokens = HashMap<String, Pair<String, String>>()
+    /** the repeats in flight, by token */
+    private val repeatTokens = HashMap<String, RepeatTrack>()
+    /** accounts whose last repeat could not go → when to try again */
+    private val repeatHold = HashMap<String, Long>()
 
     /** Every minute: the broadcast messages nobody answered whose time came go once more, one per account a minute. */
     private val repeatTick = object : Runnable {
@@ -484,23 +513,30 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now().toString()
         val busy = HashSet<String>()
         for (t in due) {
-            if (t.account in busy || views[t.account] == null || bc != null) continue
             if (store.find(t.account) == null) { store.repeatBook.finish(t.account, t.chat); continue }
+            if (t.account in busy || views[t.account] == null || bc?.done == false || (repeatHold[t.account] ?: 0L) > now) continue
             if (hourWait(sentAt[t.account].orEmpty(), now) > 0 || store.sentToday(t.account) >= store.settings.bcLimit) continue
             if (!store.repeatBook.take(t.account, today, c.dailyLimit)) continue
             busy += t.account
+            // done before it goes: an app that ends now never sends it twice; a clear refusal puts it back
             store.repeatBook.finish(t.account, t.chat)
             val token = "r" + store.newId()
-            repeatTokens[token] = t.account to t.chat
-            sendBg(t.account, t.chat, c.textFor(t.text), token)
-            bcHandler.postDelayed({ repeatTokens.remove(token) }, 70_000)
+            repeatTokens[token] = t
+            if (!sendBg(t.account, t.chat, c.textFor(t.text), token)) repeatResult(token, false, "Аккаунт не загружен")
+            else bcHandler.postDelayed({ repeatResult(token, false, NO_ANSWER) }, 70_000)
         }
         store.save()
     }
 
-    private fun repeatResult(token: String, ok: Boolean): Boolean {
-        val (account, _) = repeatTokens.remove(token) ?: return false
-        if (ok) countSent(account)
+    /** The page's answer for a repeat; false when [token] is not one. */
+    private fun repeatResult(token: String, ok: Boolean, error: String): Boolean {
+        val t = repeatTokens.remove(token) ?: return false
+        if (ok || mayHaveGone(error)) countSent(t.account)
+        else if (worthRetry(error)) {
+            store.repeatBook.putBack(t, java.time.LocalDate.now().toString())
+            repeatHold[t.account] = System.currentTimeMillis() + REPEAT_RETRY_MS
+            store.save()
+        }
         return true
     }
 
@@ -601,11 +637,11 @@ class MainActivity : AppCompatActivity() {
         if (!v.isAttachedToWindow) { v.visibility = if (show) View.VISIBLE else View.GONE; v.alpha = 1f; v.translationY = 0f; return }
         if (show) {
             if (v.visibility != View.VISIBLE) { v.visibility = View.VISIBLE; v.alpha = 0f; v.translationY = -dp(6).toFloat() }
-            v.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            v.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(EASE_STANDARD).start()
         } else {
             if (v.visibility != View.VISIBLE) return
             hiding.add(v)
-            v.animate().alpha(0f).setDuration(150).withEndAction { hiding.remove(v); v.visibility = View.GONE; v.alpha = 1f; v.translationY = 0f }.start()
+            v.animate().alpha(0f).setDuration(150).setInterpolator(EASE_EXIT).withEndAction { hiding.remove(v); v.visibility = View.GONE; v.alpha = 1f; v.translationY = 0f }.start()
         }
     }
 
@@ -658,6 +694,50 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(14), dp(12), dp(14), dp(12))
         background = fieldBg(false)
         setOnFocusChangeListener { _, f -> background = fieldBg(f) }
+    }
+
+    /** A field that opens its list of choices on a tap, the chosen one is shown in it. */
+    private fun pickField(title: String, items: List<String>, chosen: Int, onPick: (Int) -> Unit) = TextView(this).apply {
+        var at = chosen.coerceIn(items.indices)
+        textSize = 15f; setTextColor(ContextCompat.getColor(context, R.color.fg)); gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(48); setPadding(dp(14), dp(8), dp(12), dp(8)); background = fieldBg(false)
+        val down = ContextCompat.getDrawable(context, R.drawable.ic_down)?.mutate()?.apply { setTint(ContextCompat.getColor(context, R.color.muted)); setBounds(0, 0, dp(18), dp(18)) }
+        setCompoundDrawablesRelative(null, null, down, null); compoundDrawablePadding = dp(8)
+        fun paint() { text = items[at]; contentDescription = "$title: ${items[at]}" }
+        paint()
+        setOnClickListener {
+            HvDialog(this@MainActivity).setTitle(title).setSingleChoiceItems(items.toTypedArray(), at) { d, i ->
+                at = i; paint(); onPick(i); d.dismiss()
+            }.setNegativeButton("Отмена", null).show()
+        }
+        pressable(this, R_MD)
+    }
+
+    /** «Для каких аккаунтов»: a chip for each one, on unless it is in [off]; null with a single account. */
+    private fun accountPick(off: MutableSet<String>): View? {
+        if (store.accounts.size < 2) return null
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun paint() {
+            row.removeAllViews()
+            for (a in store.accounts) {
+                val on = a.id !in off
+                row.addView(chip(a.name, 0, a.color, on) {
+                    if (on && store.accounts.count { it.id !in off } == 1) {
+                        Toast.makeText(this, "Нужен хотя бы один аккаунт", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (on) off += a.id else off -= a.id
+                        store.save(); paint()
+                    }
+                }.apply { contentDescription = a.name + if (on) ", включён" else ", выключен" },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
+            }
+        }
+        paint()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = "Для каких аккаунтов"; textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)) })
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        }
     }
 
     /** The accent icon tile of the welcome features and the sheets' rows: one size, radius and tint for both. */
@@ -862,8 +942,8 @@ class MainActivity : AppCompatActivity() {
         // press feedback; returning false keeps click and long press working
         setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(100).setInterpolator(EASE_STANDARD).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(150).setInterpolator(EASE_STANDARD).start()
             }
             false
         }
@@ -902,12 +982,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun tileLabel(text: String, strong: Boolean) = TextView(this).apply {
         this.text = text
-        textSize = 11f
+        textSize = 12f
         maxLines = 1
         gravity = Gravity.CENTER
         setPadding(dp(2), 0, dp(2), 0)
-        // "Продажи Москва" / "Продажи Казань" keep their different ends
-        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        // "Продажи Москва" / "Продажи Казань" keep their different ends, one long word keeps its beginning
+        ellipsize = if (text.trim().contains(' ')) android.text.TextUtils.TruncateAt.MIDDLE else android.text.TextUtils.TruncateAt.END
         setTextColor(ContextCompat.getColor(context, if (strong) R.color.fg else R.color.muted))
         typeface = if (strong) fontHeavy else fontBold
     }
@@ -1039,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
             // counters without a dark rim, the digits centred (as on the iPhone capsule)
             if (n > 0) iconBox.addView(TextView(context).apply {
                 text = if (n > 99) "99+" else n.toString()
-                textSize = 11f
+                textSize = 12f
                 typeface = fontHeavy
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
@@ -1049,7 +1129,7 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
                 if (n > shown) {
                     scaleX = 0.3f; scaleY = 0.3f
-                    animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
+                    animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(EASE_SPATIAL).start()
                 }
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.START or Gravity.TOP).apply { leftMargin = dp(44) })
             else if (dot) iconBox.addView(View(context).apply {
@@ -1058,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
             addView(iconBox, LinearLayout.LayoutParams(dp(76), dp(30))) // wide enough for «99+» right of the icon
             addView(TextView(context).apply {
                 text = label
-                textSize = 11f
+                textSize = 12f
                 maxLines = 1
                 typeface = if (on) fontHeavy else fontBold
                 setTextColor(tint)
@@ -1066,8 +1146,8 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(1) })
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(100).setInterpolator(EASE_STANDARD).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(150).setInterpolator(EASE_STANDARD).start()
                 }
                 false
             }
@@ -1086,12 +1166,12 @@ class MainActivity : AppCompatActivity() {
         val x = (if (at >= 0) at else maxOf(dockIndAt, 0)) * w.toFloat()
         dockInd.animate().cancel()
         when {
-            at < 0 -> { if (animate) dockInd.animate().alpha(0f).setDuration(200).start() else dockInd.alpha = 0f }
+            at < 0 -> { if (animate) dockInd.animate().alpha(0f).setDuration(200).setInterpolator(EASE_EXIT).start() else dockInd.alpha = 0f }
             !animate || dockIndAt < 0 || dockInd.alpha == 0f -> {
                 dockInd.translationX = x
-                if (animate) { dockInd.scaleX = 0.8f; dockInd.animate().alpha(1f).scaleX(1f).setDuration(220).start() } else { dockInd.alpha = 1f }
+                if (animate) { dockInd.scaleX = 0.8f; dockInd.animate().alpha(1f).scaleX(1f).setDuration(200).setInterpolator(EASE_STANDARD).start() } else { dockInd.alpha = 1f }
             }
-            else -> dockInd.animate().translationX(x).alpha(1f).setDuration(420).setInterpolator(OvershootInterpolator(1.3f)).start()
+            else -> dockInd.animate().translationX(x).alpha(1f).setDuration(300).setInterpolator(EASE_SPATIAL).start()
         }
         dockIndAt = at
     }
@@ -1111,17 +1191,17 @@ class MainActivity : AppCompatActivity() {
         dock.animate().cancel()
         dockFade?.let { f ->
             f.animate().cancel()
-            if (away) f.animate().alpha(0f).setDuration(200).withEndAction { if (dockAway) f.visibility = View.INVISIBLE }.start()
-            else { if (f.visibility != View.VISIBLE) { f.visibility = View.VISIBLE; f.alpha = 0f }; f.animate().alpha(1f).setDuration(300).start() }
+            if (away) f.animate().alpha(0f).setDuration(200).setInterpolator(EASE_EXIT).withEndAction { if (dockAway) f.visibility = View.INVISIBLE }.start()
+            else { if (f.visibility != View.VISIBLE) { f.visibility = View.VISIBLE; f.alpha = 0f }; f.animate().alpha(1f).setDuration(300).setInterpolator(EASE_STANDARD).start() }
         }
         if (away) {
-            dock.animate().translationY(off).alpha(0f).setDuration(220)
-                .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            dock.animate().translationY(off).alpha(0f).setDuration(200)
+                .setInterpolator(EASE_EXIT)
                 .withEndAction { if (dockAway) dock.visibility = View.INVISIBLE }.start()
         } else {
             if (dock.visibility != View.VISIBLE) { dock.visibility = View.VISIBLE; dock.translationY = off; dock.alpha = 0f }
             dock.animate().translationY(0f).alpha(1f).setDuration(300)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+                .setInterpolator(EASE_STANDARD).start()
         }
     }
 
@@ -1229,7 +1309,7 @@ class MainActivity : AppCompatActivity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(context).apply { text = title; textSize = 16f; typeface = fontHeavy; setTextColor(fg) })
-                addView(TextView(context).apply { text = sub; textSize = 12.5f; typeface = fontBold; setTextColor(muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(TextView(context).apply { text = sub; textSize = 13f; typeface = fontBold; setTextColor(muted); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (n > 0) addView(TextView(context).apply {
                 text = if (n > 99) "99+" else n.toString()
@@ -1291,12 +1371,12 @@ class MainActivity : AppCompatActivity() {
                     v.pivotX = (cx - left).toFloat().coerceIn(0f, w.toFloat())
                     v.pivotY = (h + dp(40)).toFloat()
                     v.scaleX = 0.6f; v.scaleY = 0.6f; v.alpha = 0f
-                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.15f)).start()
+                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(250).setInterpolator(EASE_SPATIAL).start()
                 }
                 for (i in 0 until list.childCount) list.getChildAt(i).apply {
                     alpha = 0f; translationY = dp(10).toFloat(); scaleX = 0.96f; scaleY = 0.96f
-                    animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(30L * i).setDuration(340)
-                        .setInterpolator(OvershootInterpolator(1.1f)).start()
+                    animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(40L * i.coerceAtMost(8)).setDuration(300)
+                        .setInterpolator(EASE_SPATIAL).start()
                 }
             }
         }
@@ -1350,8 +1430,8 @@ class MainActivity : AppCompatActivity() {
         fmenu = null
         val v = d.window?.decorView
         if (now || v == null || !v.isAttachedToWindow) { try { d.dismiss() } catch (_: Exception) {} }
-        else v.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f).setDuration(160)
-            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+        else v.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f).setDuration(150)
+            .setInterpolator(EASE_EXIT)
             .withEndAction { try { d.dismiss() } catch (_: Exception) {} }.start()
         if (!now) renderDock()
     }
@@ -1448,7 +1528,7 @@ class MainActivity : AppCompatActivity() {
             val v = if (listScroll.canScrollVertically(-1)) View.VISIBLE else View.INVISIBLE
             if (chipsLine.visibility != v) chipsLine.visibility = v
         }
-        listScroll.setOnScrollChangeListener { _, _, _, _, _ -> syncChipsLine() }
+        listScroll.setOnScrollChangeListener { _, _, _, _, _ -> syncChipsLine(); moreRows() }
         listScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncChipsLine() }
         pages.addView(listPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
@@ -1462,7 +1542,7 @@ class MainActivity : AppCompatActivity() {
         listPanel.bringToFront()
         listPanel.alpha = 0f; listPanel.translationY = dp(12).toFloat()
         listPanel.animate().alpha(1f).translationY(0f).setDuration(200)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            .setInterpolator(EASE_STANDARD).start()
         fillList()
         render()
     }
@@ -1471,7 +1551,7 @@ class MainActivity : AppCompatActivity() {
         if (!listOpen) return
         listOpen = false
         hideKeyboard()
-        listPanel.animate().alpha(0f).setDuration(150).withEndAction { if (!listOpen) listPanel.visibility = View.GONE }.start()
+        listPanel.animate().alpha(0f).setDuration(150).setInterpolator(EASE_EXIT).withEndAction { if (!listOpen) listPanel.visibility = View.GONE }.start()
         render()
     }
 
@@ -1537,10 +1617,22 @@ class MainActivity : AppCompatActivity() {
             val key = v.tag as? String ?: continue
             if (listShown.add(key)) {
                 v.alpha = 0f; v.translationY = dp(10).toFloat()
-                v.animate().alpha(1f).translationY(0f).setStartDelay(30L * (k++).coerceAtMost(10)).setDuration(280)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * (k++).coerceAtMost(8)).setDuration(250)
+                    .setInterpolator(EASE_STANDARD).start()
             }
         }
+    }
+
+    /** how many rows «Все чаты» draws, for which filter and search, and whether there are more */
+    private var rowsLimit = ROWS_STEP
+    private var rowsKey = ""
+    private var rowsLeft = false
+
+    private fun moreRows() {
+        if (!rowsLeft || feedTab != "all" || listScroll.scrollY + listScroll.height < listRows.height - dp(800)) return
+        rowsLeft = false
+        rowsLimit += ROWS_STEP
+        listScroll.post { if (listOpen && !isDestroyed) fillList() }
     }
 
     private fun fillChats() {
@@ -1620,7 +1712,11 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(muted); setPadding(dp(16), dp(20), dp(16), dp(12)); gravity = Gravity.CENTER
             })
         }
-        for ((a, c, _) in rows) listRows.addView(chatRow(a, c), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // the first hundred; the next ones once the list is scrolled near its end (moreRows)
+        val shownKey = "$chatFilter|$q"
+        if (shownKey != rowsKey) { rowsKey = shownKey; rowsLimit = ROWS_STEP }
+        rowsLeft = rows.size > rowsLimit
+        for ((a, c, _) in rows.take(rowsLimit)) listRows.addView(chatRow(a, c), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // the long-press tip until the user closes it once (a view preference on this phone, not in Store)
         val ui = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
         if (all.isNotEmpty() && !ui.getBoolean(TIP_LONG_PRESS, false)) listRows.addView(LinearLayout(this).apply {
@@ -1700,7 +1796,7 @@ class MainActivity : AppCompatActivity() {
         // the second line: status and label as one kind of pill, then the last message
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun pill(t: String, color: Int, filled: Boolean) = bottom.addView(TextView(this).apply {
-            text = t; textSize = 11f; typeface = fontHeavy; setTextColor(labelInk(color)); maxLines = 1
+            text = t; textSize = 12f; typeface = fontHeavy; setTextColor(labelInk(color)); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(120)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = GradientDrawable().apply {
@@ -1734,12 +1830,12 @@ class MainActivity : AppCompatActivity() {
         bottom.addView(TextView(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             text = c.preview.ifEmpty { if (c.unread > 0) "Новое сообщение" else "" }
-            textSize = 14.5f; setTextColor(muted); maxLines = 1
+            textSize = 14f; setTextColor(muted); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (c.unread > 0) bottom.addView(TextView(this).apply {
             text = if (c.unread > 999) "999+" else c.unread.toString()
-            textSize = 11f; typeface = fontHeavy; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            textSize = 12f; typeface = fontHeavy; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setPadding(dp(6), dp(2), dp(6), dp(2)); minWidth = dp(20); minHeight = dp(20)
             background = GradientDrawable().apply { cornerRadius = dp(R_PILL).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill)) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
@@ -1778,7 +1874,7 @@ class MainActivity : AppCompatActivity() {
             loadAvatar(avatar, img)
         }
         ava.addView(TextView(this).apply {
-            text = Store.initials(a.name).take(1); textSize = 9.5f; setTextColor(inkOn(a.color)); typeface = fontHeavy; gravity = Gravity.CENTER
+            text = Store.initials(a.name).take(1); textSize = 12f; includeFontPadding = false; setTextColor(inkOn(a.color)); typeface = fontHeavy; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(a.color)
                 setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.page))
@@ -1915,6 +2011,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun labelIds(account: String, name: String): List<String> = store.chatLabels["$account|$name"] ?: emptyList()
 
+    /** The family's small question before something is deleted for good. */
+    private fun confirmDelete(title: String, text: String, cancelled: () -> Unit = {}, delete: () -> Unit) {
+        val d = HvDialog(this).setTitle(title).setMessage(text)
+            .setPositiveButton("Удалить") { _, _ -> delete() }
+            .setNegativeButton("Отмена") { _, _ -> cancelled() }.show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(ContextCompat.getColor(this, R.color.danger))
+    }
+
     private fun saveLabels() {
         Backup.clean(store.labels, store.chatLabels)
         store.save()
@@ -2018,7 +2122,9 @@ class MainActivity : AppCompatActivity() {
                 saveLabels()
             }
             .setNegativeButton("Отмена", null)
-        if (l != null) b.setNeutralButton("Удалить") { _, _ -> store.labels.remove(l); saveLabels() }
+        if (l != null) b.setNeutralButton("Удалить") { _, _ ->
+            confirmDelete("Удалить метку «${l.name}»?", "Она снимется со всех чатов.") { store.labels.remove(l); saveLabels() }
+        }
         b.show().dangerNeutral()
     }
 
@@ -2244,7 +2350,9 @@ class MainActivity : AppCompatActivity() {
                 saveMeta()
             }
             .setNegativeButton("Отмена", null)
-        if (s != null) b.setNeutralButton("Удалить") { _, _ -> meta.statuses.remove(s); saveMeta() }
+        if (s != null) b.setNeutralButton("Удалить") { _, _ ->
+            confirmDelete("Удалить статус «${s.name}»?", "Он снимется со всех чатов.") { meta.statuses.remove(s); saveMeta() }
+        }
         b.show().dangerNeutral()
     }
 
@@ -2464,7 +2572,9 @@ class MainActivity : AppCompatActivity() {
                 templatesDialog()
             }
             .setNegativeButton("Отмена") { _, _ -> templatesDialog() }
-        if (t != null) b.setNeutralButton("Удалить") { _, _ -> meta.templates.remove(t); saveMeta(); templatesDialog() }
+        if (t != null) b.setNeutralButton("Удалить") { _, _ ->
+            confirmDelete("Удалить шаблон?", "Вернуть его будет нельзя.", { templatesDialog() }) { meta.templates.remove(t); saveMeta(); templatesDialog() }
+        }
         b.show().dangerNeutral()
     }
 
@@ -2556,7 +2666,7 @@ class MainActivity : AppCompatActivity() {
         if (meta.templates.isNotEmpty()) c1.addView(TextView(this).apply {
             text = "Шаблоны ▾"; textSize = 14f; setTypeface(typeface, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.accentText))
-            setPadding(0, dp(10), 0, dp(4)); minHeight = dp(40); gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4)); minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
             setOnClickListener { v ->
                 HvDialog(this@MainActivity).setTitle("Шаблон для рассылки")
                     .setAdapter(templateAdapter(meta.templates, edit = false, textLines = 1)) { _, i -> textField.setText(meta.templates[i].text); textField.setSelection(textField.text.length) }
@@ -2579,12 +2689,13 @@ class MainActivity : AppCompatActivity() {
         c2.addView(checks)
         val selRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val shownText = TextView(this).apply { textSize = 12f; setTextColor(muted) }
-        val allIn = TextView(this).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ContextCompat.getColor(context, R.color.accentText)); minHeight = dp(44); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        val allIn = TextView(this).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ContextCompat.getColor(context, R.color.accentText)); minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
         selRow.addView(shownText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         selRow.addView(allIn)
         c2.addView(selRow, 1)
         lateinit var start: TextView
         var paintQuick: () -> Unit = {}
+        var fillChecks: () -> Unit = {}
         var syncing = false
         // a chip shows the chats of a status or a label (or all); they are then ticked one by one or all at once
         var filter = "all"
@@ -2599,41 +2710,28 @@ class MainActivity : AppCompatActivity() {
             // looks ready only when it is: at least one chat and some text
             val ready = picked.isNotEmpty() && textField.text.isNotBlank()
             start.isEnabled = ready
-            start.alpha = if (ready) 1f else 0.4f
+            start.alpha = if (ready) 1f else 0.45f
         }
         fun sync() {
             syncing = true
-            for (i in 0 until checks.childCount) (checks.getChildAt(i) as android.widget.CheckBox).let { it.isChecked = it.tag in picked }
+            for (i in 0 until checks.childCount) (checks.getChildAt(i) as? android.widget.CheckBox)?.let { it.isChecked = it.tag in picked }
             syncing = false
             count(); paintQuick()
         }
         fun shownKeys() = all.filter { (a, c, _) -> inFilter(a, c) }.map { (a, c, _) -> "${a.id}|${c.name}" }
         fun paintSel() {
-            val keys = shownKeys(); val sel = keys.count { it in picked }; val every = keys.isNotEmpty() && sel == keys.size
+            val keys = shownKeys().toSet(); val sel = keys.count { it in picked }; val every = keys.isNotEmpty() && sel == keys.size
             shownText.text = "Показано ${keys.size}" + if (sel > 0) ", отмечено $sel" else ""
             allIn.text = if (every) "Снять отметки" else "Отметить всех (${keys.size})"
             allIn.visibility = if (keys.isEmpty()) View.GONE else View.VISIBLE
-            allIn.setOnClickListener { if (every) picked.removeAll(keys.toSet()) else picked.addAll(keys); sync() }
-            for (i in 0 until checks.childCount) checks.getChildAt(i).let { v -> v.visibility = if (v.tag as String in keys) View.VISIBLE else View.GONE }
+            allIn.setOnClickListener { if (every) picked.removeAll(keys) else picked.addAll(keys); sync() }
+            fillChecks()
         }
         fun keys(f: (Account, ChatRow) -> Boolean) = all.filter { (a, c, _) -> f(a, c) }.map { (a, c, _) -> "${a.id}|${c.name}" }
-        paintQuick = {
-            quick.removeAllViews()
-            fun quickChip(f: String, t: String, dot: Int?, group: List<String>) {
-                if (group.isEmpty() && f != "all" && f != filter) return
-                quick.addView(chip(t, group.size, dot, f == filter) { filter = f; sync() },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
-            }
-            quickChip("all", "Все чаты", null, keys { _, _ -> true })
-            for (st in meta.statuses) quickChip("s:${st.id}", st.name, st.color, keys { a, c -> meta.chatStatus["${a.id}|${c.name}"] == st.id })
-            for (l in store.labels) quickChip("l:${l.id}", l.name, l.color, keys { a, c -> l.id in labelIds(a.id, c.name) })
-            if (picked.isNotEmpty()) quick.addView(chip("Снять все", 0, null, false) { picked.clear(); sync() },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
-            paintSel()
-        }
-        for ((a, c, _) in all) {
+        // only the rows on show are made, a hundred at a time: accounts may bring thousands of chats
+        fun checkRow(a: Account, c: ChatRow): View {
             val key = "${a.id}|${c.name}"
-            checks.addView(android.widget.CheckBox(this).apply {
+            return android.widget.CheckBox(this).apply {
                 tag = key
                 isChecked = key in picked // a resumed broadcast (bcResume); before the listener, so it counts nothing twice
                 minHeight = dp(48)
@@ -2655,7 +2753,34 @@ class MainActivity : AppCompatActivity() {
                     if (on) picked += v.tag as String else picked -= v.tag as String
                     if (!syncing) { count(); paintQuick() }
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        var drawn = ""
+        var limit = ROWS_STEP
+        fillChecks = {
+            if (!drawn.startsWith("$filter|")) limit = ROWS_STEP
+            if (drawn != "$filter|$limit") {
+                drawn = "$filter|$limit"
+                checks.removeAllViews()
+                val rows = all.filter { (a, c, _) -> inFilter(a, c) }
+                val lp = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+                for ((a, c, _) in rows.take(limit)) checks.addView(checkRow(a, c), lp())
+                if (rows.size > limit) checks.addView(sheet.smallButton("Показать ещё ${minOf(ROWS_STEP, rows.size - limit)}") { limit += ROWS_STEP; fillChecks() }, lp())
+            }
+        }
+        paintQuick = {
+            quick.removeAllViews()
+            fun quickChip(f: String, t: String, dot: Int?, group: List<String>) {
+                if (group.isEmpty() && f != "all" && f != filter) return
+                quick.addView(chip(t, group.size, dot, f == filter) { filter = f; sync() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
+            }
+            quickChip("all", "Все чаты", null, keys { _, _ -> true })
+            for (st in meta.statuses) quickChip("s:${st.id}", st.name, st.color, keys { a, c -> meta.chatStatus["${a.id}|${c.name}"] == st.id })
+            for (l in store.labels) quickChip("l:${l.id}", l.name, l.color, keys { a, c -> l.id in labelIds(a.id, c.name) })
+            if (picked.isNotEmpty()) quick.addView(chip("Снять все", 0, null, false) { picked.clear(); sync() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+            paintSel()
         }
         val s = store.settings
         val pMin = numberField(s.bcPauseMin); val pMax = numberField(s.bcPauseMax); val lim = numberField(s.bcLimit)
@@ -2800,6 +2925,8 @@ class MainActivity : AppCompatActivity() {
         val wv = views[it.account]
         if (wv == null) { bcResult(it.account, token, false, "Аккаунт не загружен"); return }
         val q = { v: String -> JSONObject.quote(v) }
+        // written down before it goes: an app that ends now does not send this chat the text again (bcRestore)
+        bcPersist()
         val (send, missing) = if (it.visible) "__gemspaceSend" to "Страница ещё не загрузилась" else "__hoviSendBg" to "E_NOBG"
         wv.evaluateJavascript(
             "if (window.$send) window.$send(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
@@ -2842,7 +2969,7 @@ class MainActivity : AppCompatActivity() {
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             countSent(account)
-            store.repeatBook.sentByUs(store.repeat, account, it.name, run.text, System.currentTimeMillis())
+            store.repeatBook.sentByUs(store.repeat, account, it.name, bcPersonal(run.text, it.name), System.currentTimeMillis())
         } else if (skip || dup || gone) {
             it.status = "skip"; it.error = (if (dup) dupText(error) else error.removePrefix("GONE: ")).take(200)
             // it may have gone out before the page went away
@@ -2940,8 +3067,8 @@ class MainActivity : AppCompatActivity() {
         if (bcCard.visibility != View.VISIBLE || wasHiding) {
             // the progress card slides in over the list when a broadcast starts
             bcCard.alpha = 0f; bcCard.translationY = -dp(10).toFloat()
-            bcCard.animate().alpha(1f).translationY(0f).setDuration(240)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            bcCard.animate().alpha(1f).translationY(0f).setDuration(250)
+                .setInterpolator(EASE_STANDARD).start()
         }
         bcCard.visibility = View.VISIBLE
         val fg = ContextCompat.getColor(this, R.color.fg)
@@ -2982,16 +3109,31 @@ class MainActivity : AppCompatActivity() {
             addView(View(context), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, (1f - done).coerceAtLeast(0.001f)))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(8); bottomMargin = dp(4) })
         if (run.reason.isNotEmpty()) bcCard.addView(TextView(this).apply { text = run.reason; textSize = 12f; setTextColor(accent) })
-        for (it in run.items) {
-            val mark = when (it.status) { "ok" -> "✓"; "err" -> "!"; "skip" -> "–"; "sending" -> "…"; else -> "  " }
-            bcCard.addView(TextView(this).apply {
-                text = "$mark  ${it.name}" + (if (it.error.isNotEmpty()) " — ${it.error}" else "")
-                textSize = 12.5f; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(when (it.status) { "err" -> accent; "sending" -> fg; "ok" -> fg; else -> muted })
-                setPadding(0, dp(2), 0, dp(2))
-            })
-        }
+        // a few chats around the one on its way (or the ones that did not get it), all of them behind the button:
+        // the card must not push the list off the screen
+        val part = if (run.done) run.items.filter { it.status == "err" || it.status == "skip" }.take(BC_ROWS)
+            else run.items.drop((run.i - 2).coerceIn(0, (run.items.size - BC_ROWS).coerceAtLeast(0))).take(BC_ROWS)
+        for (it in part) bcCard.addView(TextView(this).apply {
+            text = bcLine(it)
+            textSize = 13f; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(when (it.status) { "err" -> accent; "sending" -> fg; "ok" -> fg; else -> muted })
+            setPadding(0, dp(2), 0, dp(2))
+        })
+        if (part.size < run.items.size) bcCard.addView(TextView(this).apply {
+            text = "Все чаты рассылки: ${run.items.size}"; textSize = 13f; typeface = fontHeavy
+            setTextColor(ContextCompat.getColor(context, R.color.accentText)); minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                HvDialog(this@MainActivity).setTitle("Чаты рассылки").setItems(run.items.map { bcLine(it) }.toTypedArray(), null)
+                    .setPositiveButton("Закрыть", null).show()
+            }
+            pressable(this, R_MD)
+        })
         if (run.nextAt > 0) bcHandler.postDelayed(bcTick, 1000)
+    }
+
+    private fun bcLine(it: BcItem): String {
+        val mark = when (it.status) { "ok" -> "✓"; "err" -> "!"; "skip" -> "–"; "sending" -> "…"; else -> "  " }
+        return "$mark  ${it.name}" + if (it.error.isNotEmpty()) ": ${it.error}" else ""
     }
 
     /** A row of choices with a sliding accent pill under the chosen one. */
@@ -3015,8 +3157,8 @@ class MainActivity : AppCompatActivity() {
         fun paint(animate: Boolean) {
             val cell = rowL.getChildAt(chosen) ?: return
             if (pill.layoutParams.width != cell.width) pill.layoutParams = pill.layoutParams.apply { width = cell.width }
-            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(380)
-                .setInterpolator(OvershootInterpolator(1.2f)).start()
+            if (animate) pill.animate().translationX(cell.left.toFloat()).setDuration(300)
+                .setInterpolator(EASE_SPATIAL).start()
             else pill.translationX = cell.left.toFloat()
             for (i in 0 until rowL.childCount) (rowL.getChildAt(i) as TextView).setTextColor(if (i == chosen) Color.WHITE else muted)
         }
@@ -3060,7 +3202,7 @@ class MainActivity : AppCompatActivity() {
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.honey)) }
                     if (shownActive != a.id) {
                         alpha = 0f; scaleX = 0.7f; scaleY = 0.7f
-                        animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
+                        animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(EASE_SPATIAL).start()
                     }
                 }, FrameLayout.LayoutParams(dp(RING_SIZE), dp(RING_SIZE), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
                     topMargin = dp(AVATAR_TOP - (RING_SIZE - AVATAR_SIZE) / 2)
@@ -3113,7 +3255,8 @@ class MainActivity : AppCompatActivity() {
             if (n > 0) {
                 tile.addView(TextView(this).apply {
                     text = if (n > 99) "99+" else n.toString()
-                    textSize = 10f
+                    textSize = 12f
+                    includeFontPadding = false
                     setTextColor(Color.WHITE)
                     typeface = fontHeavy
                     gravity = Gravity.CENTER
@@ -3121,7 +3264,7 @@ class MainActivity : AppCompatActivity() {
                     minWidth = dp(18)
                     if (n > (shownUnread[a.id] ?: n)) {
                         scaleX = 0.3f; scaleY = 0.3f
-                        animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(OvershootInterpolator(2.5f)).start()
+                        animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(EASE_SPATIAL).start()
                     }
                     background = GradientDrawable().apply {
                         cornerRadius = dp(9).toFloat(); setColor(ContextCompat.getColor(context, R.color.accentFill))
@@ -3145,7 +3288,7 @@ class MainActivity : AppCompatActivity() {
             if (a.id !in shownTiles) {
                 tile.alpha = 0f
                 tile.translationX = -dp(12).toFloat()
-                tile.animate().alpha(1f).translationX(0f).setDuration(240).start()
+                tile.animate().alpha(1f).translationX(0f).setDuration(250).setInterpolator(EASE_STANDARD).start()
             }
             strip.addView(tile)
         }
@@ -3160,14 +3303,14 @@ class MainActivity : AppCompatActivity() {
         val showWelcome = store.accounts.isEmpty()
         if (showWelcome && welcome.visibility != View.VISIBLE) {
             welcome.alpha = 0f
-            welcome.animate().alpha(1f).setDuration(260).start()
+            welcome.animate().alpha(1f).setDuration(250).setInterpolator(EASE_STANDARD).start()
             // logo, title and features rise one after another
             for (i in 0 until welcomeContent.childCount) {
                 val v = welcomeContent.getChildAt(i)
                 v.alpha = 0f
                 v.translationY = dp(14).toFloat()
-                v.animate().alpha(1f).translationY(0f).setStartDelay(60L * i).setDuration(360)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * i.coerceAtMost(8)).setDuration(300)
+                    .setInterpolator(EASE_STANDARD).start()
             }
         }
         welcome.visibility = if (showWelcome) View.VISIBLE else View.GONE
@@ -3185,8 +3328,8 @@ class MainActivity : AppCompatActivity() {
                     wv.translationX = dir * dp(48).toFloat()
                     wv.visibility = View.VISIBLE
                     wv.bringToFront()
-                    wv.animate().alpha(1f).translationX(0f).setDuration(if (dir == 0) 180L else 300L)
-                        .setInterpolator(android.view.animation.PathInterpolator(0.25f, 1f, 0.5f, 1f)).withEndAction {
+                    wv.animate().alpha(1f).translationX(0f).setDuration(if (dir == 0) 200L else 300L)
+                        .setInterpolator(EASE_SLIDE).withEndAction {
                         for ((other, v) in views) if (other != store.active) v.visibility = View.GONE
                     }.start()
                 }
@@ -3450,8 +3593,8 @@ class MainActivity : AppCompatActivity() {
         sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
         c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
         // the items of the capsule's «Функции» menu; each can be hidden, as «Все чаты» and «Поиск» on the desktop
-        sheet.section("Меню «Функции»")
         val cb = sheet.card()
+        sheet.row(cb, R.drawable.ic_grid, "Меню «Функции»", "Какие кнопки в нём показывать", null)
         fun barToggle(icon: Int, title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
             sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
@@ -3469,7 +3612,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(ContextCompat.getColor(context, R.color.fg))
         }
         fun stepBtn(t: String, d: Int) = TextView(this).apply {
-            text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER
+            text = t; textSize = 17f; typeface = fontHeavy; gravity = Gravity.CENTER
             contentDescription = if (d < 0) "Меньше аккаунтов в памяти" else "Больше аккаунтов в памяти"
             setTextColor(ContextCompat.getColor(context, R.color.fg))
             setOnClickListener {
@@ -3492,8 +3635,8 @@ class MainActivity : AppCompatActivity() {
         if (bigFont) c2.addView(stepper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.START; marginStart = dp(48); bottomMargin = dp(14)
         })
-        fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start(); stepper.isEnabled = sleepOn.isChecked
-            if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
+        fun syncMax() { maxRow.animate().alpha(if (sleepOn.isChecked) 1f else 0.45f).setDuration(200).setInterpolator(EASE_STANDARD).start(); stepper.isEnabled = sleepOn.isChecked
+            if (bigFont) stepper.animate().alpha(if (sleepOn.isChecked) 1f else 0.45f).setDuration(200).setInterpolator(EASE_STANDARD).start()
             for (i in 0 until stepper.childCount) stepper.getChildAt(i).isEnabled = sleepOn.isChecked }
         // «Проверять спящие» and how often: «Авто» by the number of sleeping accounts, or own values
         val patrolOn = sheet.toggle(c2, R.drawable.ic_eye, "Проверять спящие", "Ненадолго будит спящие аккаунты по очереди, чтобы обновить счётчики и показать новые сообщения", s.patrol)
@@ -3503,7 +3646,7 @@ class MainActivity : AppCompatActivity() {
         c2.addView(paceBox)
         val own = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (s.patrolPace == "custom") View.VISIBLE else View.GONE }
         val sum = TextView(this).apply {
-            textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(12), dp(10), dp(12), dp(10))
+            textSize = 13f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(12), dp(10), dp(12), dp(10))
             background = sheet.field(false); setLineSpacing(0f, 1.15f)
         }
         fun syncSum() {
@@ -3524,7 +3667,7 @@ class MainActivity : AppCompatActivity() {
         fun ownStep(label: String, unit: String, get: () -> Int, set: (Int) -> Unit, lo: Int, hi: Int) {
             val v = TextView(this).apply { text = get().toString(); textSize = 15f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg)) }
             fun btn(t: String, d: Int) = TextView(this).apply {
-                text = t; textSize = 18f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg))
+                text = t; textSize = 17f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(ContextCompat.getColor(context, R.color.fg))
                 contentDescription = "$label: " + if (d < 0) "меньше" else "больше"
                 setOnClickListener { set((get() + d).coerceIn(lo, hi)); v.text = get().toString(); sheet.pop(v); store.save(); syncSum() }
                 pressable(this, R_MD)
@@ -3534,11 +3677,11 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             r.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; background = sheet.field(false)
-                addView(btn("−", -1), LinearLayout.LayoutParams(dp(44), dp(44)))
-                addView(v, LinearLayout.LayoutParams(dp(34), dp(44)))
-                addView(btn("+", 1), LinearLayout.LayoutParams(dp(44), dp(44)))
+                addView(btn("−", -1), LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(v, LinearLayout.LayoutParams(dp(34), dp(48)))
+                addView(btn("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
             })
-            r.addView(TextView(this).apply { text = unit; textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(8), 0, 0, 0) },
+            r.addView(TextView(this).apply { text = unit; textSize = 13f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(dp(8), 0, 0, 0) },
                 LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT))
             own.addView(r)
         }
@@ -3551,20 +3694,22 @@ class MainActivity : AppCompatActivity() {
         onMax = { syncSum() }
         fun syncPatrol() {
             val on = sleepOn.isChecked && patrolOn.isChecked
-            (patrolOn.parent as View).animate().alpha(if (sleepOn.isChecked) 1f else 0.4f).setDuration(180).start()
+            (patrolOn.parent as View).animate().alpha(if (sleepOn.isChecked) 1f else 0.45f).setDuration(200).setInterpolator(EASE_STANDARD).start()
             patrolOn.isEnabled = sleepOn.isChecked
-            listOf(paceRow, paceBox).forEach { it.animate().alpha(if (on) 1f else 0.4f).setDuration(180).start() }
+            listOf(paceRow, paceBox).forEach { it.animate().alpha(if (on) 1f else 0.45f).setDuration(200).setInterpolator(EASE_STANDARD).start() }
             fun enable(v: View) { v.isEnabled = on; if (v is ViewGroup) for (i in 0 until v.childCount) enable(v.getChildAt(i)) }
             enable(paceBox)
         }
         patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
         sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
         syncMax(); syncPatrol()
+        sheet.section("Шаблоны")
+        sheet.row(sheet.card(), R.drawable.ic_text, "Готовые тексты", "Для ответов и рассылки", sheet.smallButton("Открыть") { templatesDialog() })
         val autoSection = sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
         val nightOn = sheet.toggle(cn, R.drawable.ic_clock, "Автоответ в нерабочее время",
-            "Ночью на личное сообщение один раз уходит ваш готовый текст, если Hivo Space не открыт. Как в Hivo Max и Hivo WA", nc.enabled)
+            "Ночью на личное сообщение один раз уходит ваш готовый текст, если Hivo Space не открыт", nc.enabled)
         val nightBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
         fun timeField(v: String) = styleField(EditText(this).apply {
             setText(v); isSingleLine = true; gravity = Gravity.CENTER; inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
@@ -3578,21 +3723,20 @@ class MainActivity : AppCompatActivity() {
             addView(TextView(context).apply { text = "до"; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(dp(12), 0, dp(8), 0) })
             addView(toF, LinearLayout.LayoutParams(dp(84), dp(48)))
         })
-        val awayLabel = TextView(this).apply { textSize = 13f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(10), 0, dp(4)) }
-        fun syncAway() { awayLabel.text = if (nc.awayMin == 0) "Отвечать всегда в эти часы (нажмите, чтобы изменить)" else "Если Hivo Space не открыт ${nc.awayMin} мин (нажмите, чтобы изменить)" }
-        syncAway()
-        awayLabel.setOnClickListener { nc.awayMin = NIGHT_AWAY[(NIGHT_AWAY.indexOf(nc.awayMin) + 1) % NIGHT_AWAY.size]; store.save(); syncAway() }
-        nightBox.addView(awayLabel)
+        fun awayText(min: Int, always: String) = if (min == 0) always else "Если Hivo Space не открыт $min мин"
+        val full = { top: Int -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) } }
+        nightBox.addView(pickField("Когда отвечать", NIGHT_AWAY.map { awayText(it, "Всегда в эти часы") }, NIGHT_AWAY.indexOf(nc.awayMin)) { nc.awayMin = NIGHT_AWAY[it]; store.save() }, full(10))
         val nightText = styleField(EditText(this).apply {
             setText(nc.text); minLines = 2; maxLines = 5; gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(android.text.InputFilter.LengthFilter(1000))
         })
-        nightBox.addView(nightText)
+        nightBox.addView(nightText, full(8))
         nightBox.addView(TextView(this).apply {
-            text = "{с} и {до} заменятся на время. Для всех аккаунтов, только в личных чатах, пока Hivo Space работает в фоне."
+            text = "{с} и {до} заменятся на время. Только в личных чатах, пока Hivo Space работает в фоне."
             textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
         })
+        accountPick(nc.off)?.let { nightBox.addView(it, full(8)) }
         cn.addView(nightBox)
         nightBox.visibility = if (nc.enabled) View.VISIBLE else View.GONE
         nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); setShown(nightBox, on) }
@@ -3617,11 +3761,9 @@ class MainActivity : AppCompatActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(max))
         })
         val aiOn = sheet.toggle(cn, R.drawable.ic_bot, "Ответы ИИ",
-            "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет. Как в Hivo WA и Hivo Max", ac.enabled)
+            "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет", ac.enabled)
         val aiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
-        val provLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(8)) }
-        fun syncProv() { provLabel.text = "Сервис: ${Ai.Provider.of(ac.provider)?.title ?: "—"} (нажмите, чтобы изменить)" }
-        syncProv()
+        val provBox = FrameLayout(this)
         val baseF = textField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", max = 300)
         fun syncBase() { setShown(baseF, Ai.Provider.of(ac.provider)?.ownBase == true) }
         syncBase()
@@ -3629,7 +3771,20 @@ class MainActivity : AppCompatActivity() {
         fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён (вставьте новый, чтобы заменить)" else "Ключ API: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
         syncKeyHint()
         val modelF = textField(ac.model, "Модель, например gemini-flash-latest", max = 200)
-        val aiStatus = hintText("")
+        val aiStatus = hintText(if (aiProblem.isNotEmpty()) "В последний раз ИИ не ответил: $aiProblem" else "")
+        if (aiProblem.isNotEmpty()) aiStatus.setTextColor(ContextCompat.getColor(this, R.color.accentText))
+        fun syncProv() {
+            val list = Ai.Provider.entries
+            provBox.removeAllViews()
+            provBox.addView(pickField("Сервис ИИ", list.map { it.title }, list.indexOfFirst { it.id == ac.provider }) { i ->
+                // the model of the old service means nothing to the new one
+                val old = Ai.Provider.of(ac.provider)?.defaultModel
+                ac.provider = list[i].id
+                if (ac.model.isBlank() || ac.model == old) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
+                syncBase(); syncKeyHint(); store.save()
+            })
+        }
+        syncProv()
         fun saveKey() {
             val k = keyF.text.toString().trim()
             if (k.isEmpty()) return
@@ -3640,27 +3795,19 @@ class MainActivity : AppCompatActivity() {
             syncKeyHint()
             store.save()
         }
-        provLabel.setOnClickListener {
-            val list = Ai.Provider.entries
-            HvDialog(this).setTitle("Сервис ИИ").setItems(list.map { it.title }.toTypedArray()) { _, i ->
-                ac.provider = list[i].id
-                if (ac.model.isBlank()) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
-                syncProv(); syncBase(); syncKeyHint(); store.save()
-            }.show()
-        }
         val aiCheck = sheet.smallButton("Проверить ключ и выбрать модель") {
             saveKey()
             ac.baseUrl = baseF.text.toString().trim()
             val provider = Ai.Provider.of(ac.provider) ?: return@smallButton
             val key = aiKeyPlain(); val base = ac.baseUrl
-            aiStatus.text = "Проверяю…"
+            aiStatus.text = "Проверяю…"; aiStatus.setTextColor(muted)
             aiPool.execute {
                 val r = runCatching { AiNet.listModels(provider, base, key) }
                 bcHandler.post {
                     if (isDestroyed) return@post
                     r.onSuccess { models ->
                         if (models.isEmpty()) { aiStatus.text = "Ключ подошёл, но список моделей пуст: впишите модель сами"; return@onSuccess }
-                        aiStatus.text = "Ключ подошёл, моделей: ${models.size}"
+                        aiStatus.text = "Ключ подошёл, моделей: ${models.size}"; aiProblem = ""
                         val ids = models.map { m -> m.id + (if (m.recommended) " ★" else "") + (if (m.free) " · бесплатно" else "") }
                         HvDialog(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i ->
                             ac.model = models[i].id; modelF.setText(ac.model); store.save()
@@ -3672,19 +3819,16 @@ class MainActivity : AppCompatActivity() {
         val personaF = textField(ac.persona, "Кто отвечает и каким тоном: «Анна, менеджер салона, на вы, коротко»", lines = 2, max = 4000)
         val knowF = textField(ac.knowledge, "База знаний: услуги, цены, адрес, часы работы, частые вопросы", lines = 4, max = 20000)
         val handF = textField(ac.handoffText, "Текст при передаче человеку", lines = 2)
-        val aiAway = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(0, dp(10), 0, dp(4)) }
-        fun syncAiAway() { aiAway.text = if (ac.awayMin == 0) "Отвечать всегда (нажмите, чтобы изменить)" else "Если Hivo Space не открыт ${ac.awayMin} мин (нажмите, чтобы изменить)" }
-        syncAiAway()
-        aiAway.setOnClickListener { ac.awayMin = AI_AWAY[(AI_AWAY.indexOf(ac.awayMin) + 1) % AI_AWAY.size]; store.save(); syncAiAway() }
-        aiBox.addView(provLabel); aiBox.addView(baseF); aiBox.addView(keyF)
+        aiBox.addView(provBox, full(4)); aiBox.addView(baseF, full(8)); aiBox.addView(keyF, full(8))
         aiBox.addView(modelF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         aiBox.addView(aiCheck, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         aiBox.addView(aiStatus)
         aiBox.addView(hintText("Персона")); aiBox.addView(personaF)
         aiBox.addView(hintText("База знаний")); aiBox.addView(knowF)
         aiBox.addView(hintText("Когда ИИ не может помочь, он один раз пишет это, зовёт вас уведомлением и молчит в чате 12 часов")); aiBox.addView(handF)
-        aiBox.addView(aiAway)
-        aiBox.addView(hintText("Только личные чаты, для всех аккаунтов, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
+        aiBox.addView(pickField("Когда отвечать", AI_AWAY.map { awayText(it, "Всегда") }, AI_AWAY.indexOf(ac.awayMin)) { ac.awayMin = AI_AWAY[it]; store.save() }, full(10))
+        aiBox.addView(hintText("Только личные чаты, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
+        accountPick(ac.off)?.let { aiBox.addView(it, full(8)) }
         cn.addView(aiBox)
         aiBox.visibility = if (ac.enabled) View.VISIBLE else View.GONE
         aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); setShown(aiBox, on) }
@@ -3704,28 +3848,21 @@ class MainActivity : AppCompatActivity() {
         val cr = sheet.card()
         val rc = store.repeat
         val repOn = sheet.toggle(cr, R.drawable.ic_repeat, "Автоповтор",
-            "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз. Как в Hivo WA и Hivo Max", rc.enabled)
+            "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз", rc.enabled)
         val repBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
-        val afterLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(4), 0, dp(6)) }
-        fun syncAfter() { afterLabel.text = "Через ${rc.afterH} ч без ответа (нажмите, чтобы изменить)" }
-        syncAfter()
-        afterLabel.setOnClickListener { rc.afterH = REPEAT_AFTER[(REPEAT_AFTER.indexOf(rc.afterH) + 1) % REPEAT_AFTER.size]; store.save(); syncAfter() }
-        val whatLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(6), 0, dp(6)) }
         val repText = textField(rc.text, "Свой текст повтора", lines = 2)
-        fun syncWhat() {
-            whatLabel.text = if (rc.what == "own") "Отправить: свой текст (нажмите, чтобы изменить)" else "Отправить: тот же текст рассылки (нажмите, чтобы изменить)"
-            setShown(repText, rc.what == "own")
-        }
-        syncWhat()
-        whatLabel.setOnClickListener { rc.what = if (rc.what == "own") "same" else "own"; store.save(); syncWhat() }
-        val nightLabel = TextView(this).apply { textSize = 14f; setTextColor(fgc); setPadding(0, dp(6), 0, dp(6)) }
-        fun syncRepNight() { nightLabel.text = if (rc.night) "Не отправлять с 21:00 до 9:00 (нажмите, чтобы изменить)" else "Отправлять в любое время (нажмите, чтобы изменить)" }
-        syncRepNight()
-        nightLabel.setOnClickListener { rc.night = !rc.night; store.save(); syncRepNight() }
+        repBox.addView(pickField("Когда повторить", REPEAT_AFTER.map { "Через $it ч без ответа" }, REPEAT_AFTER.indexOf(rc.afterH)) { rc.afterH = REPEAT_AFTER[it]; store.save() }, full(4))
+        repBox.addView(pickField("Что отправить", listOf("Тот же текст рассылки", "Свой текст"), if (rc.what == "own") 1 else 0) {
+            rc.what = if (it == 1) "own" else "same"; store.save(); setShown(repText, it == 1)
+        }, full(8))
+        repBox.addView(repText, full(8))
+        repText.visibility = if (rc.what == "own") View.VISIBLE else View.GONE
+        repBox.addView(pickField("Часы повтора", listOf("Не отправлять с 21:00 до 9:00", "Отправлять в любое время"), if (rc.night) 0 else 1) { rc.night = it == 0; store.save() }, full(8))
         val limF = styleField(EditText(this).apply { setText(rc.dailyLimit.toString()); isSingleLine = true; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(android.text.InputFilter.LengthFilter(3)) })
-        repBox.addView(afterLabel); repBox.addView(whatLabel); repBox.addView(repText); repBox.addView(nightLabel)
+        
         repBox.addView(hintText("Не больше повторов в день на аккаунт")); repBox.addView(limF, LinearLayout.LayoutParams(dp(96), dp(48)))
         repBox.addView(hintText("Один раз на чат. Ответ в чате отменяет повтор. Для рассылок после включения, пока Hivo Space работает в фоне."))
+        accountPick(rc.off)?.let { repBox.addView(it, full(8)) }
         cr.addView(repBox)
         repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
         repOn.setOnCheckedChangeListener { _, on ->
@@ -3838,12 +3975,12 @@ class MainActivity : AppCompatActivity() {
             row.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
             // comes in as the family's motion: a short rise
             box.alpha = 0f; box.translationY = dp(8).toFloat()
-            box.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            box.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(EASE_STANDARD).start()
         }
 
         /** The hero's 72dp tile: round for an account (as in the strip), a rounded square for an icon. */
         fun avatar(color: Int, text: String, round: Boolean = false) = TextView(this@MainActivity).apply {
-            this.text = text; textSize = 26f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(inkOn(color))
+            this.text = text; textSize = 24f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(inkOn(color))
             background = GradientDrawable().apply { if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(22).toFloat(); setColor(color) }
         }
 
@@ -3853,9 +3990,9 @@ class MainActivity : AppCompatActivity() {
             }
             box.addView(icon, LinearLayout.LayoutParams(dp(72), dp(72)))
             icon.scaleX = 0.6f; icon.scaleY = 0.6f
-            icon.animate().scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(OvershootInterpolator(2f)).start()
+            icon.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(EASE_SPATIAL).start()
             box.addView(TextView(this@MainActivity).apply {
-                text = title; textSize = 26f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(fg); setPadding(0, dp(16), 0, 0)
+                text = title; textSize = 24f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(fg); setPadding(0, dp(16), 0, 0)
             })
             box.addView(TextView(this@MainActivity).apply {
                 text = sub; textSize = 14f; typeface = fontBold; gravity = Gravity.CENTER; setTextColor(muted); setPadding(dp(8), dp(6), dp(8), 0)
@@ -3893,7 +4030,7 @@ class MainActivity : AppCompatActivity() {
             r.addView(iconTile(icon), LinearLayout.LayoutParams(dp(36), dp(36)))
             val txt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
             txt.addView(TextView(this@MainActivity).apply { text = title; textSize = 15f; typeface = fontHeavy; setTextColor(fg) })
-            if (sub != null) txt.addView(TextView(this@MainActivity).apply { text = sub; textSize = 12.5f; setTextColor(muted) })
+            if (sub != null) txt.addView(TextView(this@MainActivity).apply { text = sub; textSize = 13f; setTextColor(muted) })
             r.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (trailing != null) r.addView(trailing)
             card.addView(r)
@@ -3963,7 +4100,7 @@ class MainActivity : AppCompatActivity() {
 
         fun pop(v: View) {
             v.scaleX = 0.8f; v.scaleY = 0.8f
-            v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(3f)).start()
+            v.animate().scaleX(1f).scaleY(1f).setDuration(250).setInterpolator(EASE_SPATIAL).start()
         }
 
         /** [from]: a section to open the sheet at (the «Автоответы» tile); rows rise one after another from it. */
@@ -3972,8 +4109,8 @@ class MainActivity : AppCompatActivity() {
             for (i in 0 until col.childCount) {
                 val v = col.getChildAt(i)
                 v.alpha = 0f; v.translationY = dp(12).toFloat()
-                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * (i - first).coerceAtLeast(0) + 60).setDuration(340)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+                v.animate().alpha(1f).translationY(0f).setStartDelay(40L * (i - first).coerceIn(0, 8)).setDuration(300)
+                    .setInterpolator(EASE_STANDARD).start()
             }
             dialog.show()
             if (from != null) scroll.post { scroll.scrollTo(0, (from.top - dp(8)).coerceAtLeast(0)) }
@@ -4172,7 +4309,7 @@ class MainActivity : AppCompatActivity() {
             if (store.find(id) == null) return
             chatsSeen += id
             val arr = o.optJSONArray("chats") ?: return
-            val rows = (0 until minOf(arr.length(), 40)).mapNotNull { i -> arr.optJSONObject(i)?.let { ChatRow.of(it) } }
+            val rows = (0 until minOf(arr.length(), 80)).mapNotNull { i -> arr.optJSONObject(i)?.let { ChatRow.of(it) } }
             // «Только личные сообщения»: the page's count of unread personal chats (-1: not known)
             val p = o.optInt("personal", -1)
             if (p >= 0 && personal[id] != p) {
@@ -4219,9 +4356,9 @@ class MainActivity : AppCompatActivity() {
         if (o.optString("t") == "sent") {
             // the page's code for two chats of that name (C5) may come apart from its words
             val err = o.optString("error").let { if (o.optString("code") == "E_DUP" && !isDup(it)) "E_DUP: $it" else it }
-            if (nightResult(o.optString("token"), o.optBoolean("ok"))) return
-            if (aiResult(o.optString("token"), o.optBoolean("ok"))) return
-            if (repeatResult(o.optString("token"), o.optBoolean("ok"))) return
+            if (nightResult(o.optString("token"), o.optBoolean("ok"), err)) return
+            if (aiResult(o.optString("token"), o.optBoolean("ok"), err)) return
+            if (repeatResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (goneResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
             bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
@@ -4250,7 +4387,7 @@ class MainActivity : AppCompatActivity() {
     /** Accounts that must stay loaded now: the open one, "Не усыплять", a forward in its page, the template or the
      *  broadcast message going into it. */
     private fun keepsAwake(id: String): Boolean {
-        if (id == store.active || store.find(id)?.pinned == true || isBusy(id) || id == tplAccount) return true
+        if (id == store.active || store.find(id)?.pinned == true || isBusy(id) || id == tplAccount || answering(id)) return true
         val run = bc
         return run != null && !run.done && run.items.getOrNull(run.i)?.account == id
     }
@@ -4300,7 +4437,7 @@ class MainActivity : AppCompatActivity() {
             // because the network is down, not because it signed out): it just goes back to sleep, uncounted
             var ended = false
             for ((id, t) in patrolVisits.toList()) {
-                if (now - t < plan.visitSec * 1000L || isBusy(id)) continue
+                if (now - t < plan.visitSec * 1000L || isBusy(id) || answering(id)) continue
                 patrolVisits.remove(id)
                 if (views.containsKey(id) && !keepsAwake(id)) sleep(id)
                 ended = true
@@ -4311,7 +4448,7 @@ class MainActivity : AppCompatActivity() {
         // checks that are over: the chat list came (and a few seconds passed), or the time is up
         for ((id, t) in patrolVisits.toList()) {
             val came = id in chatsSeen
-            if (!(came && now - t >= 8_000 || now - t >= plan.visitSec * 1000L) || isBusy(id)) continue
+            if (!(came && now - t >= 8_000 || now - t >= plan.visitSec * 1000L) || isBusy(id) || answering(id)) continue
             patrolVisits.remove(id)
             if (came) patrolEmpty.remove(id) else patrolEmpty[id] = (patrolEmpty[id] ?: 0) + 1
             val a = store.find(id)
@@ -4507,10 +4644,13 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.repeatBook.forgetAccount(a.id)
+        store.night.off -= a.id; store.ai.off -= a.id; store.repeat.off -= a.id
+        store.nightDone.keys.removeAll { it.startsWith("${a.id}|") }
         // «Ответы ИИ» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)
         val aiPrefix = "${a.id}|"
         aiHistory.keys.removeAll { it.startsWith(aiPrefix) }
         aiTurn.keys.removeAll { it.startsWith(aiPrefix) }
+        aiPending.removeAll { it.startsWith(aiPrefix) }
         store.aiHandoff.keys.removeAll { it.startsWith(aiPrefix) }
         store.sent.remove(a.id)
         store.sentAt.remove(a.id)
@@ -4620,8 +4760,18 @@ class MainActivity : AppCompatActivity() {
         private const val R_MD = 12
         private const val R_LG = 16
         private const val R_PILL = 999
+        /** chats shown in the broadcast's card */
+        private const val BC_ROWS = 5
+        /** rows of «Все чаты» and of the broadcast's chats drawn at once, more on demand */
+        private const val ROWS_STEP = 100
     }
 }
+
+// the Hivo family's motion curves (design tokens)
+private val EASE_STANDARD = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+private val EASE_SLIDE = PathInterpolator(0.25f, 1f, 0.5f, 1f)
+private val EASE_EXIT = PathInterpolator(0.4f, 0f, 1f, 1f)
+private val EASE_SPATIAL = PathInterpolator(0.34f, 1.32f, 0.64f, 1f)
 
 /**
  * AlertDialog in the Hivo family look (hvDialog in Hivo WA and Hivo Max): the question as the title (17sp, theme),

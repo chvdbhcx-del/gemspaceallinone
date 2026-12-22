@@ -8,6 +8,7 @@
 // anything else      web.gemspace.com, unmodified, plus one <script> (hovi/inject.js) at the top of its HTML
 //                    that gives each account frame its own storage and talks to the shell
 // Nothing is stored here: the worker only passes requests on.
+import { aiJob } from './ai.js';
 import { parseProxy, fetchVia, websocketVia, checkProxy } from './proxy.js';
 
 const UP = 'https://web.gemspace.com';
@@ -73,30 +74,13 @@ class Head {
 }
 
 // «Ответы ИИ» on iPhone: AI services do not answer Safari directly (CORS), so the shell's request comes here and
-// goes on. Only HTTPS, never to Gem Space or this site, only the headers an AI service needs; the key comes with the
+// goes on. Only to the services the app offers (AI_P in hovi/app.js), only the headers they need; the key comes with the
 // request from the iPhone and is not kept anywhere.
-const AI_PASS = new Set(['authorization', 'x-api-key', 'anthropic-version', 'x-goog-api-key', 'content-type', 'http-referer', 'x-title']);
-export function aiJob(job, selfHost) {
-  if (!job || typeof job !== 'object') return { error: 'пустой запрос' };
-  let u;
-  try { u = new URL(String(job.url || '')); } catch (e) { return { error: 'неверный адрес сервиса ИИ' }; }
-  if (u.protocol !== 'https:' || u.username || u.password) return { error: 'адрес сервиса ИИ должен начинаться с https://' };
-  if (u.host === selfHost || /(^|\.)gemspace\.com$/i.test(u.hostname)) return { error: 'это не адрес сервиса ИИ' };
-  const headers = new Headers();
-  for (const [k, v] of Object.entries(job.headers || {})) {
-    if (AI_PASS.has(k.toLowerCase()) && typeof v === 'string' && v.length < 4096) headers.set(k, v);
-  }
-  headers.set('user-agent', 'HivoSpace');
-  if (!headers.has('content-type')) headers.set('content-type', 'application/json');
-  const body = typeof job.body === 'string' ? job.body : JSON.stringify(job.body || {});
-  if (body.length > 300000) return { error: 'слишком большой запрос' };
-  return { url: u.toString(), init: { method: 'POST', headers, body, redirect: 'manual' } };
-}
-async function aiRelay(req, url) {
+async function aiRelay(req) {
   // own header: another site cannot send this request from the user's browser
   if (req.headers.get('x-hv') !== '1') return new Response('Forbidden', { status: 403 });
   const json = (o, status) => Response.json(o, { status: status || 200, headers: { 'cache-control': 'no-store' } });
-  const r = aiJob(await req.json().catch(() => null), url.host);
+  const r = aiJob(await req.json().catch(() => null));
   if (r.error) return json({ error: r.error }, 400);
   try {
     const res = await fetch(r.url, { ...r.init, signal: AbortSignal.timeout(90000) });
@@ -126,7 +110,7 @@ export async function handle(req, env) {
     try { text = String((await req.json()).proxy || ''); } catch (e) {}
     return Response.json(await checkProxy(text), { headers: { 'cache-control': 'no-store' } });
   }
-  if (p === '/__ai' && req.method === 'POST') return aiRelay(req, url);
+  if (p === '/__ai' && req.method === 'POST') return aiRelay(req);
   if (p === '/service-worker.js') {
     return new Response(NO_SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-store' } });
   }

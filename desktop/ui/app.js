@@ -78,7 +78,7 @@ function glide(before) {
     const now = el.getBoundingClientRect();
     const dy = (typeof was === 'number' ? was : was.top) - now.top;
     const dx = typeof was === 'number' ? 0 : was.left - now.left;
-    if (Math.abs(dy) > 1 || Math.abs(dx) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (Math.abs(dy) > 1 || Math.abs(dx) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.22,1,.36,1)' });
   });
 }
 // a removed tile or row shrinks and fades, then its gap closes, instead of vanishing
@@ -94,7 +94,7 @@ function leave(el, then) {
     { opacity: 1, transform: 'scale(1)', height: h + 'px', marginTop: cs.marginTop, marginBottom: cs.marginBottom },
     { opacity: 0, transform: 'scale(.6)', height: h + 'px', marginTop: cs.marginTop, marginBottom: cs.marginBottom, offset: 0.55 },
     { opacity: 0, transform: 'scale(.6)', height: '0px', marginTop: '0px', marginBottom: '0px' },
-  ], { duration: 300, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+  ], { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
   a.onfinish = () => { el.remove(); if (then) then(); };
 }
 
@@ -349,7 +349,8 @@ function renderRail(prev) {
   // «Кнопки на полосе»: each button can be hidden (right click, or Настройки → Кнопки на полосе)
   const off = (k) => !!state.settings && state.settings[k] === false;
   $('#feed').hidden = none || off('rail_feed'); $('#inbox').hidden = none || off('rail_inbox');
-  $('#bcast').hidden = none || off('rail_bcast'); $('#autoreply').hidden = none || off('rail_autoreply'); $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line $('#add').hidden = none;
+  $('#bcast').hidden = none || off('rail_bcast'); $('#autoreply').hidden = none || off('rail_autoreply'); $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line
+  $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
@@ -759,7 +760,7 @@ function feedHeld() {
 function releaseFeed() { if (feedDirty && panelOpen && !feedHeld()) renderFeed(true); }
 // everything the column shows but the chat lists, which are compared field by field (sameChats)
 function feedSignature() {
-  const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), state.accounts.map((a) => [a.id, a.name, a.color, a.awake])];
+  const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), state.accounts.map((a) => [a.id, a.name, a.color, a.awake]), state.settings && state.settings.chat_sort];
   if (feedTab !== 'all') return JSON.stringify(base.concat([state.feed]));
   return JSON.stringify(base.concat([chatUnreadOnly, labelFilter, statusFilter, remindOnly, selectedChat, rclickTipShown, dueCount(),
     state.labels, state.chat_labels, state.statuses, state.chat_status, state.notes, state.reminders]));
@@ -957,7 +958,7 @@ async function accountMenu(a, i) {
   if ((state.pool && state.pool.exits.length) || a.pool) {
     rows.push([{
       id: 'pool', text: 'Пул VPN', on: !!a.pool,
-      action: () => invoke('pool_account', { id: a.id, on: !a.pool }).then((restart) => { if (restart) toast(RESTART_TEXT); }).catch(alertErr),
+      action: () => invoke('pool_account', { id: a.id, on: !a.pool }).then((restart) => { if (restart) toast(RESTART_TEXT, true); }).catch(alertErr),
     }, 'vpn']);
     if (a.pool && a.pool_badge && a.pool_badge.exit) {
       rows.push([{ id: 'pool-rotate', text: 'Сменить выход VPN сейчас', action: () => invoke('pool_rotate', { id: a.id }).catch(alertErr) }, 'reload']);
@@ -993,19 +994,22 @@ function alertErr(e) {
     proxy.focus();
     return;
   }
-  if (overlayKind) {
+  // the settings are long: their line for errors is far below what the user looks at
+  if (overlayKind && overlayKind !== 'settings') {
     const el = $('#ov-body .err');
     if (el) { el.textContent = msg; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); return; }
   }
   toast(msg);
   console.error(msg);
 }
-// an error with no sheet to show it in: a note at the bottom of what the rail shows now. A narrow rail has room
-// only for «Ошибка»: a click there opens the whole text
+// a note at the bottom of what the rail shows now: an error with no sheet to show it in, or with `ok` a piece of
+// good news. A narrow rail has room only for «Ошибка» or «Готово»: a click there opens the whole text
 let toastTimer = 0;
-function toast(msg) {
+function toast(msg, ok) {
   const t = $('#toast');
-  t.innerHTML = `<span class="t-ic" aria-hidden="true">!</span><span class="t-msg">${esc(msg)}</span><span class="t-more" aria-hidden="true">Ошибка</span>`;
+  t.classList.toggle('ok', !!ok);
+  t.setAttribute('role', ok ? 'status' : 'alert');
+  t.innerHTML = `<span class="t-ic" aria-hidden="true">${ok ? icon(CHECK_PATH) : '!'}</span><span class="t-msg">${esc(msg)}</span><span class="t-more" aria-hidden="true">${ok ? 'Готово' : 'Ошибка'}</span>`;
   t.title = msg;
   t.dataset.msg = msg;
   t.hidden = false;
@@ -1028,7 +1032,7 @@ $('#toast').onclick = () => {
   clearTimeout(toastTimer);
   t.classList.remove('closing');
   t.hidden = true;
-  if (getComputedStyle(t.querySelector('.t-msg')).display === 'none' && !overlayKind) openOverlay('notice', { title: 'Не получилось', text: t.dataset.msg || '' });
+  if (getComputedStyle(t.querySelector('.t-msg')).display === 'none' && !overlayKind) openOverlay('notice', { title: t.classList.contains('ok') ? 'Готово' : 'Не получилось', text: t.dataset.msg || '' });
 };
 
 function colorPicker(current) {
@@ -1108,6 +1112,11 @@ function poolLine(a) {
   const next = b.next ? `, смена ${new Date(b.next * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}` : '';
   return `Пул VPN: ${b.name} (${countryName(b.country)})${next}${b.waiting ? `, ждёт: ${b.waiting}` : ''}`;
 }
+/** «Ответы ИИ» cannot answer (lib.rs ai_problem): the reason stays in their settings until an answer goes again. */
+function paintAiProblem() {
+  const el = $('#s-ai-problem'); if (!el) return;
+  el.textContent = state.ai_problem ? 'ИИ сейчас не отвечает: ' + state.ai_problem : '';
+}
 function paintPool() {
   const box = $('#s-pool-list'); if (!box) return;
   const p = state.pool || { exits: [] };
@@ -1118,6 +1127,7 @@ function paintPool() {
   // drawn again only when it changed: it follows every state push while the settings are open
   if (box._html !== html) { box.innerHTML = html; box._html = html; }
 }
+const UP_PATH = 'M12 8l-6 6 1.4 1.4L12 10.8l4.6 4.6L18 14z', DOWN_PATH = 'M12 16l6-6-1.4-1.4L12 13.2 7.4 8.6 6 10z';
 const SAVE_PATH = 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z';
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 // the stroked plus of the rail's add button, on the hero of a new account before it has a name
@@ -1294,6 +1304,8 @@ const hvDialogHtml = (title, text, ok) => `<div class="hv-dialog" role="alertdia
 $('#overlay').addEventListener('click', (e) => { if (HV_DIALOG_KINDS.has(overlayKind) && !e.target.closest('.hv-dialog')) closeOverlay(); });
 
 async function openOverlay(kind, a) {
+  // the settings save 400 ms after a change: another sheet opened sooner must not lose it
+  if (overlayKind === 'settings' && kind !== 'settings' && saveOnDismiss && $('#s-notif') && (await saveOnDismiss()) !== true) return;
   if ($('#set-nav')) $('#set-nav').hidden = true; // the settings' section list belongs to the settings sheet only
   if ($('#overlay').hidden) {
     const f = document.activeElement;
@@ -1332,6 +1344,8 @@ async function openOverlay(kind, a) {
   $('#overlay').classList.toggle('form-mode', kind !== 'welcome' && !dlg);
   $('#overlay').classList.toggle('dialog-mode', dlg);
   const body = $('#ov-body');
+  $('#overlay').scrollTop = 0; // where the sheet before it was scrolled to says nothing about this one
+  if (setMode) body.innerHTML = ''; // its answers take a moment: the sheet before it must not show meanwhile
   $('#ov-close').hidden = kind === 'welcome' || dlg;
   if (kind === 'welcome') {
     $('#ov-title').textContent = '';
@@ -1583,7 +1597,7 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label" id="set-auto">Автоответы</div>
       <div class="af-card set-card">
-        ${row(CLOCK_PATH, 's-night', nc.enabled, 'Автоответ в нерабочее время', 'Ночью на личное сообщение один раз уходит ваш готовый текст, если вас нет у компьютера. Как в Hivo Max и Hivo WA')}
+        ${row(CLOCK_PATH, 's-night', nc.enabled, 'Автоответ в нерабочее время', 'Ночью на личное сообщение один раз уходит ваш готовый текст, если вас нет у компьютера.')}
         <div class="night-box" id="s-night-box">
           <div class="night-times"><label>С <input type="time" id="s-night-from" value="${esc(nc.from)}"></label><label>до <input type="time" id="s-night-to" value="${esc(nc.to)}"></label>
             <div class="seg" id="s-night-zone" role="radiogroup" aria-label="Часовой пояс">${[['kyiv', 'Киев'], ['moscow', 'Москва']].map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === nc.zone ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1595,7 +1609,7 @@ async function openOverlay(kind, a) {
           <div class="chips" id="s-night-acc">${state.accounts.map((x) => `<button type="button" class="chip${nAccounts.has(x.id) ? ' on' : ''}" data-id="${esc(x.id)}" aria-pressed="${nAccounts.has(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)}</button>`).join('') || '<small>Сначала добавьте аккаунт</small>'}</div>
           <div class="pace-sum" id="s-night-sum"></div>
         </div>
-        ${row(TEXT_PATH, 's-ai', ac.enabled, 'Ответы ИИ', 'ИИ отвечает на личные сообщения по вашей базе знаний, а сложные вопросы передаёт вам. Как в Hivo Max и Hivo WA')}
+        ${row(TEXT_PATH, 's-ai', ac.enabled, 'Ответы ИИ', 'ИИ отвечает на личные сообщения по вашей базе знаний, а сложные вопросы передаёт вам.')}
         <div class="night-box" id="s-ai-box">
           <div class="night-sub">Сервис ИИ</div>
           <select id="s-ai-provider" aria-label="Сервис ИИ">${aProviders.map((x) => `<option value="${esc(x.id)}"${x.id === ac.provider ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
@@ -1605,6 +1619,7 @@ async function openOverlay(kind, a) {
           <div class="night-sub">Модель</div>
           <div class="ai-model"><input type="text" id="s-ai-model" list="s-ai-models" value="${esc(ac.model || '')}" spellcheck="false"><datalist id="s-ai-models"></datalist><button type="button" class="btn small" id="s-ai-check">Проверить ключ</button></div>
           <small class="ai-hint" id="s-ai-res"></small>
+          <small class="ai-hint bad" id="s-ai-problem" role="status"></small>
           <div class="night-sub">Кто отвечает и как</div>
           <textarea id="s-ai-persona" rows="3" maxlength="8000" placeholder="Например: вы — менеджер магазина «Цветы у дома», отвечаете вежливо и коротко">${esc(ac.persona || '')}</textarea>
           <div class="night-sub">База знаний <small>цены, часы работы, адреса, частые вопросы</small></div>
@@ -1620,7 +1635,7 @@ async function openOverlay(kind, a) {
       </div>
       <div class="set-label">Автоповтор</div>
       <div class="af-card set-card">
-        ${row(REPEAT_PATH, 's-rp', rc.enabled, 'Автоповтор', 'Если на сообщение рассылки не ответили, через заданное время оно уходит в чат ещё раз. Один раз на чат. Как в Hivo WA и Hivo Max')}
+        ${row(REPEAT_PATH, 's-rp', rc.enabled, 'Автоповтор', 'Если на сообщение рассылки не ответили, через заданное время оно уходит в чат ещё раз. Один раз на чат.')}
         <div class="night-box" id="s-rp-box">
           <div class="night-sub">Повторить, если не ответили за</div>
           <div class="seg" id="s-rp-after" role="radiogroup" aria-label="Повторить через">${((rv && rv.after) || [12, 24, 36, 48, 72]).map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === rc.after_h ? 'on' : ''}">${v}\u00a0ч</button>`).join('')}<span class="seg-pill"></span></div>
@@ -1747,6 +1762,7 @@ async function openOverlay(kind, a) {
       } catch (e) { res.textContent = typeof e === 'string' ? e : (e && e.message) || String(e); }
     };
     syncAi();
+    paintAiProblem();
     const formAi = () => ({
       ...ac,
       enabled: $('#s-ai').checked,
@@ -1782,7 +1798,7 @@ async function openOverlay(kind, a) {
     });
     let rpSaved = JSON.stringify(formRp());
     let aiKeySaved = '';
-    $('#s-ai-key').addEventListener('input', () => { if (av) av.has_key = av.has_key || !!$('#s-ai-key').value.trim(); syncAi(); });
+    $('#s-ai-key').addEventListener('input', syncAi);
     // the list view has its own search field over the accounts: the search button is not shown there
     const syncFind = () => {
       const list = ($('#s-view .on') || {}).dataset?.v === 'list';
@@ -1902,7 +1918,8 @@ async function openOverlay(kind, a) {
       if (JSON.stringify(aiNow) !== aiSaved || (aiKey && aiKey !== aiKeySaved)) {
         try { await invoke('ai_set', { config: aiNow, key: aiKey && aiKey !== aiKeySaved ? aiKey : null }); } catch (e) { alertErr(e); return false; }
         aiSaved = JSON.stringify(aiNow);
-        if (aiKey) aiKeySaved = aiKey;
+        if (aiKey) { aiKeySaved = aiKey; if (av) av.has_key = true; }
+        paintAiProblem();
       }
       const rpNow = formRp();
       if (JSON.stringify(rpNow) !== rpSaved) {
@@ -1927,10 +1944,16 @@ async function openOverlay(kind, a) {
     const poolSaved = () => paintPool();
     $('#s-pool-list').addEventListener('click', (e) => {
       const b = e.target.closest('[data-pool-rm]'); if (!b) return;
+      // the first click asks, the second one removes (as crm.js confirmClick, for a list drawn again)
+      if (!b.classList.contains('sure')) {
+        b.classList.add('sure'); b.textContent = 'Убрать?';
+        setTimeout(() => { b.classList.remove('sure'); b.textContent = '✕'; }, 3000);
+        return;
+      }
       invoke('pool_remove', { exit: b.dataset.poolRm }).then(poolSaved).catch(alertErr);
     });
-    $('#s-pool-clear').onclick = () => invoke('pool_remove', { exit: null }).then(poolSaved).catch(alertErr);
-    const poolAdded = (r) => toast(`Добавлено выходов: ${r.added}` + (r.same ? `, уже были: ${r.same}` : '') + (r.errors.length ? `. Не подошло: ${r.errors.slice(0, 3).join('; ')}` : ''));
+    confirmClick($('#s-pool-clear'), () => invoke('pool_remove', { exit: null }).then(poolSaved).catch(alertErr));
+    const poolAdded = (r) => { paintPool(); toast(`Добавлено выходов: ${r.added}` + (r.same ? `, уже были: ${r.same}` : '') + (r.errors.length ? `. Не подошло: ${r.errors.slice(0, 3).join('; ')}` : ''), !r.errors.length); };
     $('#s-pool-files').onclick = () => {
       const pick = document.createElement('input');
       pick.type = 'file'; pick.multiple = true; pick.accept = '.conf,.txt,text/plain';
@@ -1961,8 +1984,8 @@ async function openOverlay(kind, a) {
         const [name, hint] = SORT_NAMES[r.id] || [r.id, ''];
         return `<div class="sort-row" role="listitem"><span class="sort-n">${i + 1}</span>
           <label class="sort-sw"><input type="checkbox" data-sort="${i}"${r.on ? ' checked' : ''}${en ? '' : ' disabled'}><span><b>${esc(name)}</b><small>${esc(hint)}</small></span></label>
-          <button type="button" class="sort-mv" data-mv="${i}" data-d="-1" aria-label="Поднять правило «${esc(name)}»"${i && en ? '' : ' disabled'}>▲</button>
-          <button type="button" class="sort-mv" data-mv="${i}" data-d="1" aria-label="Опустить правило «${esc(name)}»"${i < sortRules.length - 1 && en ? '' : ' disabled'}>▼</button></div>`;
+          <button type="button" class="sort-mv" data-mv="${i}" data-d="-1" aria-label="Поднять правило «${esc(name)}»"${i && en ? '' : ' disabled'}>${icon(UP_PATH)}</button>
+          <button type="button" class="sort-mv" data-mv="${i}" data-d="1" aria-label="Опустить правило «${esc(name)}»"${i < sortRules.length - 1 && en ? '' : ' disabled'}>${icon(DOWN_PATH)}</button></div>`;
       }).join('');
     }
     paintSort();
@@ -1983,22 +2006,28 @@ async function openOverlay(kind, a) {
       let nav = $('#set-nav');
       if (!nav) { nav = document.createElement('nav'); nav.id = 'set-nav'; nav.setAttribute('aria-label', 'Разделы настроек'); $('#overlay').append(nav); }
       nav.innerHTML = '';
+      let asked = null, settle = false;
       const labels = [...$('#ov-body').querySelectorAll('.set-label')];
       const items = labels.map((l) => {
         const b = document.createElement('button');
         b.type = 'button'; b.textContent = l.textContent;
-        b.onclick = () => l.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+        // the section asked for stays marked even when the sheet ends before it can come to the top
+        b.onclick = () => { asked = l; settle = true; l.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); spy(); };
         nav.append(b);
         return [l, b];
       });
-      const spy = () => {
+      function spy() {
         if (nav.hidden) return;
         const ov = $('#overlay'); let cur = items[0];
         for (const it of items) if (it[0].getBoundingClientRect().top <= 120) cur = it;
         if (ov.scrollTop + ov.clientHeight >= ov.scrollHeight - 2) cur = items[items.length - 1];
+        if (asked) cur = items.find((it) => it[0] === asked) || cur;
         for (const it of items) it[1].classList.toggle('on', it === cur);
-      };
+      }
       $('#overlay').onscroll = spy;
+      // the cards above may still be opening while it scrolls: once at rest the section is put in its place
+      $('#overlay').onscrollend = () => { if (asked && settle) { settle = false; asked.scrollIntoView({ block: 'start' }); } };
+      $('#overlay').onwheel = $('#overlay').onpointerdown = $('#overlay').onkeydown = (e) => { if (!e.target.closest('#set-nav')) asked = null; };
       nav.hidden = false; spy();
     // a section is one card with its name and icon on top (Hivo WA / Hivo Max settings), not a caption over a card
     $('#ov-title').textContent = 'Настройки';
@@ -2105,7 +2134,7 @@ $('#gear').onclick = () => {
 };
 // a click on the rail while the settings are open (they sit beside it) closes them first, keeping what was changed
 $('#rail').addEventListener('click', (e) => {
-  if (overlayKind === 'settings' && !e.target.closest('#gear, #autoreply, #bcast')) dismissOverlay();
+  if (overlayKind === 'settings' && !e.target.closest('#gear, #autoreply, #bcast, #add')) dismissOverlay();
   else if (overlayKind === 'broadcast' && !e.target.closest('#bcast, #gear, #autoreply, #add')) dismissOverlay();
 }, true);
 $('#bcast').onclick = () => openOverlay('broadcast');
@@ -2335,11 +2364,14 @@ function apply(s) {
     delete s.avatars;
     feedSig = null;
   }
+  const aiWas = state.ai_problem || '';
   state = s;
+  if (state.ai_problem && state.ai_problem !== aiWas && overlayKind !== 'settings') toast('Ответы ИИ не работают: ' + state.ai_problem);
+  paintAiProblem();
   const view = railView();
   if (lastView && view !== lastView && motionOk()) {
     // another rail view: it fades in from the side instead of jumping
-    $('#rail').animate([{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    $('#rail').animate([{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.22,1,.36,1)' });
   }
   if (view !== lastView && $('#acc-q')) { $('#acc-q').value = ''; accFilter = 'all'; syncAccChips(); }
   lastView = view;
@@ -2418,7 +2450,7 @@ function filterTiles() {
     if (lbl._h !== h) { lbl.innerHTML = h; lbl._h = h; }
     if (t.classList.contains('filtered') === ok) {
       t.classList.toggle('filtered', !ok);
-      if (ok && motionOk()) t.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
+      if (ok && motionOk()) t.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
     }
     if (ok) shownN++;
   });
@@ -2540,8 +2572,8 @@ async function openSearch() {
   if (motionOk()) {
     // the window grows out of the search button, the page behind fades
     const w = $('#qs').getBoundingClientRect(), f = findRect();
-    $('#qs').animate([{ opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
-    $('#qs-back').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+    $('#qs').animate([{ opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }, { opacity: 1, transform: 'none' }], { duration: 250, easing: 'cubic-bezier(.22,1,.36,1)' });
+    $('#qs-back').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
   }
   $('#qs-q').focus();
   qsBusy = false;
@@ -2551,8 +2583,8 @@ async function closeSearch(then) {
   qsBusy = true;
   if (motionOk()) {
     const w = $('#qs').getBoundingClientRect(), f = findRect();
-    $('#qs-back').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in', fill: 'forwards' });
-    await $('#qs').animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }], { duration: 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.catch(() => {});
+    $('#qs-back').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+    await $('#qs').animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translate(${f.left - w.left}px, ${f.top - w.top}px) scale(.6)` }], { duration: 150, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.catch(() => {});
   }
   $('#qs-wrap').hidden = true;
   $('#qs').getAnimations().forEach((x) => x.cancel());
@@ -2650,7 +2682,7 @@ listen('update-progress', (e) => {
   const bar = $('.progress span');
   if (!bar) return;
   const { done, total } = e.payload;
-  bar.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : '50%';
+  bar.style.transform = `scaleX(${total ? Math.min(1, done / total).toFixed(3) : 0.5})`;
   if (total && done >= total) $('#f-ok').textContent = 'Устанавливается…';
 });
 // asked once both listen: a chat picture sent before that is in the answer, every one after it comes as an event

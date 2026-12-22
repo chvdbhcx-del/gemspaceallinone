@@ -127,6 +127,15 @@ impl Book {
         self.handoff.insert(key.to_string(), now_ms + HANDOFF_MS);
     }
 
+    /// The reply did not go out: it is given back.
+    pub fn give_back(&mut self, account: &str, day: &str) {
+        if self.day == day {
+            if let Some(n) = self.sent.get_mut(account) {
+                *n = n.saturating_sub(1);
+            }
+        }
+    }
+
     /// Takes one reply of the account's daily limit; false when it is used up.
     pub fn take(&mut self, account: &str, day: &str, limit: u32) -> bool {
         if self.day != day {

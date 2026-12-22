@@ -12,6 +12,8 @@ data class NightConfig(
     var to: String = "09:00",
     var awayMin: Int = 10,
     var text: String = NIGHT_TEXT,
+    /** accounts it is switched off for; a new account takes part at once */
+    val off: MutableSet<String> = mutableSetOf(),
 )
 
 const val NIGHT_TEXT = "Здравствуйте! Спасибо за сообщение. Сейчас нерабочее время — менеджер ответит вам после {до}."
@@ -42,11 +44,18 @@ fun nightKey(from: Int, to: Int, localMin: Long): Long? {
 
 /** The night's key if the ready text goes to this chat now; [done] = chat key → the night it was answered. */
 fun nightDecide(c: NightConfig, kind: String, chatKey: String, away: Boolean, localMin: Long, done: Map<String, Long>): Long? {
-    if (!c.enabled || kind != "p2p" || !away) return null
+    if (!c.enabled || kind != "p2p" || !away || chatKey.substringBefore('|') in c.off) return null
     val from = parseHm(c.from) ?: return null
     val to = parseHm(c.to) ?: return null
     val night = nightKey(from, to, localMin) ?: return null
     return if (done[chatKey] == night) null else night
+}
+
+/** This chat already has tonight's text: nothing else answers it till the morning. */
+fun nightAnswered(c: NightConfig, kind: String, chatKey: String, localMin: Long, done: Map<String, Long>): Boolean {
+    if (!c.enabled || kind != "p2p" || chatKey.substringBefore('|') in c.off) return false
+    val night = nightKey(parseHm(c.from) ?: return false, parseHm(c.to) ?: return false, localMin) ?: return false
+    return done[chatKey] == night
 }
 
 fun nightText(c: NightConfig): String = c.text.ifBlank { NIGHT_TEXT }.replace("{с}", c.from).replace("{до}", c.to)

@@ -186,6 +186,12 @@ pub(crate) struct Live {
     /// when someone last worked in Hivo Space (window in front, keyboard or mouse used), for «Автоответ в
     /// нерабочее время»; None until the first check after the start
     present: Option<std::time::Instant>,
+    /// «Автоповтор»: an account gets no repeat before this time (a pause after each one, a longer one after one
+    /// that could not go)
+    repeat_hold: HashMap<String, std::time::Instant>,
+    /// what stopped «Ответы ИИ» last (a wrong key, a limit of the AI service), "" while it works: the settings
+    /// and the rail show it
+    ai_problem: String,
     /// what «Ответы ИИ» has seen of each chat in this run
     ai_hist: aireply::History,
     /// when each awake account's page was created or last started loading, and its last sign of life from
@@ -409,6 +415,8 @@ struct StateView {
     sent_today: BTreeMap<String, u32>,
     /// «Пул VPN»: the exits (never a key or a password) and how they change
     pool: pool::View,
+    /// what stopped «Ответы ИИ», "" while they work or are off
+    ai_problem: String,
     update: Option<update::UpdateView>,
     version: String,
     /// every chat picture by key: only in get_state's answer (a rail that just loaded has none)
@@ -464,6 +472,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         templates: store.templates.clone(),
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
         pool: store.pool.view(),
+        ai_problem: if store.ai.enabled { live.ai_problem.clone() } else { String::new() },
         update: live.update.clone(),
         version: app.package_info().version.to_string(),
         avatars: None,
@@ -1048,7 +1057,7 @@ fn patrol(app: &AppHandle) {
     let visit_max = std::time::Duration::from_secs(plan.visit_secs);
     let visit_min = PATROL_MIN.min(visit_max);
     let now = std::time::Instant::now();
-    if !net_up() {
+    if !net_up(app) {
         patrol_offline(app, now, visit_max);
         return;
     }
@@ -1210,9 +1219,39 @@ const NET_PROBES: [([u8; 4], u16); 3] = [([1, 1, 1, 1], 443), ([8, 8, 8, 8], 443
 /// The answer is kept this long; asked every 5 seconds by the patrol and the watchdog.
 const NET_CACHE: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Whether the computer has a network: any of NET_PROBES answers. Without one the patrol and the watchdog wait
+/// The proxies the accounts go through (at most four): where only they get out, NET_PROBES never answer. The
+/// second value: some account goes through WireGuard, which cannot be asked this way.
+fn net_exits(app: &AppHandle) -> (Vec<(String, u16)>, bool) {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    let mut proxies: Vec<(String, u16)> = Vec::new();
+    let mut tunnel = false;
+    for a in &store.accounts {
+        tunnel |= a.pool;
+        let Some(p) = a.proxy.as_deref().filter(|p| !p.trim().is_empty()) else { continue };
+        match store::parse_proxy(p) {
+            Ok(url) => {
+                if let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) {
+                    let at = (host.trim_matches(['[', ']']).to_string(), port);
+                    if proxies.len() < 4 && !proxies.contains(&at) {
+                        proxies.push(at);
+                    }
+                }
+            }
+            Err(_) => tunnel = true,
+        }
+    }
+    (proxies, tunnel)
+}
+
+/// Whether the system has a way out to the internet (its routing table is asked, nothing is sent).
+fn has_route() -> bool {
+    std::net::UdpSocket::bind(("0.0.0.0", 0)).is_ok_and(|s| s.connect(("8.8.8.8", 443)).is_ok())
+}
+
+/// Whether the computer has a network: any of NET_PROBES or of the accounts' proxies answers. Without one the patrol and the watchdog wait
 /// (an empty chat list or a page that does not load then says nothing about the account). Not on the main thread.
-fn net_up() -> bool {
+fn net_up(app: &AppHandle) -> bool {
     static LAST: std::sync::OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = std::sync::OnceLock::new();
     let last = LAST.get_or_init(Default::default);
     if let Some((t, up)) = *last.lock().unwrap() {
@@ -1220,10 +1259,37 @@ fn net_up() -> bool {
             return up;
         }
     }
-    let up = NET_PROBES.iter().any(|(ip, port)| {
-        let addr = std::net::SocketAddr::from((*ip, *port));
-        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1500)).is_ok()
-    });
+    let (proxies, tunnel) = net_exits(app);
+    // all asked at once: without a network the answer takes one timeout, not one after another
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut asked = 0;
+    let mut ask = |target: Box<dyn FnOnce() -> Option<std::net::SocketAddr> + Send>| {
+        let tx = tx.clone();
+        asked += 1;
+        std::thread::spawn(move || {
+            let ok = target().is_some_and(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(1500)).is_ok());
+            let _ = tx.send(ok);
+        });
+    };
+    for (ip, port) in NET_PROBES {
+        ask(Box::new(move || Some(std::net::SocketAddr::from((ip, port)))));
+    }
+    for (host, port) in proxies {
+        ask(Box::new(move || std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port)).ok()?.next()));
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut up = false;
+    for _ in 0..asked {
+        match rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(true) => {
+                up = true;
+                break;
+            }
+            Ok(false) => {}
+            Err(_) => break,
+        }
+    }
+    let up = up || (tunnel && has_route());
     *last.lock().unwrap() = Some((std::time::Instant::now(), up));
     up
 }
@@ -1273,7 +1339,7 @@ fn watchdog(app: &AppHandle) {
         live.page_start.retain(|id, _| awake.iter().any(|(a, _)| a == id));
         live.alive.retain(|id, _| awake.iter().any(|(a, _)| a == id));
     }
-    if awake.is_empty() || !net_up() {
+    if awake.is_empty() || !net_up(app) {
         return;
     }
     for (id, wv) in awake {
@@ -2491,10 +2557,11 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
         }
         let meta = std::mem::take(&mut store.meta);
         store.meta = meta.apply(&id, &edit);
-        // added or changed by id, never deleted (see crm::MetaEdit)
+        // added or changed by id, deleted only when named (see crm::MetaEdit)
         if let Some(templates) = edit.templates {
             store.templates = crm::merge_templates(&store.templates, templates);
         }
+        store.templates.retain(|t| !edit.del_templates.contains(&t.id));
     }
     save(&app);
     publish(&app);
@@ -3041,7 +3108,7 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
         if let Err(e) = send_text(app.clone(), account.clone(), chat.clone(), text, false).await {
             // it did not go out (busy, limit, no such chat): the next message of this night may try again; a
             // message that may still have gone out stays answered
-            if !e.starts_with("TIMEOUT") && !e.starts_with("GONE") && e != "Страница не ответила" {
+            if !may_have_gone(&e) {
                 let key = night::chat_key(&account, &chat);
                 let st = app.state::<AppState>();
                 let mut store = st.store.lock().unwrap();
@@ -3101,11 +3168,14 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 // what failed, never the key or the chat's text
-                diag(&app, &account, &format!("ИИ: {}", ai::explain(e)));
+                let why = ai::explain(e);
+                diag(&app, &account, &format!("ИИ: {why}"));
+                ai_problem(&app, why);
                 return;
             }
             Err(_) => return,
         };
+        ai_problem(&app, String::new());
         let (text, handoff) = if reply.handoff || reply.reply.trim().is_empty() {
             (config.handoff_text.clone(), true)
         } else {
@@ -3126,10 +3196,37 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
             }
         }
         save(&app);
-        if send_text(app.clone(), account.clone(), chat.clone(), text.clone(), false).await.is_ok() {
-            app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text);
+        match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), false).await {
+            Ok(_) => app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text),
+            Err(e) => {
+                diag(&app, &account, &format!("ИИ, ответ не ушёл: {}", e.chars().take(120).collect::<String>()));
+                if !may_have_gone(&e) {
+                    let st = app.state::<AppState>();
+                    let mut store = st.store.lock().unwrap();
+                    store.ai_book.give_back(&account, &chrono_day());
+                    if handoff {
+                        // the client was not told a person will answer: the chat is not handed over
+                        store.ai_book.handoff.remove(&key);
+                    }
+                    drop(store);
+                    save(&app);
+                }
+            }
         }
     });
+}
+
+/// Keeps what stopped the AI ("" = it works) and tells the rail when that changes.
+fn ai_problem(app: &AppHandle, why: String) {
+    {
+        let st = app.state::<AppState>();
+        let mut live = st.live.lock().unwrap();
+        if live.ai_problem == why {
+            return;
+        }
+        live.ai_problem = why;
+    }
+    publish(app);
 }
 
 #[derive(Serialize)]
@@ -3243,6 +3340,24 @@ fn repeat_seen(app: &AppHandle, account: &str) {
     }
 }
 
+/// Whether a message send_text refused may still have gone out (then it is never tried again).
+fn may_have_gone(e: &str) -> bool {
+    e.starts_with("TIMEOUT") || e.starts_with("GONE") || e == "Страница не ответила"
+}
+
+/// Whether trying the same message later can help: a limit, a busy account or a page not loaded, but not a chat
+/// that cannot be written to or whose name two chats have.
+fn worth_retry(e: &str) -> bool {
+    !may_have_gone(e) && !e.starts_with("E_DUP") && !e.starts_with("Нельзя писать") && !e.starts_with("Чат не найден")
+}
+
+/// The pause between two repeats of one account, in seconds: 40 to 100, as a person would take.
+fn repeat_pause_s() -> u64 {
+    40 + feed::now_ms() / 7 % 61
+}
+/// The pause after a repeat that could not go.
+const REPEAT_RETRY_S: u64 = 10 * 60;
+
 /// Every 15 seconds: one due repeat goes, in the background, if the chat list still shows our message last.
 fn repeat_due(app: &AppHandle) {
     let pick = {
@@ -3261,23 +3376,44 @@ fn repeat_due(app: &AppHandle) {
             if live.waiters.values().any(|(a, _)| a == &t.account) {
                 continue; // the account sends something else now
             }
+            if live.repeat_hold.get(&t.account).is_some_and(|until| *until > std::time::Instant::now()) {
+                continue;
+            }
+            // within the account's own limits: over them the chat waits, it is not given up
+            let day = chrono_day();
+            let sent = if store.sent_day == day { store.sent.get(&t.account).copied().unwrap_or(0) } else { 0 };
+            let now = feed::now_ms() as i64;
+            let hour = store.sent_at.get(&t.account).map_or(0, |v| v.iter().filter(|at| now - **at < 3_600_000).count());
+            if sent >= store.settings.bc_limit || hour >= store::BC_HOUR_MAX {
+                continue;
+            }
             if !store.repeat_book.take(&t.account, &chrono_day(), c.daily_limit) {
                 continue;
             }
-            store.repeat_book.waiting.remove(&k);
-            store.repeat_book.done.insert(k);
-            pick = Some((t.account.clone(), t.chat.clone(), c.text_for(&t.text)));
+            store.repeat_book.start(&k);
+            let text = c.text_for(&t.text);
+            pick = Some((t, text));
             break;
         }
         pick
     };
-    let Some((account, chat, text)) = pick else { return };
+    let Some((track, text)) = pick else { return };
     save(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = send_text(app.clone(), account.clone(), chat, text, false).await {
+        let account = track.account.clone();
+        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text, false).await;
+        let mut pause = repeat_pause_s();
+        if let Err(e) = sent {
             diag(&app, &account, &format!("авто-повтор: {}", e.chars().take(120).collect::<String>()));
+            if worth_retry(&e) {
+                pause = REPEAT_RETRY_S;
+                app.state::<AppState>().store.lock().unwrap().repeat_book.put_back(track, &chrono_day());
+                save(&app);
+            }
         }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(pause);
+        app.state::<AppState>().live.lock().unwrap().repeat_hold.insert(account, until);
     });
 }
 
@@ -3321,7 +3457,7 @@ async fn repeat_set(app: AppHandle, config: repeat::Config) {
 #[tauri::command]
 async fn acc_chats(app: AppHandle, webview: Webview, chats: Vec<ChatRow>, personal: Option<u32>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
-    let mut rows: Vec<ChatRow> = chats.into_iter().take(40).map(ChatRow::clean).collect();
+    let mut rows: Vec<ChatRow> = chats.into_iter().take(80).map(ChatRow::clean).collect();
     let pictures = take_avatars(&mut rows);
     let mut moved_ok = false;
     let mut left_ok = false;

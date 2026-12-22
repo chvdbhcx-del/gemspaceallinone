@@ -217,6 +217,7 @@ class Store(context: Context?) {
             night.to = n.optString("to", "09:00").takeIf { parseHm(it) != null } ?: "09:00"
             night.awayMin = n.optInt("awayMin", 10).takeIf { it in NIGHT_AWAY } ?: 10
             night.text = n.optString("text", NIGHT_TEXT).take(1000)
+            readOff(n, night.off)
         }
         o.optJSONObject("nightDone")?.let { m -> m.keys().forEach { k -> nightDone[k] = m.optLong(k) } }
         o.optJSONObject("ai")?.let { a ->
@@ -228,6 +229,7 @@ class Store(context: Context?) {
             ai.knowledge = a.optString("knowledge").take(20000)
             ai.handoffText = a.optString("handoffText", Ai.HANDOFF_TEXT).take(1000)
             ai.awayMin = a.optInt("awayMin", 0).takeIf { it in AI_AWAY } ?: 0
+            readOff(a, ai.off)
         }
         aiKey = o.optString("aiKey")
         o.optJSONObject("aiHandoff")?.let { m -> m.keys().forEach { k -> aiHandoff[k] = m.optLong(k) } }
@@ -239,6 +241,7 @@ class Store(context: Context?) {
             repeat.night = r.optBoolean("night", true)
             repeat.dailyLimit = r.optInt("dailyLimit", 30).coerceIn(1, 150)
             repeat.enabledAt = r.optLong("enabledAt")
+            readOff(r, repeat.off)
         }
         o.optJSONObject("repeatBook")?.let { runCatching { repeatBook.load(it) } }
         broadcast = o.optString("broadcast").take(2_000_000)
@@ -282,6 +285,11 @@ class Store(context: Context?) {
         return ok
     }
 
+    /** The accounts one of «Автоответы» is switched off for. */
+    private fun readOff(o: JSONObject, into: MutableSet<String>) {
+        o.optJSONArray("off")?.let { a -> for (i in 0 until a.length()) into += a.optString(i) }
+    }
+
     fun save() {
         val arr = JSONArray()
         accounts.forEach {
@@ -320,16 +328,16 @@ class Store(context: Context?) {
         sentAt.forEach { (k, v) -> v.filter { now - it < 3_600_000L }.takeIf { it.isNotEmpty() }?.let { at.put(k, JSONArray(it)) } }
         o.put("sentAt", at)
         o.put("night", JSONObject().put("enabled", night.enabled).put("from", night.from).put("to", night.to)
-            .put("awayMin", night.awayMin).put("text", night.text))
+            .put("awayMin", night.awayMin).put("text", night.text).put("off", JSONArray(night.off)))
         o.put("nightDone", JSONObject(nightDone as Map<*, *>))
         o.put("ai", JSONObject().put("enabled", ai.enabled).put("provider", ai.provider).put("baseUrl", ai.baseUrl)
             .put("model", ai.model).put("persona", ai.persona).put("knowledge", ai.knowledge)
-            .put("handoffText", ai.handoffText).put("awayMin", ai.awayMin))
+            .put("handoffText", ai.handoffText).put("awayMin", ai.awayMin).put("off", JSONArray(ai.off)))
         o.put("aiKey", aiKey)
         aiHandoff.entries.removeAll { now - it.value > AI_HANDOFF_MS }
         o.put("aiHandoff", JSONObject(aiHandoff as Map<*, *>))
         o.put("repeat", JSONObject().put("enabled", repeat.enabled).put("afterH", repeat.afterH).put("what", repeat.what)
-            .put("text", repeat.text).put("night", repeat.night).put("dailyLimit", repeat.dailyLimit).put("enabledAt", repeat.enabledAt))
+            .put("text", repeat.text).put("night", repeat.night).put("dailyLimit", repeat.dailyLimit).put("enabledAt", repeat.enabledAt).put("off", JSONArray(repeat.off)))
         o.put("repeatBook", repeatBook.toJson())
         if (broadcast.isNotEmpty()) o.put("broadcast", broadcast)
         meta.write(o)

@@ -19,6 +19,8 @@ pub const LATE_MS: u64 = 3 * 24 * 3600 * 1000;
 pub const NIGHT_FROM: u32 = 21 * 60;
 pub const NIGHT_TO: u32 = 9 * 60;
 const TRACK_MAX: usize = 2000;
+/// chats kept as done with, as many as on Android
+const DONE_MAX: usize = 2000;
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
@@ -89,8 +91,8 @@ pub struct Track {
 #[serde(default)]
 pub struct Book {
     pub waiting: BTreeMap<String, Track>,
-    /// chats that had their repeat or an answer: never again
-    pub done: BTreeSet<String>,
+    /// chats that had their repeat or an answer, oldest first, at most DONE_MAX: never again
+    pub done: Vec<String>,
     pub day: String,
     pub sent: BTreeMap<String, u32>,
 }
@@ -123,11 +125,20 @@ impl Book {
         self.waiting.insert(k, Track { account: account.into(), chat: chat.into(), text: text.into(), at: now_ms });
     }
 
+    fn finish(&mut self, k: String) {
+        if self.done.contains(&k) {
+            return;
+        }
+        self.done.push(k);
+        let extra = self.done.len().saturating_sub(DONE_MAX);
+        self.done.drain(..extra);
+    }
+
     /// The client wrote, or we did by other means: no repeat here.
     pub fn answered(&mut self, account: &str, chat: &str) {
         let k = key(account, chat);
         if self.waiting.remove(&k).is_some() {
-            self.done.insert(k);
+            self.finish(k);
         }
     }
 
@@ -146,7 +157,7 @@ impl Book {
         let late: Vec<String> = self.waiting.iter().filter(|(_, t)| now_ms > t.at + after + LATE_MS).map(|(k, _)| k.clone()).collect();
         for k in late {
             self.waiting.remove(&k);
-            self.done.insert(k);
+            self.finish(k);
         }
         let mut due: Vec<(String, Track)> = self
             .waiting
@@ -156,6 +167,27 @@ impl Book {
             .collect();
         due.sort_by_key(|(_, t)| t.at);
         due
+    }
+
+    /// A due chat is on its way: it waits no more, and one repeat of the day is used.
+    pub fn start(&mut self, k: &str) {
+        self.waiting.remove(k);
+        self.finish(k.to_string());
+    }
+
+    /// The repeat did not go out (a limit, the account busy or not loaded): the chat waits again.
+    pub fn put_back(&mut self, t: Track, day: &str) {
+        let k = key(&t.account, &t.chat);
+        let Some(i) = self.done.iter().position(|x| *x == k) else {
+            return; // its account was removed meanwhile
+        };
+        self.done.remove(i);
+        if self.day == day {
+            if let Some(n) = self.sent.get_mut(&t.account) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        self.waiting.insert(k, t);
     }
 
     /// Takes one repeat of the account's daily limit; false when it is used up.
@@ -200,6 +232,34 @@ mod tests {
         assert!(b.due(&c, 1000 + 25 * H, 12 * 60).is_empty());
         b.sent_by_us(&c, "a", "Ирина", "Снова", 1000 + 26 * H);
         assert!(b.waiting.is_empty(), "a chat gets one repeat at most");
+    }
+
+    #[test]
+    fn a_repeat_that_did_not_go_waits_again() {
+        let c = on();
+        let mut b = Book::default();
+        b.sent_by_us(&c, "a", "Ирина", "Привет", 1000);
+        let (k, t) = b.due(&c, 1000 + 24 * H, 12 * 60).remove(0);
+        assert!(b.take("a", "d1", 1));
+        b.start(&k);
+        assert!(b.due(&c, 1000 + 24 * H, 12 * 60).is_empty());
+        b.put_back(t.clone(), "d1");
+        assert_eq!(b.due(&c, 1000 + 24 * H, 12 * 60).len(), 1);
+        assert!(b.take("a", "d1", 1), "the unused repeat is given back");
+        b.start(&k);
+        b.forget_account("a");
+        b.put_back(t, "d1");
+        assert!(b.waiting.is_empty(), "a removed account gets nothing back");
+    }
+
+    #[test]
+    fn done_is_bounded() {
+        let mut b = Book::default();
+        for i in 0..DONE_MAX + 5 {
+            b.start(&key("a", &i.to_string()));
+        }
+        assert_eq!(b.done.len(), DONE_MAX);
+        assert_eq!(b.done[0], "a|5", "the oldest ones go");
     }
 
     #[test]

@@ -81,7 +81,7 @@ object Notifier {
 
     /** A reminder the user set on a chat: always shown (they asked for it); a tap opens that chat.
      *  [note] is empty when the settings hide message text. */
-    fun reminder(ctx: Context, account: Account, chat: String, note: String) {
+    fun reminder(ctx: Context, account: Account, chat: String, note: String, title: String = "Напоминание") {
         val key = "${account.id}|$chat"
         val code = REMINDER_BASE + (key.hashCode() and 0xFFFFF)
         val i = Intent(ctx, MainActivity::class.java)
@@ -90,7 +90,7 @@ object Notifier {
         val n = NotificationCompat.Builder(ctx, CH_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat)
             .setColor(account.color)
-            .setContentTitle("Напоминание · ${account.name}")
+            .setContentTitle("$title · ${account.name}")
             .setContentText(if (note.isEmpty()) chat else "$chat · $note")
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (note.isEmpty()) chat else "$chat\n$note"))
             .setAutoCancel(true)
@@ -98,7 +98,7 @@ object Notifier {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(hidden(ctx, CH_REMINDERS, "Напоминание"))
+            .setPublicVersion(hidden(ctx, CH_REMINDERS, title))
             .build()
         try {
             NotificationManagerCompat.from(ctx).notify(code, n)

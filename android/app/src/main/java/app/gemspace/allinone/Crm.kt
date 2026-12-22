@@ -104,9 +104,9 @@ class ChatMeta {
 
     /**
      * A change made in the page of [account] (shared/crm.js, bridge "meta"): the note, status or reminder of
-     * one of its chats ("" or 0 removes it), or the statuses or templates. Statuses and templates from a page
-     * are only added or renamed by id, never deleted: a page with an old list must not wipe the user's
-     * (deleting is for Hivo Space's own dialogs). The same as crm::MetaEdit on Windows.
+     * one of its chats ("" or 0 removes it), or the statuses or templates. A list from a page only adds or
+     * renames by id: a page with an old list must not wipe the user's. What the user deleted in the page's
+     * dialog comes by id in "del_statuses" and "del_templates". The same as crm::MetaEdit on Windows.
      */
     fun apply(account: String, e: JSONObject) {
         val chat = e.optString("chat").trim()
@@ -134,6 +134,9 @@ class ChatMeta {
                 } else templates += Template(j.optString("id"), j.optString("title"), j.optString("text"))
             }
         }
+        fun ids(k: String) = e.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }.orEmpty()
+        ids("del_statuses").let { gone -> statuses.removeAll { it.id in gone } }
+        ids("del_templates").let { gone -> templates.removeAll { it.id in gone } }
         clean()
     }
 
