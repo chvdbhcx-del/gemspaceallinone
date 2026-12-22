@@ -64,10 +64,14 @@ const REMIND_QUICK = [
 
 // the status pill and the note / reminder marks of a row in "Все чаты"
 // the row's status and the first words of its note, so the note is read without opening it
-function metaHtml(key) {
-  const s = statusOf(key); const n = noteOf(key);
-  return (s ? `<span class="st" style="--c:${esc(s.color)}"><i></i>${esc(s.name)}</span>` : '')
-    + (n ? `<span class="gs-note" title="${esc(n)}">${icon(NOTE_PATH)}<span>${esc(String(n).split('\n')[0].slice(0, 80))}</span></span>` : '');
+function statusHtml(key) {
+  const s = statusOf(key);
+  return s ? `<span class="st" style="--c:${esc(s.color)}"><i></i><span>${esc(s.name)}</span></span>` : '';
+}
+// the note's first line, on a line of its own under the message
+function noteLine(key) {
+  const n = noteOf(key);
+  return n ? `<span class="gs-note" title="${esc(n)}">${icon(NOTE_PATH)}<span>${esc(String(n).split('\n')[0].slice(0, 120))}</span></span>` : '';
 }
 // the reminder with the time it was set for: «17:00» today, «завтра 09:00», «23 дек. 09:00»
 function remindShort(at) {

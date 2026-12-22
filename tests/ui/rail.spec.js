@@ -215,10 +215,10 @@ async function main() {
     await p.waitForSelector('#panel', { state: 'hidden' });
   });
 
-  await step('«Входящие» opens the column on «Лента», «Все чаты» switches it back; «Автоответы» opens that settings section', async () => {
+  await step('«Входящие» opens the column on «Входящие», «Все чаты» switches it back; «Автоответы» opens that settings section', async () => {
     await p.click('#inbox');
     await p.waitForSelector('#panel:not([hidden])');
-    assert.ok(await p.$eval('#p-tabs [data-t="new"]', (b) => b.classList.contains('on')), '«Лента» is not the open tab');
+    assert.ok(await p.$eval('#p-tabs [data-t="new"]', (b) => b.classList.contains('on')), '«Входящие» is not the open tab');
     assert.ok(await p.$eval('#inbox', (b) => b.classList.contains('active')), '#inbox is not active');
     await p.click('#feed');
     await p.waitForFunction(() => document.querySelector('#p-tabs [data-t="all"]').classList.contains('on') && document.querySelector('#feed').classList.contains('active') && !document.querySelector('#inbox').classList.contains('active'));
