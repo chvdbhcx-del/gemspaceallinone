@@ -64,6 +64,8 @@ fn main() {
         "ai_models",
         "repeat_get",
         "repeat_set",
+        "auto_log",
+        "auto_act",
         "lock_open",
         "lock_now",
         "lock_set",

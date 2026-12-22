@@ -151,6 +151,13 @@ impl Book {
     }
 }
 
+impl Config {
+    /// The AI is set up to answer in this account.
+    pub fn covers(&self, account: &str, has_key: bool) -> bool {
+        self.enabled && (has_key || self.provider.keyless()) && self.accounts.contains(account)
+    }
+}
+
 /// Why a message gets no AI answer; None = it does.
 pub fn skip(c: &Config, has_key: bool, account: &str, kind: &str, away: bool, quiet: bool) -> Option<&'static str> {
     if !c.enabled {

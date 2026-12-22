@@ -35,7 +35,7 @@ object Backup {
         val settings = JSONObject().put("notifications", s.notifications).put("notifyPreview", s.notifyPreview).put("keepAlive", s.keepAlive)
             .put("sleepEnabled", s.sleepEnabled).put("maxAwake", s.maxAwake).put("uiScale", s.uiScale)
             .put("patrol", s.patrol).put("patrolPace", s.patrolPace).put("patrolEvery", s.patrolEvery).put("patrolSlots", s.patrolSlots).put("patrolVisit", s.patrolVisit)
-            .put("showInbox", s.showInbox).put("showBcast", s.showBcast).put("showAuto", s.showAuto)
+            .put("showInbox", s.showInbox).put("showBcast", s.showBcast).put("showAuto", s.showAuto).put("showRepeat", s.showRepeat)
             .put("quiet", s.quiet).put("quiet_from", s.quietFrom).put("quiet_to", s.quietTo)
             .put("chat_sort", s.chatSort.json())
             .put("bcLimit", s.bcLimit).put("bcPauseMin", s.bcPauseMin).put("bcPauseMax", s.bcPauseMax)
@@ -51,10 +51,10 @@ object Backup {
     private fun writeAuto(o: JSONObject, x: BackupAuto, ids: List<String>) {
         fun on(off: Set<String>) = JSONArray(ids.filter { it !in off })
         o.put("night", JSONObject().put("enabled", x.night.enabled).put("from", x.night.from).put("to", x.night.to)
-            .put("away_min", x.night.awayMin).put("text", x.night.text).put("accounts", on(x.night.off)))
+            .put("away_min", x.night.awayMin).put("text", x.night.text).put("texts", JSONObject(x.night.texts as Map<*, *>)).put("accounts", on(x.night.off)))
         o.put("ai", JSONObject().put("enabled", x.ai.enabled).put("provider", x.ai.provider).put("base_url", x.ai.baseUrl)
             .put("model", x.ai.model).put("persona", x.ai.persona).put("knowledge", x.ai.knowledge)
-            .put("handoff_text", x.ai.handoffText).put("away_min", x.ai.awayMin).put("accounts", on(x.ai.off)))
+            .put("handoff_text", x.ai.handoffText).put("away_min", x.ai.awayMin).put("pause_s", x.ai.pauseS).put("daily_limit", x.ai.dailyLimit).put("accounts", on(x.ai.off)))
         o.put("repeat", JSONObject().put("enabled", x.repeat.enabled).put("after_h", x.repeat.afterH).put("what", x.repeat.what)
             .put("text", x.repeat.text).put("night", x.repeat.night).put("daily_limit", x.repeat.dailyLimit).put("accounts", on(x.repeat.off)))
     }
@@ -74,6 +74,7 @@ object Backup {
             j.optString("to").takeIf { parseHm(it) != null }?.let { n.to = it }
             j.optInt("away_min", -1).takeIf { it in NIGHT_AWAY }?.let { n.awayMin = it }
             n.text = j.optString("text").take(1000).ifBlank { n.text }
+            j.optJSONObject("texts")?.let { m -> for (id in fileIds) m.optString(id).take(1000).takeIf { it.isNotBlank() }?.let { n.texts[renamed[id] ?: id] = it } }
             off(j, n.off)
         }
         o.optJSONObject("ai")?.let { j ->
@@ -84,6 +85,8 @@ object Backup {
             a.knowledge = j.optString("knowledge", a.knowledge).take(20000)
             a.handoffText = j.optString("handoff_text").take(1000).ifBlank { a.handoffText }
             j.optInt("away_min", -1).takeIf { it in AI_AWAY }?.let { a.awayMin = it }
+            j.optInt("pause_s", -1).takeIf { it in AI_PAUSES }?.let { a.pauseS = it }
+            a.dailyLimit = j.optInt("daily_limit", a.dailyLimit).coerceIn(1, 1000)
             off(j, a.off)
         }
         o.optJSONObject("repeat")?.let { j ->
@@ -166,6 +169,7 @@ object Backup {
             s.showInbox = j.optBoolean("showInbox", s.showInbox)
             s.showBcast = j.optBoolean("showBcast", s.showBcast)
             s.showAuto = j.optBoolean("showAuto", s.showAuto)
+            s.showRepeat = j.optBoolean("showRepeat", s.showRepeat)
             s.bcLimit = j.optInt("bcLimit", s.bcLimit)
             s.bcPauseMin = j.optInt("bcPauseMin", s.bcPauseMin)
             s.bcPauseMax = j.optInt("bcPauseMax", s.bcPauseMax)

@@ -17,15 +17,22 @@ data class AiConfig(
     var handoffText: String = Ai.HANDOFF_TEXT,
     /** answer only when Hivo Space has not been on screen this long, minutes (0 = always) */
     var awayMin: Int = 0,
+    /** the person may write in several messages: the bot waits this long after the last one, seconds */
+    var pauseS: Int = 5,
+    /** answers a day per account */
+    var dailyLimit: Int = 100,
     /** accounts it is switched off for; a new account takes part at once */
     val off: MutableSet<String> = mutableSetOf(),
 )
 
-val AI_AWAY = listOf(0, 5, 10, 30, 60)
+val AI_AWAY = listOf(0, 2, 5, 10, 30, 60)
+val AI_PAUSES = listOf(2, 5, 10, 20, 30)
 const val AI_HANDOFF_MS = 12L * 3600 * 1000
-/** the person may write in several messages: the bot waits this long after the last one */
-const val AI_PAUSE_MS = 6_000L
 const val AI_HISTORY = 20
+
+/** The AI answers in this account: the ready text of «Обычные» keeps out of it. */
+fun aiCovers(c: AiConfig, account: String, hasKey: Boolean) =
+    c.enabled && account !in c.off && c.model.isNotBlank() && (hasKey || Ai.Provider.of(c.provider)?.keyless == true)
 
 /** Why the bot keeps quiet about a message, or null when it answers. */
 fun aiSkip(c: AiConfig, kind: String, away: Boolean, hasKey: Boolean, handoffAt: Long?, now: Long): String? = when {

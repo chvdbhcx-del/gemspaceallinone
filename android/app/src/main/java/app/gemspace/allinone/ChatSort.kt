@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** One rule of «Сортировка чатов»: its id, the name and the hint in the settings. */
 enum class SortRule(val id: String, val title: String, val hint: String) {
     UNREAD("unread", "Непрочитанные — выше", "Чаты с новыми сообщениями поднимаются наверх"),
-    STATUS("status", "По статусу", "В порядке ваших статусов («Открыт», «Ждёт клиента»…), затем чаты без статуса"),
+    STATUS("status", "По статусу", "В порядке ваших статусов («Срочно», «Открыт», «В работе»…), затем чаты без статуса"),
     LABELS("labels", "С метками — выше", "Чаты, у которых есть хотя бы одна метка"),
     DONE("done", "«Готово» — в конец", "Закрытые диалоги уходят вниз списка"),
 }

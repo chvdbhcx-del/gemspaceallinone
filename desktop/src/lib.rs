@@ -6,6 +6,7 @@ mod bcfiles;
 mod crm;
 mod feed;
 mod groups;
+mod journal;
 mod lock;
 mod night;
 mod ai;
@@ -37,6 +38,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use feed::{Feed, FeedItem};
+use journal::What;
 use std::collections::BTreeMap;
 
 use store::{Account, ChatMeta, Label, Settings, Store, Template};
@@ -2072,6 +2074,8 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         store.sent.remove(&id);
         store.sent_at.remove(&id);
         store.repeat_book.forget_account(&id);
+        store.journal.forget_account(&id);
+        store.ai_book.handoff.retain(|k, _| !k.starts_with(&prefix));
         // its exit of «Пул VPN» is free again for the other accounts
         store.pool.leave(&id);
         let mut live = st.live.lock().unwrap();
@@ -3175,7 +3179,11 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
         let mut store = st.store.lock().unwrap();
         let before = store.repeat_book.waiting.len();
         store.repeat_book.answered(&id, &title);
-        store.repeat_book.waiting.len() != before
+        let answered = store.repeat_book.waiting.len() != before;
+        if answered {
+            store.journal.add(feed::now_ms(), What::RepeatOff, &id, &title, "Клиент ответил");
+        }
+        answered
     };
     if answered {
         save(&app);
@@ -3246,8 +3254,13 @@ fn away(app: &AppHandle, away_min: u32) -> bool {
 /// A new message came to a chat of an account (acc_notify): at night, with the manager away, the ready text
 /// goes to that chat once per night, in the background (never by showing the account).
 fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
-    let config = app.state::<AppState>().store.lock().unwrap().night.clone();
-    if !config.enabled {
+    let (config, by_ai) = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        (store.night.clone(), store.ai.covers(account, !store.ai_key.is_empty()))
+    };
+    // where the AI is on it answers instead of the ready text, as in Hivo WA and Hivo Max
+    if !config.enabled || by_ai {
         return false;
     }
     let is_away = away(app, config.away_min);
@@ -3267,7 +3280,16 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     tauri::async_runtime::spawn(async move {
         // a short pause, as a person would take
         tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-        if let Err(e) = send_text(app.clone(), account.clone(), chat.clone(), text, &[], false).await {
+        let sent = send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false).await;
+        {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            match &sent {
+                Ok(_) => store.journal.add(feed::now_ms(), What::Plain, &account, &chat, &text),
+                Err(e) => store.journal.add(feed::now_ms(), What::AutoError, &account, &chat, e),
+            }
+        }
+        if let Err(e) = sent {
             // it did not go out (busy, limit, no such chat): the next message of this night may try again; a
             // message that may still have gone out stays answered
             if !may_have_gone(&e) {
@@ -3279,6 +3301,7 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
                 }
             }
         }
+        save(&app);
     });
     true
 }
@@ -3332,6 +3355,8 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
                 // what failed, never the key or the chat's text
                 let why = ai::explain(e);
                 diag(&app, &account, &format!("ИИ: {why}"));
+                app.state::<AppState>().store.lock().unwrap().journal.add(feed::now_ms(), What::AutoError, &account, &chat, &why);
+                save(&app);
                 ai_problem(&app, why);
                 return;
             }
@@ -3359,9 +3384,18 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
         }
         save(&app);
         match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false).await {
-            Ok(_) => app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text),
+            Ok(_) => {
+                {
+                    let st = app.state::<AppState>();
+                    st.live.lock().unwrap().ai_hist.add(&key, true, &text);
+                    let what = if handoff { What::Hand } else { What::Ai };
+                    st.store.lock().unwrap().journal.add(feed::now_ms(), what, &account, &chat, &text);
+                }
+                save(&app);
+            }
             Err(e) => {
                 diag(&app, &account, &format!("ИИ, ответ не ушёл: {}", e.chars().take(120).collect::<String>()));
+                app.state::<AppState>().store.lock().unwrap().journal.add(feed::now_ms(), What::AutoError, &account, &chat, &e);
                 if !may_have_gone(&e) {
                     let st = app.state::<AppState>();
                     let mut store = st.store.lock().unwrap();
@@ -3370,9 +3404,8 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
                         // the client was not told a person will answer: the chat is not handed over
                         store.ai_book.handoff.remove(&key);
                     }
-                    drop(store);
-                    save(&app);
                 }
+                save(&app);
             }
         }
     });
@@ -3522,6 +3555,7 @@ fn repeat_seen(app: &AppHandle, account: &str) {
             .collect();
         for chat in &gone {
             store.repeat_book.answered(account, chat);
+            store.journal.add(feed::now_ms(), What::RepeatOff, account, chat, "В чате уже есть новое сообщение");
         }
         !gone.is_empty()
     };
@@ -3592,19 +3626,105 @@ fn repeat_due(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let account = track.account.clone();
-        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text, &[], false).await;
+        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text.clone(), &[], false).await;
         let mut pause = repeat_pause_s();
+        {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            match &sent {
+                Ok(_) => store.journal.add(feed::now_ms(), What::Repeat, &account, &track.chat, &text),
+                Err(e) => store.journal.add(feed::now_ms(), What::RepeatError, &account, &track.chat, e),
+            }
+        }
         if let Err(e) = sent {
             diag(&app, &account, &format!("авто-повтор: {}", e.chars().take(120).collect::<String>()));
             if worth_retry(&e) {
                 pause = REPEAT_RETRY_S;
                 app.state::<AppState>().store.lock().unwrap().repeat_book.put_back(track, &chrono_day());
-                save(&app);
             }
         }
+        save(&app);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(pause);
         app.state::<AppState>().live.lock().unwrap().repeat_hold.insert(account, until);
     });
+}
+
+/// A chat of the «Чаты» and «Ждут повтора» tabs.
+#[derive(Serialize)]
+struct AutoChat {
+    account: String,
+    chat: String,
+    text: String,
+    /// handed over until, or when the repeat is due (ms)
+    until: u64,
+    /// when our message went out (ms)
+    at: u64,
+}
+
+#[derive(Serialize)]
+struct AutoLog {
+    auto: Vec<journal::Entry>,
+    repeat: Vec<journal::Entry>,
+    /// chats where the AI is quiet
+    quiet: Vec<AutoChat>,
+    /// chats waiting for a repeat, the first due first
+    waiting: Vec<AutoChat>,
+    /// answers of the AI and repeats today, per account
+    ai_sent: BTreeMap<String, u32>,
+    repeat_sent: BTreeMap<String, u32>,
+}
+
+/// The tabs «Чаты», «Ждут повтора» and «Журнал» of «Автоответы» and «Автоповтор».
+#[tauri::command]
+async fn auto_log(app: AppHandle) -> AutoLog {
+    let st = app.state::<AppState>();
+    let store = st.store.lock().unwrap();
+    let (now, day) = (feed::now_ms(), chrono_day());
+    let quiet = store.ai_book.handoff.iter().filter(|(_, until)| **until > now).filter_map(|(k, until)| {
+        let (account, chat) = k.split_once('|')?;
+        Some(AutoChat { account: account.into(), chat: chat.into(), text: String::new(), until: *until, at: 0 })
+    });
+    let after = u64::from(store.repeat.after_h) * 3_600_000;
+    let mut waiting: Vec<AutoChat> = (store.repeat_book.waiting.values())
+        .map(|t| AutoChat { account: t.account.clone(), chat: t.chat.clone(), text: t.text.chars().take(200).collect(), until: t.at + after, at: t.at })
+        .collect();
+    waiting.sort_by_key(|t| t.until);
+    AutoLog {
+        auto: store.journal.of(false),
+        repeat: store.journal.of(true),
+        quiet: quiet.collect(),
+        waiting,
+        ai_sent: if store.ai_book.day == day { store.ai_book.sent.clone() } else { BTreeMap::new() },
+        repeat_sent: if store.repeat_book.day == day { store.repeat_book.sent.clone() } else { BTreeMap::new() },
+    }
+}
+
+/// A button of those tabs: "stop" / "resume" the AI in a chat, "cancel" its repeat, "clear" / "clear_repeat" the
+/// journal.
+#[tauri::command]
+async fn auto_act(app: AppHandle, action: String, account: String, chat: String) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let known = store.accounts.iter().any(|a| a.id == account);
+        let key = night::chat_key(&account, &chat);
+        match action.as_str() {
+            "stop" if known && !chat.trim().is_empty() => {
+                store.ai_book.handoff.insert(key, journal::STOPPED);
+            }
+            "resume" => {
+                store.ai_book.handoff.remove(&key);
+            }
+            "cancel" if known => {
+                store.repeat_book.answered(&account, &chat);
+                store.journal.add(feed::now_ms(), What::RepeatOff, &account, &chat, "Отменили вы");
+            }
+            "clear" => store.journal.clear(false),
+            "clear_repeat" => store.journal.clear(true),
+            _ => return,
+        }
+    }
+    save(&app);
 }
 
 #[derive(Serialize)]
@@ -3918,6 +4038,8 @@ pub fn run() {
             ai_models,
             repeat_get,
             repeat_set,
+            auto_log,
+            auto_act,
             check_proxy,
             remove_account,
             move_account,

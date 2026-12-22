@@ -1,5 +1,5 @@
 //! What the user keeps about chats of "Все чаты", only on this computer: labels, a note, a status
-//! ("Открыт", "Ждёт клиента", "Готово" or their own), a reminder, and the quick-reply templates.
+//! ("Срочно", "Открыт", "В работе", "Ждёт клиента", "Готово" or their own), a reminder, and the quick-reply templates.
 //! Chats are keyed "<account id>|<chat name>". Everything here only checks and tidies what the rail or
 //! a backup file gives; no Tauri, so it is tested on its own.
 
@@ -30,10 +30,24 @@ pub const NOTE_MAX: usize = 1000;
 pub const TEMPLATE_MAX: usize = 4000;
 const MAX_CHATS: usize = 5000;
 
-/// The statuses a new install starts with, as in Hivogram; the user can rename, recolour and delete them.
+/// The statuses a new install starts with, the same in every Hivo app; the user can rename, recolour and delete them.
 pub fn default_statuses() -> Vec<Label> {
     let s = |id: &str, name: &str, color: &str| Label { id: id.into(), name: name.into(), color: color.into() };
-    vec![s("s-open", "Открыт", "#3aa0ff"), s("s-wait", "Ждёт клиента", "#ffa726"), s("s-done", "Готово", "#66bb6a")]
+    vec![
+        s("s-urgent", "Срочно", "#e53935"),
+        s("s-open", "Открыт", "#1e88e5"),
+        s("s-work", "В работе", "#f57c00"),
+        s("s-wait", "Ждёт клиента", "#8e24aa"),
+        s("s-done", "Готово", "#00a884"),
+    ]
+}
+
+/// The shorter first set of earlier versions, never touched by the user, grows to the one of every Hivo app.
+pub fn grow_statuses(list: &mut Vec<Label>) {
+    let old = [("s-open", "Открыт", "#3aa0ff"), ("s-wait", "Ждёт клиента", "#ffa726"), ("s-done", "Готово", "#66bb6a")];
+    if list.iter().map(|l| (l.id.as_str(), l.name.as_str(), l.color.as_str())).eq(old) {
+        *list = default_statuses();
+    }
 }
 
 pub fn safe_id(id: &str) -> bool {
@@ -296,7 +310,7 @@ mod tests {
         assert_eq!(v["status"]["Ирина"], "s-open");
         assert!(v["status"].get("Алексей").is_none());
         assert_eq!(v["reminders"]["Ирина"], 1_900_000_000_000i64);
-        assert_eq!(v["statuses"].as_array().unwrap().len(), 3);
+        assert_eq!(v["statuses"].as_array().unwrap().len(), 5);
         assert_eq!(page_meta(&m, &[], "b2")["notes"]["Ирина"], "другой аккаунт");
         let m = m.apply("a1", &e(r#"{"chat":"Ирина","note":"  ","remind":0,"status":""}"#));
         let v = page_meta(&m, &[], "a1");
@@ -308,13 +322,13 @@ mod tests {
     fn a_page_deletes_only_the_statuses_it_names() {
         let m = ChatMeta { statuses: default_statuses(), ..Default::default() };
         let e = |s: &str| -> MetaEdit { serde_json::from_str(s).unwrap() };
-        let m = m.apply("a1", &e(r##"{"statuses":[{"id":"s-open","name":"В работе","color":"#3aa0ff"},{"id":"s-vip","name":"VIP","color":"#00ff00"}]}"##));
-        assert_eq!(m.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["В работе", "Ждёт клиента", "Готово", "VIP"]);
+        let m = m.apply("a1", &e(r##"{"statuses":[{"id":"s-open","name":"Лид","color":"#3aa0ff"},{"id":"s-vip","name":"VIP","color":"#00ff00"}]}"##));
+        assert_eq!(m.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Срочно", "Лид", "В работе", "Ждёт клиента", "Готово", "VIP"]);
         let m = m.apply("a1", &e(r#"{"statuses":[]}"#));
-        assert_eq!(m.statuses.len(), 4, "a list alone never deletes");
+        assert_eq!(m.statuses.len(), 6, "a list alone never deletes");
         let m = m.apply("a1", &e(r#"{"chat":"Ирина","status":"s-vip"}"#));
         let m = m.apply("a1", &e(r#"{"statuses":[],"del_statuses":["s-vip"]}"#));
-        assert_eq!(m.statuses.len(), 3);
+        assert_eq!(m.statuses.len(), 5);
         assert!(m.chat_status.is_empty(), "the deleted status leaves its chats");
         // a page's "warned" is not a field of the edit: ignored
         assert!(!e(r#"{"warned":true,"sent":true}"#).get);
@@ -333,12 +347,24 @@ mod tests {
         m.reminders.insert("a|Ирина".into(), 1_800_000_000_000);
         m.reminders.insert("a|Павел".into(), 5);
         let m = m.clean();
-        assert_eq!(m.statuses.len(), 3);
+        assert_eq!(m.statuses.len(), 5);
         assert_eq!(m.notes.get("a|Ирина").map(String::as_str), Some("перезвонить в 15:00"));
         assert_eq!(m.notes.get("a|Длинная").map(|s| s.chars().count()), Some(NOTE_MAX));
         assert_eq!(m.notes.len(), 2);
         assert_eq!(m.chat_status.len(), 1);
         assert_eq!(m.reminders.len(), 1);
+    }
+
+    #[test]
+    fn the_old_first_set_grows_only_when_nobody_touched_it() {
+        let old = || vec![l("s-open", "Открыт", "#3aa0ff"), l("s-wait", "Ждёт клиента", "#ffa726"), l("s-done", "Готово", "#66bb6a")];
+        let mut a = old();
+        grow_statuses(&mut a);
+        assert_eq!(a, default_statuses());
+        let mut b = old();
+        b[0].name = "Лид".into();
+        grow_statuses(&mut b);
+        assert_eq!(b.len(), 3);
     }
 
     #[test]
@@ -354,13 +380,13 @@ mod tests {
     fn merge_and_forget() {
         let mut mine = ChatMeta { statuses: default_statuses(), ..Default::default() };
         mine.notes.insert("a|Ирина".into(), "старая".into());
-        let mut file = ChatMeta { statuses: vec![l("s-open", "В работе", "#ff0000"), l("s-vip", "VIP", "#00ff00")], ..Default::default() };
+        let mut file = ChatMeta { statuses: vec![l("s-open", "Лид", "#ff0000"), l("s-vip", "VIP", "#00ff00")], ..Default::default() };
         file.notes.insert("a|Ирина".into(), "новая".into());
         file.notes.insert("old|Павел".into(), "из файла".into());
         file.chat_status.insert("old|Павел".into(), "s-vip".into());
         file.reminders.insert("old|Павел".into(), 1_800_000_000_000);
         mine.merge(file, |k| Some(k.replacen("old|", "new|", 1)));
-        assert_eq!(mine.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["В работе", "Ждёт клиента", "Готово", "VIP"]);
+        assert_eq!(mine.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Срочно", "Лид", "В работе", "Ждёт клиента", "Готово", "VIP"]);
         assert_eq!(mine.notes.get("a|Ирина").map(String::as_str), Some("новая"));
         assert_eq!(mine.chat_status.get("new|Павел").map(String::as_str), Some("s-vip"));
         assert!(mine.reminders.contains_key("new|Павел"));
