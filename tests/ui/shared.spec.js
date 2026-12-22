@@ -237,6 +237,55 @@ async function main() {
     ['leave g2', 'local g2', 'delete g6', 'leave g5', 'leave g4', 'leave g9', 'leave g3'], 'what was asked of Gem Space');
   console.log('ok  leave an open group and take it out of the list, owner alone, owner with members, personal chat, two names');
 
+  // ---- «ИИ» in the chat's header (shared/crm.js, __hoviOpenChat of shared/forward.js) ----
+  const a = await ctx.newPage();
+  watch(a);
+  await a.addInitScript(fakeGemSpace);
+  await a.addInitScript(() => {
+    const pay = (payloadType, j) => ({ payloadType, ...j, toJSON: () => ({ payloadType, ...j }) });
+    const msg = (t, who, payload) => ({ expectedServerTime: 1.79e12 + t * 1000, fromMe: !who, senderUser: { avatarTitle: who || 'Я сам' }, payload });
+    window.__gsStores.GroupsStore.data.get('g1').messagesStore = { messages: [
+      msg(3, '', pay('RichText', { text: 'Завтра в пять' })),
+      msg(1, 'Ирина', pay('RichText', { text: 'Когда привезёте?' })),
+      msg(2, 'Ирина', pay('Image', { comment: 'вот адрес', url: '/x.png' })),
+      msg(4, 'Ирина', pay('system.chat.joined', {})),
+      msg(5, 'Ирина', pay('VoiceMessage', { url: '/voice', duration: 3 })),
+    ] };
+  });
+  await ctx.route('https://web.gemspace.com/voice', (r) => r.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('RIFF1234WAVE') }));
+  await a.goto('https://web.gemspace.com/');
+  await a.evaluate(() => {
+    // Gem Space's header: the name on the left, the buttons on the right
+    const h = document.querySelector('[data-test="chat-header"]');
+    h.innerHTML = '<div><h6>Ирина Морозова</h6></div><div></div>';
+    const was = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => { const r = was(cmd, args); return cmd !== 'acc_ai' ? r : window.__aiFail ? Promise.reject(window.__aiFail) : Promise.resolve('Ответ ИИ: ' + args.job.kind); };
+  });
+  const shot = (n) => process.env.SHOTS && a.screenshot({ path: path.join(process.env.SHOTS, n + '.png') });
+  const field = () => a.evaluate(() => document.querySelector('[role="textbox"]').innerText.trim());
+  const ask = async (title) => { await a.click('.hovi-hb.ai', { timeout: 15000 }); await shot('ai-menu'); await a.click(`.hovi-item:has-text("${title}")`); };
+  const lastJob = () => a.evaluate(() => window.__calls.filter((x) => x[0] === 'acc_ai').pop()[1].job);
+  await ask('Черновик ответа');
+  await a.waitForFunction(() => /Ответ ИИ: draft/.test(document.querySelector('[role="textbox"]').innerText), null, { timeout: 5000 });
+  assert.deepStrictEqual(await lastJob(), { kind: 'draft', messages: [
+    { out: false, who: 'Ирина', text: 'Когда привезёте?' }, { out: false, who: 'Ирина', text: '[Фото] вот адрес' },
+    { out: true, who: 'Я сам', text: 'Завтра в пять' }, { out: false, who: 'Ирина', text: '[Голосовое]' }] }, 'the messages in order, no service ones');
+  await ask('Черновик ответа'); // the field has text now: the draft is shown, not typed over it
+  await a.waitForSelector('.hovi-answer');
+  assert.strictEqual(await field(), 'Ответ ИИ: draft', 'the text in the field is kept');
+  await shot('ai-answer');
+  await a.click('.hovi-btn:has-text("Закрыть")');
+  await ask('Голосовое в текст');
+  await a.waitForSelector('.hovi-answer');
+  assert.deepStrictEqual(await lastJob(), { kind: 'voice', mime: 'audio/wav', audio: Buffer.from('RIFF1234WAVE').toString('base64') }, 'the sound of the voice message');
+  await a.click('.hovi-btn:has-text("Закрыть")');
+  await a.evaluate(() => { window.__aiFail = 'Сначала добавьте ключ ИИ'; });
+  await ask('Кратко о чате');
+  await a.waitForSelector('.hovi-modal [role="alert"]:has-text("Сначала добавьте ключ ИИ")');
+  await shot('ai-error');
+  assert.deepStrictEqual(await a.evaluate(() => window.__gs.sent), [], 'nothing was sent to the chat');
+  console.log('ok  «ИИ» in the chat: a draft into an empty field only, a voice message, an error, nothing sent');
+
   // ---- without Gem Space's services: E_NOBG, and __gemspaceSend opens the chat and types as before ----
   const v = await ctx.newPage();
   watch(v);
@@ -248,7 +297,7 @@ async function main() {
   assert.deepStrictEqual(await send(v, '__gemspaceSend', 'Ирина Морозова', 'Привет', 'v1'), { token: 'v1', ok: true, error: '' }, 'visible fallback answer');
   assert.strictEqual(await v.evaluate(() => window.__typed), 'Привет', 'typed into the message field and sent with Enter');
   console.log('ok  without the services: E_NOBG, the visible way still sends');
-  const extra = await Promise.all([b, v].map((pg) => pg.evaluate(() => window.__calls.map((x) => x[0]))));
+  const extra = await Promise.all([b, a, v].map((pg) => pg.evaluate(() => window.__calls.map((x) => x[0]))));
 
   const r = await p.evaluate(() => ({ calls: window.__calls.map((x) => x[0]), inject: window.__injectErrors || [] }));
   r.calls.push(...extra.flat());

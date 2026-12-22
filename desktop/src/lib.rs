@@ -8,6 +8,7 @@ mod groups;
 mod lock;
 mod night;
 mod ai;
+mod aihelp;
 mod aireply;
 mod repeat;
 mod net;
@@ -196,6 +197,8 @@ pub(crate) struct Live {
     ai_problem: String,
     /// what «Ответы ИИ» has seen of each chat in this run
     ai_hist: aireply::History,
+    /// accounts whose page waits for an answer of «ИИ» in a chat's header (acc_ai)
+    ai_help: HashSet<String>,
     /// when each awake account's page was created or last started loading, and its last sign of life from
     /// inject.js (acc_alive) with whether its interface showed something: the watchdog (watchdog())
     page_start: HashMap<String, std::time::Instant>,
@@ -3353,6 +3356,34 @@ fn ai_problem(app: &AppHandle, why: String) {
     publish(app);
 }
 
+/// «ИИ» in a chat's header (shared/crm.js): the text for the page that asked, nothing goes to the chat. One
+/// question of an account at a time.
+#[tauri::command]
+async fn acc_ai(app: AppHandle, webview: Webview, job: aihelp::Job) -> Result<String, String> {
+    let Some(id) = id_of(webview.label()).map(str::to_string) else { return Err("ИИ сейчас недоступен".into()) };
+    let (config, key) = {
+        let st = app.state::<AppState>();
+        let store = st.store.lock().unwrap();
+        if !store.accounts.iter().any(|a| a.id == id) {
+            return Err("ИИ сейчас недоступен".into());
+        }
+        (store.ai.clone(), store.ai_key.clone())
+    };
+    if !app.state::<AppState>().live.lock().unwrap().ai_help.insert(id.clone()) {
+        return Err("ИИ ещё отвечает на прошлый вопрос. Подождите немного".into());
+    }
+    let asked = tauri::async_runtime::spawn_blocking(move || {
+        let t = ai::Target { provider: config.provider, base_url: &config.base_url, model: &config.model, key: &key };
+        aihelp::run(&t, &config.persona, &config.knowledge, &job, None)
+    })
+    .await;
+    app.state::<AppState>().live.lock().unwrap().ai_help.remove(&id);
+    match asked {
+        Ok(r) => r.map_err(ai::explain),
+        Err(_) => Err("ИИ не ответил. Попробуйте ещё раз".into()),
+    }
+}
+
 #[derive(Serialize)]
 struct AiView {
     config: aireply::Config,
@@ -3884,6 +3915,7 @@ pub fn run() {
             acc_log,
             acc_alive,
             acc_meta,
+            acc_ai,
             acc_page,
             login_report,
             set_chat_meta,

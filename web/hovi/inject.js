@@ -215,6 +215,10 @@
   window.__gemspaceSendAvatar = function (v) { post({ t: 'avatar', avatar: String(v || '') }); };
   window.__gemspaceSent = function (r) { post({ t: 'sent', token: String(r.token || ''), ok: !!r.ok, error: String(r.error || ''), code: String(r.code || '') }); };
   window.__gemspaceMeta = function (e) { post({ t: 'meta', edit: e }); };
+  // «ИИ» in a chat's header (shared/crm.js): the answer's text, or an error to show
+  window.__gemspaceAi = function (job) {
+    try { return window.parent.__hoviHost.ai(acc, job); } catch (e) { return Promise.reject(new Error('ИИ сейчас недоступен')); }
+  };
 
   // group, channel or personal chat a notification is about, for «Только личные сообщения»
   function kindOf(opts) {

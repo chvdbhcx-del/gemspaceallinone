@@ -524,6 +524,7 @@
         banner(ac, o, function () { show(id); var w = win(id); if (!(w && w.__gemspaceOpen && w.__gemspaceOpen(o.nid))) openChat(id, o.title); });
       }
     },
+    ai: aiHelp,
     signedIn: function (id) { var a = acc(id); if (a && !a.signed) { a.signed = true; save(); } },
     open: function (id, url) { if (/^(https?:|tg:|mailto:|tel:)/i.test(url)) window.open(url, '_blank', 'noopener'); },
   };
@@ -1721,9 +1722,9 @@
     while (out.length && out[0].role !== 'user') out.shift();
     return out;
   }
-  function aiRequest(messages) {
+  function aiRequest(messages, system) {
     var a = S.ai, p = AI_P[a.provider], key = a.key.trim();
-    var system = AI_RULES + (a.persona.trim() ? '\n\n<persona>\n' + a.persona.trim() + '\n</persona>' : '') +
+    system = system || AI_RULES + (a.persona.trim() ? '\n\n<persona>\n' + a.persona.trim() + '\n</persona>' : '') +
       '\n\n<knowledge>\n' + (a.knowledge.trim() || '(база знаний пуста: на вопросы по существу передавай диалог человеку)') + '\n</knowledge>';
     if (a.provider === 'anthropic') {
       return { url: p.base + '/v1/messages', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
@@ -1742,8 +1743,9 @@
     if (o && typeof o.reply === 'string') return { reply: o.reply.trim(), handoff: !!o.handoff, reason: String(o.handoff_reason || '') };
     return { reply: text, handoff: false, reason: '' };
   }
-  function aiAsk(messages) {
-    var job = aiRequest(messages);
+  function aiAsk(messages) { return aiSend(aiRequest(messages)).then(aiParse); }
+  /** The request through this site's server; the answer's plain text. */
+  function aiSend(job) {
     return fetch('/__ai', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hv': '1' }, body: JSON.stringify(job) })
       .then(function (r) { return r.json(); })
       .then(function (o) {
@@ -1753,12 +1755,62 @@
           var msg = v && (v.error && (v.error.message || v.error) || v.message);
           throw new Error((o.status === 401 || o.status === 403) ? 'ключ не подходит' : o.status === 429 ? 'лимит сервиса ИИ, попробую позже' : String(msg || ('HTTP ' + o.status)).slice(0, 200));
         }
-        var text = S.ai.provider === 'anthropic'
+        if (/:generateContent$/.test(job.url)) { // Gemini's own API: a voice message
+          var g = (v && v.candidates || [])[0] || {};
+          return aiText((g.content && g.content.parts || []).filter(function (x) { return !x.thought; }).map(function (x) { return x.text || ''; }).join(''));
+        }
+        return aiText(S.ai.provider === 'anthropic'
           ? (v && v.content || []).filter(function (x) { return x.type === 'text'; }).map(function (x) { return x.text; }).join('')
-          : v && v.choices && v.choices[0] && v.choices[0].message && v.choices[0].message.content;
-        if (!text) throw new Error('сервис ИИ ответил пустым сообщением');
-        return aiParse(text);
+          : v && v.choices && v.choices[0] && v.choices[0].message && v.choices[0].message.content);
       });
+  }
+  function aiText(t) {
+    t = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    if (!t) throw new Error('сервис ИИ ответил пустым сообщением');
+    return t;
+  }
+
+  // ---- «ИИ» in a chat's header (shared/crm.js, as desktop/src/aihelp.rs): a draft of an answer, the chat in short, a
+  // translation, a voice message as text. The answer returns to the page, nothing is sent to the chat.
+  var AI_HELP = {
+    draft: 'Ты помогаешь пользователю (его строки подписаны «Я») ответить в чате Gem Space. Напиши одно сообщение, которое он мог бы отправить следующим: на языке и в тоне переписки, коротко, без markdown. Не выдумывай факты, цены и обещания. Верни только текст сообщения: без кавычек, пояснений и имени.',
+    summary: 'Кратко перескажи пользователю (его строки подписаны «Я») этот чат Gem Space на русском: о чём он, о чём договорились или что спросили, что осталось открытым. Не больше пяти коротких предложений или пунктов, простым текстом, без markdown.',
+    translate: 'Переведи сообщения этого чата Gem Space на русский. Сохрани порядок и имена: каждое сообщение с новой строки в виде «Имя: перевод». Сообщения, которые уже на русском, оставь как есть. Верни только перевод, без пояснений и markdown.',
+    voice: 'Запиши словами, что сказано в этом голосовом сообщении, на языке говорящего, со знаками препинания. Верни только текст, без пояснений. Если речи нет, ответь: «Речи не слышно».',
+  };
+  var aiHelping = {};
+  function aiHelpJob(job) {
+    var a = S.ai, sys = job && AI_HELP[job.kind];
+    if (!sys) throw new Error('Не удалось прочитать сообщения чата');
+    if (!a.key.trim()) throw new Error('Сначала добавьте ключ ИИ: раздел «Ответы ИИ»');
+    if (job.kind === 'voice') {
+      if (a.provider !== 'gemini') throw new Error('Голосовые расшифровывает только Gemini: выберите его в «Ответах ИИ» и добавьте ключ');
+      if (!job.audio || job.audio.length > 14e6) throw new Error('Голосовое пустое или слишком длинное');
+      var model = aiModel().replace(/^models\//, '');
+      if (!/^[\w.-]+$/.test(model)) throw new Error('Не указана модель ИИ');
+      return { url: 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', headers: { 'x-goog-api-key': a.key.trim(), 'content-type': 'application/json' },
+        body: { systemInstruction: { parts: [{ text: sys }] }, generationConfig: { temperature: 0.1 },
+          contents: [{ role: 'user', parts: [{ inlineData: { mimeType: /^audio\//.test(job.mime) ? job.mime : 'audio/wav', data: job.audio } }] }] } };
+    }
+    var chat = (job.messages || []).slice(-30).map(function (m) {
+      var t = String(m.text || '').trim().slice(0, 1200);
+      return t && (m.out ? 'Я' : String(m.who || '').trim() || 'Собеседник') + ': ' + t;
+    }).filter(Boolean).join('\n');
+    if (!chat) throw new Error('В этом чате не нашлось сообщений с текстом');
+    if (job.kind === 'draft') {
+      if (a.persona.trim()) sys += '\n\n<persona>\n' + a.persona.trim() + '\n</persona>';
+      if (a.knowledge.trim()) sys += '\n\n<knowledge>\n' + a.knowledge.trim() + '\n</knowledge>';
+    }
+    return aiRequest([{ role: 'user', content: chat }], sys);
+  }
+  function aiHelp(id, job) {
+    if (!acc(id)) return Promise.reject(new Error('ИИ сейчас недоступен'));
+    if (aiHelping[id]) return Promise.reject(new Error('ИИ ещё отвечает на прошлый вопрос. Подождите немного'));
+    aiHelping[id] = true;
+    var end = function () { delete aiHelping[id]; };
+    var p = Promise.resolve().then(function () { return aiSend(aiHelpJob(job)); });
+    p.then(end, end);
+    return p;
   }
   function aiOnMessage(id, chat, body, kind) {
     var a = S.ai;

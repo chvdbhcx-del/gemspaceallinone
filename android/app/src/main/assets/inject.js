@@ -138,6 +138,22 @@
   window.__gemspaceMeta = function (e) {
     try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'meta', edit: e })); } catch (x) {}
   };
+  // «ИИ» in a chat's header (shared/crm.js): the answer's text, or an error to show; the app answers by the nonce
+  var aiWait = {};
+  window.__hoviAiDone = function (nonce, ok, text) {
+    var f = aiWait[nonce];
+    delete aiWait[nonce];
+    if (f) f(!!ok, String(text || ''));
+  };
+  window.__gemspaceAi = function (job) {
+    return new Promise(function (yes, no) {
+      var nonce = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(8)), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+      var stop = setTimeout(function () { window.__hoviAiDone(nonce, false, 'ИИ не ответил. Попробуйте ещё раз'); }, 100000);
+      aiWait[nonce] = function (ok, text) { clearTimeout(stop); if (ok) yes(text); else no(new Error(text)); };
+      try { GemspaceBridge.postMessage(JSON.stringify({ t: 'ai', nonce: nonce, job: job })); }
+      catch (e) { window.__hoviAiDone(nonce, false, 'ИИ сейчас недоступен'); }
+    });
+  };
   // a sign of life every 10 seconds for the app's watchdog (MainActivity.watchdog): a page that stops giving
   // them, or whose interface still shows nothing long after it started, is loaded again. `ui` is looked at
   // only until it is true once (innerText costs a layout).
