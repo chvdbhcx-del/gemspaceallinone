@@ -79,6 +79,14 @@ class RepeatBook {
         done += k
     }
 
+    /** A repeat that surely did not go waits again, and the day's limit gets it back; not for an account removed meanwhile. */
+    fun putBack(t: RepeatTrack, today: String) {
+        val k = repeatKey(t.account, t.chat)
+        if (!done.remove(k)) return
+        if (day == today) sent[t.account]?.let { sent[t.account] = (it - 1).coerceAtLeast(0) }
+        waiting[k] = t
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("waiting", JSONObject().also { o ->
             waiting.forEach { (k, t) -> o.put(k, JSONObject().put("account", t.account).put("chat", t.chat).put("text", t.text).put("at", t.at)) }
@@ -101,3 +109,16 @@ class RepeatBook {
 }
 
 fun repeatKey(account: String, chat: String) = "$account|$chat"
+
+/** The pause of an account after a repeat that could not go. */
+const val REPEAT_RETRY_MS = 10 * 60_000L
+
+/** What a send in the background counts as when its page never answered. */
+const val NO_ANSWER = "Страница не ответила"
+
+/** After this answer of the page the message may have gone out all the same: it is counted and never sent again. */
+fun mayHaveGone(error: String) = error.startsWith("TIMEOUT") || error.startsWith("GONE") || error == NO_ANSWER
+
+/** Whether trying the same message later can help: not in a chat that cannot be written to or whose name two chats have. */
+fun worthRetry(error: String) = !mayHaveGone(error) &&
+    listOf("E_DUP", "Два чата с именем", "Нельзя писать", "Чат не найден").none { error.startsWith(it) }

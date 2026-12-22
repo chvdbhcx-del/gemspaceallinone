@@ -56,4 +56,29 @@ class BackupTest {
             assertEquals("Это не резервная копия Hivo Space", e.message)
         }
     }
+
+    @Test
+    fun autoRepliesAndRepeatsGoIntoTheFile() {
+        val from = BackupAuto(NightConfig(true, "20:00", "08:00", 5, "Ночь"),
+            AiConfig(true, Ai.Provider.GEMINI.id, "", "m1", "Анна", "Цены", "Позову", 10), RepeatConfig(true, 48, "own", "Ещё раз", false, 12, 1))
+        val file = Backup.write(listOf(Account("a1", "Продажи", teal)), Settings(bcLimit = 33, bcPauseMin = 40, bcPauseMax = 90), emptyList(), emptyMap(), null, from)
+        val back = BackupAuto(NightConfig(), AiConfig(), RepeatConfig())
+        val s = Settings()
+        Backup.restore(file, mutableListOf(), s, mutableListOf(), mutableMapOf(), null, back) { "x" }
+        assertEquals(from.night, back.night)
+        assertEquals(from.ai, back.ai)
+        assertTrue(back.repeat.enabledAt > 1) // from now on, not for broadcasts sent before
+        assertEquals(from.repeat, back.repeat.copy(enabledAt = 1))
+        assertEquals(listOf(33, 40, 90), listOf(s.bcLimit, s.bcPauseMin, s.bcPauseMax))
+    }
+
+    @Test
+    fun brokenAutoValuesKeepWhatIsHere() {
+        val x = BackupAuto(NightConfig(), AiConfig(), RepeatConfig())
+        Backup.restore("""{"app":"hovi-space","format":1,"platform":"windows","night":{"enabled":true,"from":"99:00","away_min":7},
+            "ai":{"provider":"nope","away_min":3},"repeat":{"after_h":5,"daily_limit":9999}}""", mutableListOf(), Settings(), mutableListOf(), mutableMapOf(), null, x) { "x" }
+        assertEquals(NightConfig(enabled = true), x.night)
+        assertEquals(AiConfig(), x.ai)
+        assertEquals(RepeatConfig(dailyLimit = 150), x.repeat)
+    }
 }

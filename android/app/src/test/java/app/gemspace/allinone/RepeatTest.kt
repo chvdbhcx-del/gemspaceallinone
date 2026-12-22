@@ -50,4 +50,22 @@ class RepeatTest {
         val back = RepeatBook().apply { load(b.toJson()) }
         assertEquals(b.waiting, back.waiting); assertEquals(b.done, back.done); assertEquals(1, back.sent["a"])
     }
+
+    @Test fun aRefusedRepeatWaitsAgain() {
+        val c = on(); val b = RepeatBook()
+        b.sentByUs(c, "a", "Иван", "Привет", 2000)
+        val t = b.due(c, 2000 + 24 * h, 12 * 60).single()
+        assertTrue(b.take("a", "d1", 1)); b.finish("a", "Иван")
+        b.putBack(t, "d1")
+        assertEquals(listOf(t), b.due(c, 2000 + 24 * h, 12 * 60))
+        assertTrue(b.take("a", "d1", 1)) // the unused repeat is given back
+        b.finish("a", "Иван"); b.forgetAccount("a"); b.putBack(t, "d1")
+        assertTrue(b.waiting.isEmpty()) // a removed account gets nothing back
+    }
+
+    @Test fun onlyAClearRefusalIsTriedAgain() {
+        for (e in listOf("TIMEOUT: Gem Space не подтвердил", BC_GONE, NO_ANSWER)) { assertTrue(mayHaveGone(e)); assertFalse(worthRetry(e)) }
+        for (e in listOf("E_DUP: Два чата", "Нельзя писать в этот чат", "Чат не найден в списке")) assertFalse(worthRetry(e))
+        for (e in listOf("E_LIMIT: Подождите", "Аккаунт не загружен", "E_NOBG")) assertTrue(worthRetry(e))
+    }
 }

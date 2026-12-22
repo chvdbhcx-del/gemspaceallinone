@@ -30,4 +30,15 @@ class NightTest {
         assertEquals(1140, parseHm("19:00")); assertNull(parseHm("25:00")); assertEquals("07:05", hm(425))
         assertEquals(true, nightText(c).endsWith("после 09:00."))
     }
+
+    @Test
+    fun theNightTextKeepsTheChatForItself() {
+        val c = NightConfig(enabled = true)
+        val at = day + 20 * 60
+        val done = mapOf("a|Ирина" to 20_000L)
+        assertEquals(true, nightAnswered(c, "p2p", "a|Ирина", at, done))
+        assertEquals(false, nightAnswered(c, "p2p", "a|Олег", at, done))
+        assertEquals(false, nightAnswered(c, "p2p", "a|Ирина", at + 14 * 60, done))
+        assertEquals(false, nightAnswered(c.copy(enabled = false), "p2p", "a|Ирина", at, done))
+    }
 }

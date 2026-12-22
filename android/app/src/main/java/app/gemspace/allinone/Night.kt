@@ -49,4 +49,11 @@ fun nightDecide(c: NightConfig, kind: String, chatKey: String, away: Boolean, lo
     return if (done[chatKey] == night) null else night
 }
 
+/** This chat already has tonight's text: nothing else answers it till the morning. */
+fun nightAnswered(c: NightConfig, kind: String, chatKey: String, localMin: Long, done: Map<String, Long>): Boolean {
+    if (!c.enabled || kind != "p2p") return false
+    val night = nightKey(parseHm(c.from) ?: return false, parseHm(c.to) ?: return false, localMin) ?: return false
+    return done[chatKey] == night
+}
+
 fun nightText(c: NightConfig): String = c.text.ifBlank { NIGHT_TEXT }.replace("{с}", c.from).replace("{до}", c.to)
