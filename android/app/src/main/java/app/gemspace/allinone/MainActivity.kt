@@ -414,7 +414,7 @@ class MainActivity : AppCompatActivity() {
     /** A new message (bridge "notify") the after-hours text did not take: the AI answers it after a short pause. */
     private fun aiReply(account: String, chat: String, kind: String, body: String) {
         val c = store.ai
-        if (safeMode || !c.enabled || chat.isBlank() || body.isBlank()) return
+        if (safeMode || !c.enabled || account in c.off || chat.isBlank() || body.isBlank()) return
         val key = "$account|$chat"
         val now = System.currentTimeMillis()
         val skip = aiSkip(c, kind, awayFor(c.awayMin), store.aiKey.isNotEmpty(), store.aiHandoff[key], now)
@@ -713,6 +713,33 @@ class MainActivity : AppCompatActivity() {
         pressable(this, R_MD)
     }
 
+    /** «Для каких аккаунтов»: a chip for each one, on unless it is in [off]; null with a single account. */
+    private fun accountPick(off: MutableSet<String>): View? {
+        if (store.accounts.size < 2) return null
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun paint() {
+            row.removeAllViews()
+            for (a in store.accounts) {
+                val on = a.id !in off
+                row.addView(chip(a.name, 0, a.color, on) {
+                    if (on && store.accounts.count { it.id !in off } == 1) {
+                        Toast.makeText(this, "Нужен хотя бы один аккаунт", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (on) off += a.id else off -= a.id
+                        store.save(); paint()
+                    }
+                }.apply { contentDescription = a.name + if (on) ", включён" else ", выключен" },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
+            }
+        }
+        paint()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = "Для каких аккаунтов"; textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)) })
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        }
+    }
+
     /** The accent icon tile of the welcome features and the sheets' rows: one size, radius and tint for both. */
     private fun iconTile(icon: Int) = ImageView(this).apply {
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
@@ -959,8 +986,8 @@ class MainActivity : AppCompatActivity() {
         maxLines = 1
         gravity = Gravity.CENTER
         setPadding(dp(2), 0, dp(2), 0)
-        // "Продажи Москва" / "Продажи Казань" keep their different ends
-        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        // "Продажи Москва" / "Продажи Казань" keep their different ends, one long word keeps its beginning
+        ellipsize = if (text.trim().contains(' ')) android.text.TextUtils.TruncateAt.MIDDLE else android.text.TextUtils.TruncateAt.END
         setTextColor(ContextCompat.getColor(context, if (strong) R.color.fg else R.color.muted))
         typeface = if (strong) fontHeavy else fontBold
     }
@@ -3566,8 +3593,8 @@ class MainActivity : AppCompatActivity() {
         sheet.row(c4, R.drawable.ic_size, "Размер текста в чатах", "Страницы Gem Space. Панель аккаунтов следует размеру шрифта Android", null)
         c4.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(14) })
         // the items of the capsule's «Функции» menu; each can be hidden, as «Все чаты» and «Поиск» on the desktop
-        sheet.section("Меню «Функции»")
         val cb = sheet.card()
+        sheet.row(cb, R.drawable.ic_grid, "Меню «Функции»", "Какие кнопки в нём показывать", null)
         fun barToggle(icon: Int, title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
             sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
@@ -3676,6 +3703,8 @@ class MainActivity : AppCompatActivity() {
         patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
         sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
         syncMax(); syncPatrol()
+        sheet.section("Шаблоны")
+        sheet.row(sheet.card(), R.drawable.ic_text, "Готовые тексты", "Для ответов и рассылки", sheet.smallButton("Открыть") { templatesDialog() })
         val autoSection = sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
@@ -3704,9 +3733,10 @@ class MainActivity : AppCompatActivity() {
         })
         nightBox.addView(nightText, full(8))
         nightBox.addView(TextView(this).apply {
-            text = "{с} и {до} заменятся на время. Для всех аккаунтов, только в личных чатах, пока Hivo Space работает в фоне."
+            text = "{с} и {до} заменятся на время. Только в личных чатах, пока Hivo Space работает в фоне."
             textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
         })
+        accountPick(nc.off)?.let { nightBox.addView(it, full(8)) }
         cn.addView(nightBox)
         nightBox.visibility = if (nc.enabled) View.VISIBLE else View.GONE
         nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); setShown(nightBox, on) }
@@ -3797,7 +3827,8 @@ class MainActivity : AppCompatActivity() {
         aiBox.addView(hintText("База знаний")); aiBox.addView(knowF)
         aiBox.addView(hintText("Когда ИИ не может помочь, он один раз пишет это, зовёт вас уведомлением и молчит в чате 12 часов")); aiBox.addView(handF)
         aiBox.addView(pickField("Когда отвечать", AI_AWAY.map { awayText(it, "Всегда") }, AI_AWAY.indexOf(ac.awayMin)) { ac.awayMin = AI_AWAY[it]; store.save() }, full(10))
-        aiBox.addView(hintText("Только личные чаты, для всех аккаунтов, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
+        aiBox.addView(hintText("Только личные чаты, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
+        accountPick(ac.off)?.let { aiBox.addView(it, full(8)) }
         cn.addView(aiBox)
         aiBox.visibility = if (ac.enabled) View.VISIBLE else View.GONE
         aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); setShown(aiBox, on) }
@@ -3831,6 +3862,7 @@ class MainActivity : AppCompatActivity() {
         
         repBox.addView(hintText("Не больше повторов в день на аккаунт")); repBox.addView(limF, LinearLayout.LayoutParams(dp(96), dp(48)))
         repBox.addView(hintText("Один раз на чат. Ответ в чате отменяет повтор. Для рассылок после включения, пока Hivo Space работает в фоне."))
+        accountPick(rc.off)?.let { repBox.addView(it, full(8)) }
         cr.addView(repBox)
         repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
         repOn.setOnCheckedChangeListener { _, on ->
@@ -4612,10 +4644,13 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.repeatBook.forgetAccount(a.id)
+        store.night.off -= a.id; store.ai.off -= a.id; store.repeat.off -= a.id
+        store.nightDone.keys.removeAll { it.startsWith("${a.id}|") }
         // «Ответы ИИ» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)
         val aiPrefix = "${a.id}|"
         aiHistory.keys.removeAll { it.startsWith(aiPrefix) }
         aiTurn.keys.removeAll { it.startsWith(aiPrefix) }
+        aiPending.removeAll { it.startsWith(aiPrefix) }
         store.aiHandoff.keys.removeAll { it.startsWith(aiPrefix) }
         store.sent.remove(a.id)
         store.sentAt.remove(a.id)

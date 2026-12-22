@@ -44,19 +44,26 @@ object Backup {
         return o.toString(2)
     }
 
-    /** The same names as in a Windows file; there each of these also has its accounts, here it is for all of them. */
+    /** The same names as in a Windows file; "accounts" are the ones it works for. */
     private fun writeAuto(o: JSONObject, x: BackupAuto, ids: List<String>) {
+        fun on(off: Set<String>) = JSONArray(ids.filter { it !in off })
         o.put("night", JSONObject().put("enabled", x.night.enabled).put("from", x.night.from).put("to", x.night.to)
-            .put("away_min", x.night.awayMin).put("text", x.night.text).put("accounts", JSONArray(ids)))
+            .put("away_min", x.night.awayMin).put("text", x.night.text).put("accounts", on(x.night.off)))
         o.put("ai", JSONObject().put("enabled", x.ai.enabled).put("provider", x.ai.provider).put("base_url", x.ai.baseUrl)
             .put("model", x.ai.model).put("persona", x.ai.persona).put("knowledge", x.ai.knowledge)
-            .put("handoff_text", x.ai.handoffText).put("away_min", x.ai.awayMin).put("accounts", JSONArray(ids)))
+            .put("handoff_text", x.ai.handoffText).put("away_min", x.ai.awayMin).put("accounts", on(x.ai.off)))
         o.put("repeat", JSONObject().put("enabled", x.repeat.enabled).put("after_h", x.repeat.afterH).put("what", x.repeat.what)
-            .put("text", x.repeat.text).put("night", x.repeat.night).put("daily_limit", x.repeat.dailyLimit).put("accounts", JSONArray(ids)))
+            .put("text", x.repeat.text).put("night", x.repeat.night).put("daily_limit", x.repeat.dailyLimit).put("accounts", on(x.repeat.off)))
     }
 
     /** From any Hivo Space file (Windows, Android, iPhone); what is missing or wrong keeps its value here. */
-    private fun readAuto(o: JSONObject, x: BackupAuto, now: Long) {
+    private fun readAuto(o: JSONObject, x: BackupAuto, now: Long, fileIds: List<String>, renamed: Map<String, String>) {
+        // the file's accounts it does not work for; an empty list is one that was never set up: it works for all
+        fun off(j: JSONObject, off: MutableSet<String>) {
+            val a = j.optJSONArray("accounts") ?: return
+            val on = (0 until a.length()).map { a.optString(it) }.toSet()
+            for (id in fileIds) { val here = renamed[id] ?: id; if (on.isEmpty() || id in on) off -= here else off += here }
+        }
         o.optJSONObject("night")?.let { j ->
             val n = x.night
             n.enabled = j.optBoolean("enabled", n.enabled)
@@ -64,6 +71,7 @@ object Backup {
             j.optString("to").takeIf { parseHm(it) != null }?.let { n.to = it }
             j.optInt("away_min", -1).takeIf { it in NIGHT_AWAY }?.let { n.awayMin = it }
             n.text = j.optString("text").take(1000).ifBlank { n.text }
+            off(j, n.off)
         }
         o.optJSONObject("ai")?.let { j ->
             val a = x.ai
@@ -73,6 +81,7 @@ object Backup {
             a.knowledge = j.optString("knowledge", a.knowledge).take(20000)
             a.handoffText = j.optString("handoff_text").take(1000).ifBlank { a.handoffText }
             j.optInt("away_min", -1).takeIf { it in AI_AWAY }?.let { a.awayMin = it }
+            off(j, a.off)
         }
         o.optJSONObject("repeat")?.let { j ->
             val r = x.repeat
@@ -85,6 +94,7 @@ object Backup {
             r.text = j.optString("text").take(1000).ifBlank { r.text }
             r.night = j.optBoolean("night", r.night)
             r.dailyLimit = j.optInt("daily_limit", r.dailyLimit).coerceIn(1, 150)
+            off(j, r.off)
         }
     }
 
@@ -178,7 +188,7 @@ object Backup {
             val acc = key.substringBefore('|', "")
             if (acc.isEmpty()) null else renamed[acc]?.let { "$it|${key.substringAfter('|')}" } ?: key
         }
-        auto?.let { readAuto(o, it, System.currentTimeMillis()) }
+        auto?.let { readAuto(o, it, System.currentTimeMillis(), (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optString("id") }, renamed) }
         return added to updated
     }
 }

@@ -81,4 +81,14 @@ class BackupTest {
         assertEquals(AiConfig(), x.ai)
         assertEquals(RepeatConfig(dailyLimit = 150), x.repeat)
     }
+
+    @Test
+    fun theAccountsOfAutoRepliesSurvive() {
+        val x = BackupAuto(NightConfig(off = mutableSetOf("a2")), AiConfig(), RepeatConfig())
+        val file = Backup.write(listOf(Account("a1", "Продажи", teal), Account("a2", "Поддержка", teal)), Settings(), emptyList(), emptyMap(), null, x)
+        val back = BackupAuto(NightConfig(), AiConfig(off = mutableSetOf("a1")), RepeatConfig())
+        Backup.restore(file, mutableListOf(), Settings(), mutableListOf(), mutableMapOf(), null, back) { "x" }
+        assertEquals(setOf("a2"), back.night.off)
+        assertEquals(emptySet<String>(), back.ai.off)
+    }
 }

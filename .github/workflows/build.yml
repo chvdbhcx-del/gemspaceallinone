@@ -114,8 +114,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # gradlew and gradle-wrapper.jar are the official ones (the properties pin the distribution's SHA-256)
-      - uses: gradle/actions/wrapper-validation@v4
+      # gradle-wrapper.jar is Gradle's own (8.14.3, checked by gradle/actions/wrapper-validation; the properties pin the
+      # distribution's SHA-256): a new Gradle version needs its sum here
+      - name: gradle-wrapper.jar is the official one
+        run: echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

@@ -41,4 +41,11 @@ class NightTest {
         assertEquals(false, nightAnswered(c, "p2p", "a|Ирина", at + 14 * 60, done))
         assertEquals(false, nightAnswered(c.copy(enabled = false), "p2p", "a|Ирина", at, done))
     }
+
+    @Test
+    fun anAccountCanBeLeftOut() {
+        val c = NightConfig(enabled = true, off = mutableSetOf("a"))
+        assertNull(nightDecide(c, "p2p", "a|Ирина", true, day + 20 * 60, emptyMap()))
+        assertEquals(20_000L, nightDecide(c, "p2p", "b|Ирина", true, day + 20 * 60, emptyMap()))
+    }
 }

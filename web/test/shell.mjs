@@ -97,13 +97,35 @@ try {
   same(await p.st((S) => [S.meta.statuses.map((x) => x.id), S.meta.chat_status, S.meta.templates.map((x) => x.id)]),
     [['s-wait', 's-done'], {}, ['t-hello', 't-thanks']], 'a status and a template deleted in the page are gone');
 
+  // «Для каких аккаунтов»: an account can be left out, the last one cannot
+  await p.click('[data-act="feats"]');
+  await p.click('#fmenu >> text=Автоответы');
+  await p.click('[data-off="ai"] [data-id="a1"]');
+  await p.click('[data-off="ai"] [data-id="a2"]');
+  same(await p.st((S) => [S.ai.off, S.night.off]), [['a1'], []], 'the AI is off for one account, never for all');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.say('a1', { ...msg, nid: 9, body: 'Вы тут?' });
+  await p.waitForTimeout(2200);
+  same((await p.sent('a1')).length, 1, 'an account left out gets no answer of the AI');
+
+  // «Функции»: an item can be hidden
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-feat="bc"]');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.click('[data-act="feats"]');
+  same(await p.$$eval('#fmenu b', (x) => x.map((e) => e.textContent)), ['Входящие', 'Автоответы'], 'a hidden item is not in «Функции»');
+  await p.mouse.click(200, 200);
+  await p.waitForTimeout(300);
+
   // deleting an account takes its answers' books with it
   await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; });
   await p.evaluate(() => window.__hoviShell.menu('a1'));
   await p.click('#sheet >> text=Удалить аккаунт');
   await p.click('.hv-dlg [data-v="1"]');
   await p.waitForTimeout(400);
-  same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.ai.log.length]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0], 'nothing of a deleted account stays');
+  same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.ai.log.length, S.ai.off]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0, []], 'nothing of a deleted account stays');
   await p.context().close();
 
   // repeats: one account at its limit does not hold back the other; a refused one waits again

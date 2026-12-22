@@ -68,4 +68,13 @@ class RepeatTest {
         for (e in listOf("E_DUP: Два чата", "Нельзя писать в этот чат", "Чат не найден в списке")) assertFalse(worthRetry(e))
         for (e in listOf("E_LIMIT: Подождите", "Аккаунт не загружен", "E_NOBG")) assertTrue(worthRetry(e))
     }
+
+    @Test fun anAccountCanBeLeftOut() {
+        val c = on(); val b = RepeatBook()
+        b.sentByUs(c, "a", "Иван", "Привет", 2000)
+        c.off += "a"
+        assertTrue(b.due(c, 2000 + 24 * h, 12 * 60).isEmpty())
+        b.sentByUs(c, "a", "Олег", "Привет", 2000)
+        assertEquals(1, b.waiting.size)
+    }
 }

@@ -17,6 +17,8 @@ data class AiConfig(
     var handoffText: String = Ai.HANDOFF_TEXT,
     /** answer only when Hivo Space has not been on screen this long, minutes (0 = always) */
     var awayMin: Int = 0,
+    /** accounts it is switched off for; a new account takes part at once */
+    val off: MutableSet<String> = mutableSetOf(),
 )
 
 val AI_AWAY = listOf(0, 5, 10, 30, 60)

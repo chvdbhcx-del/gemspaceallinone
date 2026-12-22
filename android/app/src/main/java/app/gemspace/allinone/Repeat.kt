@@ -18,6 +18,8 @@ data class RepeatConfig(
     var dailyLimit: Int = 30,
     /** when it was switched on: broadcasts sent before it are not repeated */
     var enabledAt: Long = 0,
+    /** accounts it is switched off for; a new account takes part at once */
+    val off: MutableSet<String> = mutableSetOf(),
 ) {
     fun textFor(sent: String) = if (what == "own") text.ifBlank { REPEAT_TEXT } else sent
 }
@@ -41,7 +43,7 @@ class RepeatBook {
 
     fun sentByUs(c: RepeatConfig, account: String, chat: String, text: String, now: Long) {
         val k = repeatKey(account, chat)
-        if (!c.enabled || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
+        if (!c.enabled || account in c.off || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
         waiting[k] = RepeatTrack(account, chat, text, now)
     }
 
@@ -60,7 +62,7 @@ class RepeatBook {
         if (!c.enabled || (c.night && minute !in REPEAT_NIGHT_TO until REPEAT_NIGHT_FROM)) return emptyList()
         val after = c.afterH * 3600_000L
         waiting.entries.filter { now > it.value.at + after + REPEAT_LATE_MS }.map { it.key }.forEach { waiting.remove(it); done += it }
-        return waiting.values.filter { now >= it.at + after }.sortedBy { it.at }
+        return waiting.values.filter { it.account !in c.off && now >= it.at + after }.sortedBy { it.at }
     }
 
     /** Counts one repeat of [account] today; false when the day's limit is used up. */
