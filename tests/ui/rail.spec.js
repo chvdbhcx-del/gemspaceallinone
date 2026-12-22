@@ -344,6 +344,48 @@ async function main() {
     assert.ok(rows.some((x) => /^Только личные сообщения/.test(x.text)), 'the personal item is there');
   });
 
+  await step('account groups: made in the settings, the picked one leaves only its accounts on the rail and in the lists', async () => {
+    await p.evaluate(() => openOverlay('settings'));
+    await p.waitForSelector('#s-gr-add');
+    const last = async () => { const c = await calls('groups_set'); return c[c.length - 1].list; };
+    await p.locator('#s-gr-add').click();
+    await p.keyboard.type('Работа');
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => window.__calls.some((c) => c[0] === 'groups_set' && c[1].list[0].name === 'Работа'));
+    const ids = await p.$$eval('.gr .chip', (n) => n.map((x) => x.dataset.a));
+    for (const id of ids.slice(0, 2)) await p.locator(`.gr .chip[data-a="${id}"]`).click();
+    await p.locator('.gr .gr-sw', { hasText: 'Свои тихие часы' }).click();
+    await p.waitForSelector('.gr input[data-g="quiet_from"]');
+    const [g] = await last();
+    assert.deepStrictEqual([g.name, g.accounts, g.notify, g.quiet], ['Работа', ids.slice(0, 2), true, true]);
+    // an account is in one group: taken by the second, it leaves the first
+    await p.locator('#s-gr-add').click();
+    await p.locator(`.gr:nth-child(2) .chip[data-a="${ids[0]}"]`).click();
+    assert.deepStrictEqual((await last()).map((x) => x.accounts), [[ids[1]], [ids[0]]]);
+    if (process.env.SHOTS) await p.locator('#s-groups').screenshot({ path: process.env.SHOTS + '/groups-set.png' });
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const groups = { list: [g], current: g.id };
+    await p.evaluate((x) => window.__push({ groups: x }), groups);
+    await p.waitForFunction(() => document.querySelectorAll('#tiles .tile:not([data-leaving])').length === 2);
+    assert.strictEqual(await p.locator('#grp .lbl').textContent(), 'Работа');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/groups-rail.png' });
+    await p.evaluate(() => setPanel(true));
+    await p.waitForSelector('#feed-list .gs-row');
+    const seen = await p.$$eval('#feed-list .gs-row', (n) => [...new Set(n.map((x) => x.dataset.a))]);
+    assert.ok(seen.length && seen.every((id) => g.accounts.includes(id)), 'chats of another account: ' + seen);
+    await p.evaluate(() => setPanel(false));
+    await p.evaluate(() => { window.__menu = null; });
+    await p.locator('#grp').click();
+    await p.waitForFunction(() => window.__menu);
+    const items = await p.evaluate(() => window.__menu.map((x) => [x.text, !!x.checked]));
+    assert.deepStrictEqual(items.slice(0, 2), [['Все аккаунты', false], ['Работа', true]]);
+    await p.evaluate(() => window.__menu[0].action());
+    assert.deepStrictEqual((await calls('group_show')).pop(), { id: '' });
+    await p.evaluate(() => window.__push());
+    await p.waitForFunction((n) => document.querySelectorAll('#tiles .tile:not([data-leaving])').length === n, ids.length);
+  });
+
   await step('broadcast: a status chip shows its chats, they are ticked one by one or all at once, a template fills the text', async () => {
     await p.evaluate(() => openOverlay('broadcast'));
     await p.waitForSelector('#bc-list .bc-row');

@@ -157,6 +157,8 @@ class Store(context: Context?) {
     val labels = mutableListOf<Label>()
     /** "<account id>|<chat name>" -> label ids */
     val chatLabels = mutableMapOf<String, MutableList<String>>()
+    /** «Группы аккаунтов» (Groups.kt) */
+    val groups = Groups()
     /** broadcast messages sent today per account (the daily limit); sentDay is "YYYY-MM-DD" */
     var sentDay = ""
     val sent = mutableMapOf<String, Int>()
@@ -204,6 +206,7 @@ class Store(context: Context?) {
             }
         }
         active = o.optString("active").ifEmpty { null }
+        groups.read(o.optJSONObject("groups"), accounts.map { it.id }.toSet())
         try {
             o.optJSONObject("settings")?.let { s ->
                 settings.notifications = s.optBoolean("notifications", true)
@@ -344,7 +347,7 @@ class Store(context: Context?) {
         val map = JSONObject()
         chatLabels.forEach { (k, v) -> map.put(k, JSONArray(v)) }
         val o = JSONObject().put("accounts", arr).put("active", active ?: "").put("settings", s)
-            .put("labels", ls).put("chatLabels", map)
+            .put("labels", ls).put("chatLabels", map).put("groups", groups.json())
             .put("sentDay", sentDay).put("sent", JSONObject(sent as Map<*, *>))
         val now = System.currentTimeMillis()
         val at = JSONObject()

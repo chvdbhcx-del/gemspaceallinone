@@ -23,7 +23,10 @@ const noteOf = (key) => (state.notes || {})[key] || '';
 const statusOf = (key) => { const id = (state.chat_status || {})[key]; return id ? (state.statuses || []).find((s) => s.id === id) || null : null; };
 const remindOf = (key) => (state.reminders || {})[key] || 0;
 const isDue = (key) => { const at = remindOf(key); return !!at && at <= Date.now(); };
-const dueCount = () => Object.values(state.reminders || {}).filter((at) => at <= Date.now()).length;
+const dueCount = () => {
+  const ids = new Set(railAccounts().map((a) => a.id)); // a group leaves the other accounts out of «Все чаты»
+  return Object.entries(state.reminders || {}).filter(([k, at]) => at <= Date.now() && ids.has(k.slice(0, k.indexOf('|')))).length;
+};
 
 function setNote(key, text) {
   const m = metaOf(); const notes = { ...m.notes };

@@ -50,6 +50,7 @@
     flag: 'M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z',
     clock: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm4.2 14.2L11 13V7h1.5v5.2l4.5 2.7z',
     out: 'M10 17l1.4-1.4-2.6-2.6H20v-2H8.8l2.6-2.6L10 7l-5 5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z',
+    folder: 'M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z',
     trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z',
     edit: 'M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
     sort: 'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',
@@ -228,6 +229,12 @@
   // the account's unread count; for «Только личные сообщения» only personal chats
   function unreadOf(a) { var c = cache(a.id); return a.personalOnly && c.personal >= 0 ? c.personal : (c.unread || 0); }
   function total() { return S.accounts.reduce(function (t, a) { return t + unreadOf(a); }, 0); }
+  // «Группы аккаунтов» (groups.js): the strip, «Входящие», «Все чаты» and their counters show the picked group only
+  var GR = window.GROUPS({ S: S, acc: acc, esc: esc, ico: ico, colors: COLORS, unread: unreadOf, tap: tap, sheet: sheet, close: closeSheet, actions: actionSheet, confirm: confirmSheet,
+    quietNow: function () { return quietNow(); }, within: function (from, to) { return hoursNow(from, to); },
+    changed: function () { if (filter.indexOf('a:') === 0 && !GR.shows(filter.slice(2))) filter = 'all'; save(); renderStrip(); renderList(); } });
+  function totalShown() { return GR.shown().reduce(function (t, a) { return t + unreadOf(a); }, 0); }
+  function feedShown() { return S.feed.filter(function (f) { return GR.shows(f.account); }); }
   function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function sentToday(id) { var x = S.sent[id]; return x && x.day === today() ? x.n : 0; }
   function hm(t) { var d = new Date(t); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
@@ -295,6 +302,7 @@
     document.body.classList.toggle('in-chat', !!(live[id] && live[id].chatOpen));
     if (id === 'home' && S.layout !== 'list') id = 'chats';
     var before = S.active;
+    if (id !== before && acc(id)) GR.reveal(id);
     S.active = id;
     save();
     var list = id === 'chats', home = id === 'home';
@@ -512,7 +520,7 @@
         if (id !== S.active || closed) ac.attention = true;
         save(); renderStrip(); renderList();
         if (closed || (id === S.active && !document.hidden)) return;
-        if (quietNow()) return;
+        if (GR.silent(id)) return;
         banner(ac, o, function () { show(id); var w = win(id); if (!(w && w.__gemspaceOpen && w.__gemspaceOpen(o.nid))) openChat(id, o.title); });
       }
     },
@@ -558,7 +566,7 @@
   // «Функции»: стеклянное меню выплывает над кнопкой капсулы (как в Hivo WA и Hivo Max для iPhone)
   function featsSheet() {
     if (fmenu) return closeFmenu();
-    var fn = S.feed.length, items = [
+    var fn = feedShown().length, items = [
       ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }, 'feed'],
       ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'в выбранные чаты', 0, function () { broadcastSheet(); }, 'bc'],
       ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }, 'auto'],
@@ -589,11 +597,11 @@
   }, true);
   function renderStrip() {
     document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (LOCK.locked() ? ' locked' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '');
-    var t = total();
+    var t = totalShown();
     // Hivo family order: Входящие, Все чаты, Рассылка, Автоответы, the accounts, Добавить, Настройки
-    var fn = S.feed.length, h = '';
+    var fn = feedShown().length, h = GR.tile();
     // Входящие, Все чаты, Рассылка и Автоответы — в плавающей капсуле снизу (renderDock), на полосе только аккаунты
-    S.accounts.forEach(function (a) {
+    GR.shown().forEach(function (a) {
       var l = live[a.id], asleep = !(l && l.frame) || l.patrol, u = unreadOf(a);
       var due = Object.keys(M.reminders).some(function (k) { return k.indexOf(a.id + '|') === 0 && M.reminders[k] <= Date.now(); });
       h += '<button class="tile' + (S.active === a.id ? ' on' : '') + (asleep ? ' sleep' : '') + '" data-id="' + a.id + '" data-hold="acc" aria-label="' + esc(a.name) + '"><span class="ring"></span>' +
@@ -610,7 +618,8 @@
     if (!S.accounts.length) { $('home').hidden = true; $('nav').hidden = true; $('list').hidden = true; }
     if (S.active === 'home') renderHome();
     renderNav();
-    try { if (navigator.setAppBadge) (t ? navigator.setAppBadge(t) : navigator.clearAppBadge()).catch(function () {}); } catch (e) {}
+    var every = total(); // the icon on the Home Screen counts every account
+    try { if (navigator.setAppBadge) (every ? navigator.setAppBadge(every) : navigator.clearAppBadge()).catch(function () {}); } catch (e) {}
   }
 
   // long press anywhere marked data-hold: its menu; the tap that ends a long press does nothing
@@ -645,6 +654,7 @@
     if (name === 'home') return show('home');
     if (name === 'add') return editSheet(null);
     if (name === 'settings') return settings();
+    if (name === 'groups') { tap(); return GR.menu(); }
     if (name === 'dchats') { tap(); return openTab('chats'); }
     if (name === 'feats') { tap(); return featsSheet(); }
     if (name === 'close') return closeSheet();
@@ -663,10 +673,11 @@
     return best;
   }
   function renderHome() {
-    var q = $('hq').value.trim().toLowerCase(), t = total(), n = 0;
-    var h = q ? '' : '<button class="hr' + (t ? ' u' : '') + '" data-open="chats"><span class="a feed">' + ico('chats') + '</span><span class="m"><span class="t"><span class="n">Все чаты</span></span>' +
-      '<span class="b"><span class="p">Чаты всех аккаунтов одним списком</span>' + (t ? '<b>' + cap(t) + '</b>' : '') + '</span></span></button>';
-    S.accounts.forEach(function (a) {
+    var q = $('hq').value.trim().toLowerCase(), t = totalShown(), n = 0;
+    var h = q ? '' : GR.chips() + '<button class="hr' + (t ? ' u' : '') + '" data-open="chats"><span class="a feed">' + ico('chats') + '</span><span class="m"><span class="t"><span class="n">Все чаты</span></span>' +
+      '<span class="b"><span class="p">' + (GR.current() ? 'Чаты этой группы одним списком' : 'Чаты всех аккаунтов одним списком') + '</span>' + (t ? '<b>' + cap(t) + '</b>' : '') + '</span></span></button>';
+    // the search looks through every account, whatever the group
+    (q ? S.accounts : GR.shown()).forEach(function (a) {
       if (q && a.name.toLowerCase().indexOf(q) < 0) return;
       n++;
       var l = live[a.id], asleep = !(l && l.frame) || l.patrol, lc = lastChat(a.id), u = unreadOf(a);
@@ -677,11 +688,13 @@
     });
     if (q && !n) h += emptyBox('search', 'Ничего не найдено', 'Нет аккаунтов с таким названием');
     h += '<button class="addrow" data-act="add">+ Добавить аккаунт</button>';
+    var old = $('hrows').querySelector('.grpchips'), left = old ? old.scrollLeft : 0;
     $('hrows').innerHTML = h;
+    if (left && (old = $('hrows').querySelector('.grpchips'))) old.scrollLeft = left;
   }
   $('hq').addEventListener('input', renderHome);
   $('home').querySelector('.gear').innerHTML = ico('gear');
-  $('hrows').addEventListener('click', function (e) { var r = e.target.closest('[data-open]'); if (r) { tap(); show(r.dataset.open); } });
+  $('hrows').addEventListener('click', function (e) { var g = e.target.closest('[data-grp]'); if (g) { tap(); GR.pick(g.dataset.grp); return; } var r = e.target.closest('[data-open]'); if (r) { tap(); show(r.dataset.open); } });
   function renderNav() {
     if ($('nav').hidden) return;
     var other = 0;
@@ -725,7 +738,7 @@
   $('q').addEventListener('input', renderList);
   $('chips').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить «Входящие»?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = []; save(); renderList(); renderStrip(); }, true); return; }
+    if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить «Входящие»?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = S.feed.filter(function (f) { return !GR.shows(f.account); }); save(); renderList(); renderStrip(); }, true); return; }
     if (b.dataset.f === 'read-all') { tap(); var many = unreadShown.slice(); confirmSheet('Прочитать все?', 'Прочитанными станут чаты из этого списка: ' + many.length + '. Собеседники увидят, что вы прочитали сообщения.', 'Прочитать', function () { markRead(many); }); return; }
     filter = filter === b.dataset.f && b.dataset.f !== 'all' ? 'all' : b.dataset.f; tap(); renderList();
   });
@@ -742,7 +755,7 @@
   function labelsOf(key) { return (S.chatLabels[key] || []).map(function (id) { return S.labels.filter(function (l) { return l.id === id; })[0]; }).filter(Boolean); }
   function rowsAll() {
     var all = [];
-    S.accounts.forEach(function (a) { (cache(a.id).chats || []).forEach(function (c, i) { all.push([a, c, i]); }); });
+    GR.shown().forEach(function (a) { (cache(a.id).chats || []).forEach(function (c, i) { all.push([a, c, i]); }); });
     return all;
   }
   // «Прочитано» / «Прочитать все» (shared/forward.js, __hoviRead); a sleeping account is left alone
@@ -759,18 +772,18 @@
   }
   function renderList() {
     if ($('list').hidden) return;
-    var feed = tab === 'feed';
+    var feed = tab === 'feed', news = feedShown().length;
     $('srchrow').hidden = feed;
-    $('list').querySelector('[data-tab="feed"]').textContent = 'Входящие' + (S.feed.length ? ' · ' + cap(S.feed.length) : '');
+    $('list').querySelector('[data-tab="feed"]').textContent = 'Входящие' + (news ? ' · ' + cap(news) : '');
     var rows = $('rows');
     renderBc();
     if (feed) {
-      $('chips').innerHTML = S.feed.length ? '<button data-f="clear-feed">Очистить</button>' : '';
-      rows.innerHTML = S.feed.length ? S.feed.map(function (f, i) {
-        var a = acc(f.account); if (!a) return '';
+      $('chips').innerHTML = news ? '<button data-f="clear-feed">Очистить</button>' : '';
+      rows.innerHTML = news ? S.feed.map(function (f, i) {
+        var a = acc(f.account); if (!a || !GR.shows(a.id)) return '';
         return '<button class="gr" data-feed="' + i + '"><span class="gw"><span class="c" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span></span>' +
           '<span class="gm"><span class="gt"><span class="fa" style="flex:1">' + esc(a.name) + '</span><small>' + hm(f.time) + '</small></span><span class="gn" style="display:block">' + esc(f.title) + '</span><span class="gp" style="display:block">' + esc(f.body) + '</span></span></button>';
-      }).join('') : emptyBox('bell', 'Новых сообщений нет', 'Здесь появятся сообщения всех аккаунтов, пока Hivo Space открыт');
+      }).join('') : emptyBox('bell', 'Новых сообщений нет', GR.current() ? 'Показаны только аккаунты группы «' + esc(GR.current().name) + '»' : 'Здесь появятся сообщения всех аккаунтов, пока Hivo Space открыт');
       return;
     }
     var q = $('q').value.trim().toLowerCase();
@@ -783,7 +796,7 @@
     $('chips').innerHTML = chip('all', 'Все') + chip('unread', 'Непрочитанные', unread) + (filter === 'unread' && unread ? '<button class="act" data-f="read-all">Прочитать все</button>' : '') + (rem ? chip('remind', 'Напоминания', rem) : '') +
       M.statuses.map(function (s) { var n = all.filter(function (r) { return M.chat_status[metaKey(r[0].id, r[1].name)] === s.id; }).length; return n ? chip('s:' + s.id, s.name, n, s.color) : ''; }).join('') +
       S.labels.map(function (l) { var n = all.filter(function (r) { return (S.chatLabels[metaKey(r[0].id, r[1].name)] || []).indexOf(l.id) >= 0; }).length; return n ? chip('l:' + l.id, l.name, n, l.color) : ''; }).join('') +
-      (S.accounts.length > 1 ? S.accounts.map(function (a) { return chip('a:' + a.id, a.name, 0, a.color); }).join('') : '');
+      (GR.shown().length > 1 ? GR.shown().map(function (a) { return chip('a:' + a.id, a.name, 0, a.color); }).join('') : '');
     var ruled = sortCmp();
     var list = all.filter(function (r) {
       var key = metaKey(r[0].id, r[1].name);
@@ -817,8 +830,8 @@
         '<span class="gb">' + tags + '<span class="gp">' + esc(c.preview) + '</span>' + (c.unread ? '<b' + (muted ? ' class="mute"' : '') + '>' + cap(c.unread) + '</b>' : '') + '</span>' + noteLine + '</span></button>';
     }).join('');
     if (!h) h = q ? emptyBox('search', 'Ничего не найдено', 'Попробуйте другое имя или слово') : filter !== 'all' ? emptyBox('chats', 'Здесь пусто', 'Ни один чат не подходит под этот фильтр') :
-      emptyBox('chats', 'Чатов пока нет', 'Они появятся, когда аккаунты загрузятся');
-    var loading = S.accounts.filter(function (a) { return !cache(a.id).chats.length && live[a.id] && live[a.id].frame; });
+      GR.current() && !GR.shown().length ? emptyBox('folder', 'В группе нет аккаунтов', 'Добавьте их в настройках, «Группы аккаунтов»') : emptyBox('chats', 'Чатов пока нет', 'Они появятся, когда аккаунты загрузятся');
+    var loading = GR.shown().filter(function (a) { return !cache(a.id).chats.length && live[a.id] && live[a.id].frame; });
     if (!q && filter === 'all' && loading.length) h = '<p class="sec soft">' + ico('reload', 'mi spin') + 'Загружаются: ' + esc(loading.map(function (a) { return a.name; }).join(', ')) + '</p>' + h;
     rows.innerHTML = h;
   }
@@ -956,6 +969,7 @@
       if (S.accounts.length >= MAX_ACCOUNTS) { closeSheet(); return note('Не больше ' + MAX_ACCOUNTS + ' аккаунтов'); }
       var nid = uid('a');
       S.accounts.push({ id: nid, name: name.slice(0, 40), color: color });
+      GR.added(nid);
       save(); closeSheet(); show(nid);
     }
     box.querySelector('#eok').addEventListener('click', done);
@@ -964,7 +978,7 @@
   }
   function menu(id) {
     var a = acc(id); if (!a) return;
-    var l = live[id], up = l && l.frame && !l.patrol, i = S.accounts.indexOf(a), vert = S.layout === 'list';
+    var l = live[id], up = l && l.frame && !l.patrol, near = GR.shows(id) ? GR.shown() : S.accounts, i = near.indexOf(a), vert = S.layout === 'list';
     actionSheet(a.name, unreadOf(a) ? 'Непрочитанных: ' + unreadOf(a) : '', [
       { icon: 'edit', label: 'Изменить название и цвет', go: function () { editSheet(id); } },
       { icon: 'reload', label: 'Перезагрузить', go: function () { closeSheet(); sleep(id); if (S.active === id) show(id); else wake(id); } },
@@ -972,14 +986,16 @@
       { icon: 'pin', label: a.pinned ? 'Можно усыплять' : 'Не усыплять', hint: a.pinned ? '' : 'Всегда загружен', go: function () { closeSheet(); a.pinned = !a.pinned; save(); if (a.pinned) wake(id); renderStrip(); } },
       { icon: 'globe', label: 'Прокси', hint: proxyHint(a), go: function () { proxySheet(id); } },
       { icon: 'user', label: a.personalOnly ? 'Все сообщения' : 'Только личные сообщения', hint: a.personalOnly ? 'Сейчас: только личные' : 'Без счётчика групп и каналов', go: function () { closeSheet(); a.personalOnly = !a.personalOnly; save(); renderStrip(); renderList(); } },
+      { icon: 'folder', label: 'Группа', hint: GR.of(id) ? GR.of(id).name : 'Без группы', go: function () { GR.accountMenu(id); } },
       i > 0 ? { icon: 'left', label: vert ? 'Выше' : 'Левее', go: function () { closeSheet(); move(a, -1); } } : null,
-      i < S.accounts.length - 1 ? { icon: 'right', label: vert ? 'Ниже' : 'Правее', go: function () { closeSheet(); move(a, 1); } } : null,
+      i < near.length - 1 ? { icon: 'right', label: vert ? 'Ниже' : 'Правее', go: function () { closeSheet(); move(a, 1); } } : null,
       { icon: 'trash', label: 'Удалить аккаунт', red: true, go: function () { confirmDelete(id); } },
     ]);
   }
   function move(a, d) {
-    var i = S.accounts.indexOf(a); if (i + d < 0 || i + d >= S.accounts.length) return;
-    S.accounts.splice(i, 1); S.accounts.splice(i + d, 0, a); save(); renderStrip(); renderList();
+    // past the neighbour one sees: the accounts of other groups are skipped
+    var near = GR.shows(a.id) ? GR.shown() : S.accounts, to = near[near.indexOf(a) + d]; if (!to) return;
+    var at = S.accounts.indexOf(to); S.accounts.splice(S.accounts.indexOf(a), 1); S.accounts.splice(at, 0, a); save(); renderStrip(); renderList();
   }
   function confirmDelete(id) {
     var a = acc(id);
@@ -992,6 +1008,7 @@
       var p = id + '|';
       [M.notes, M.chat_status, M.reminders, S.chatLabels].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k.indexOf(p) === 0) delete m[k]; }); });
       setCookie('hovi_px_' + id, '');
+      GR.removed(id);
       S.accounts = S.accounts.filter(function (x) { return x.id !== id; });
       delete S.cache[id]; delete live[id]; delete S.sent[id]; delete S.sentAt[id];
       S.feed = S.feed.filter(function (f) { return f.account !== id; });
@@ -1407,7 +1424,7 @@
       night: { enabled: S.night.enabled, from: S.night.from, to: S.night.to, away_min: S.night.away, text: S.night.text || NIGHT_TEXT, accounts: on(S.night) },
       ai: { enabled: S.ai.enabled, provider: S.ai.provider, model: S.ai.model, persona: S.ai.persona, knowledge: S.ai.knowledge, handoff_text: S.ai.handoffText, away_min: S.ai.away, accounts: on(S.ai) },
       repeat: { enabled: S.rp.enabled, after_h: S.rp.afterH, what: S.rp.what, text: S.rp.text, night: S.rp.night, daily_limit: S.rp.limit, accounts: on(S.rp) },
-      labels: S.labels, chat_labels: S.chatLabels,
+      labels: S.labels, chat_labels: S.chatLabels, groups: { list: S.groups.list, current: '' },
       notes: M.notes, statuses: M.statuses, chat_status: M.chat_status, reminders: M.reminders, templates: M.templates,
     }, null, 2);
   }
@@ -1488,6 +1505,7 @@
     Object.keys(cl).forEach(function (k) { var n = rk(k); if (n && Array.isArray(cl[k])) { var v = cl[k].filter(function (id) { return S.labels.some(function (l) { return l.id === id; }); }); if (v.length) S.chatLabels[n] = v; } });
     ['notes', 'chat_status', 'reminders'].forEach(function (m) { var src = o[m] || {}; Object.keys(src).forEach(function (k) { var n = rk(k); if (n) M[m][n] = src[k]; }); });
     applyMeta('', { statuses: o.statuses, templates: o.templates });
+    GR.restore(o.groups, re);
     importAuto(o, re);
     renderStrip(); if (S.active === 'chats') renderList();
     note('Загружено: добавлено ' + added + ', обновлено ' + updated + '. В новые аккаунты войдите заново');
@@ -1618,9 +1636,10 @@
   /** A send that ended without a clear refusal: the message may be in the chat (as lib.rs may_have_gone). */
   function mayHaveGone(err) { return /^(TIMEOUT|GONE)/.test(err || '') || err === 'Страница не ответила'; }
   /** «Тихие часы» are on now, by the phone's clock. */
-  function quietNow() {
-    var from = parseHm(S.quiet.from), to = parseHm(S.quiet.to), d = new Date();
-    return !!S.quiet.on && from !== null && to !== null && nightKey(from, to, d.getHours() * 60 + d.getMinutes()) !== null;
+  function quietNow() { return !!S.quiet.on && hoursNow(S.quiet.from, S.quiet.to); }
+  function hoursNow(a, b) {
+    var from = parseHm(a), to = parseHm(b), d = new Date();
+    return from !== null && to !== null && nightKey(from, to, d.getHours() * 60 + d.getMinutes()) !== null;
   }
   function nightReply(id, chat, kind) {
     var n = S.night;
@@ -2007,6 +2026,7 @@
       '<div class="slbl">Меню «Функции»</div><div class="scard">' + [['feed', 'Входящие'], ['bc', 'Рассылка'], ['auto', 'Автоответы']].map(function (f) {
         return '<div class="srow"><div class="st"><b>' + f[1] + '</b></div><button class="sw' + (S.feats[f[0]] ? ' on' : '') + '" data-feat="' + f[0] + '" role="switch" aria-checked="' + S.feats[f[0]] + '" aria-label="' + f[1] + ' в меню «Функции»"></button></div>';
       }).join('') + '</div>' +
+      '<div class="slbl">Аккаунты</div><div class="mgroup"><button class="mi" data-go="groups">' + ico('folder') + '<span>Группы аккаунтов</span><small>' + GR.hint() + '</small></button></div>' +
       '<div class="slbl">Спящий режим</div><div class="scard">' +
       '<div class="srow"><div class="st"><b>Загружено одновременно</b><small>Остальные спят и просыпаются по нажатию. Больше трёх iPhone может не потянуть</small></div>' +
       '<div class="stp"><button data-s="-" aria-label="Меньше">−</button><span id="smax">' + S.maxAwake + '</span><button data-s="+" aria-label="Больше">+</button></div></div>' +
@@ -2042,7 +2062,7 @@
         return;
       }
       var g = e.target.closest('[data-go]');
-      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'sort') sortSheet(); if (v === 'lock') LOCK.sheet({ sheet: sheet, close: closeSheet, done: note }); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
+      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'sort') sortSheet(); if (v === 'groups') GR.settings(); if (v === 'lock') LOCK.sheet({ sheet: sheet, close: closeSheet, done: note }); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
       var ft = e.target.closest('[data-feat]');
       if (ft) {
         tap(); var k = ft.dataset.feat, on = !S.feats[k];

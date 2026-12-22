@@ -208,7 +208,7 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         try {
             contentResolver.openOutputStream(uri, "wt")?.use {
-                it.write(Backup.write(store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat)).toByteArray())
+                it.write(Backup.write(store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat), store.groups).toByteArray())
             }
             Toast.makeText(this, "Резервная копия сохранена", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
@@ -224,7 +224,7 @@ class MainActivity : AppCompatActivity() {
                 if (bytes.size > 5_000_000) throw IllegalArgumentException("Файл слишком большой для резервной копии Hivo Space")
                 String(bytes)
             } ?: return@registerForActivityResult
-            val (added, updated) = Backup.restore(text, store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat)) { store.newId() }
+            val (added, updated) = Backup.restore(text, store.accounts, store.settings, store.labels, store.chatLabels, store.meta, BackupAuto(store.night, store.ai, store.repeat), store.groups) { store.newId() }
             store.save()
             views.values.forEach { it.settings.textZoom = store.settings.uiScale }
             enforceSleep(); updateKeepAlive(); render(); refreshList()
@@ -677,6 +677,15 @@ class MainActivity : AppCompatActivity() {
             "lock" -> LockScreen(this, { "Неверный пароль" }, {}).show()
             "lockset" -> openSettings("lock")
             "lockpass" -> { openSettings("lock"); passwordDialog("Пароль на Hivo Space", "Сохранить", fresh = true, { _, _ -> null }) {} }
+            "groups", "group", "grouped" -> {
+                store.groups.list += Group("g1", "Работа", Store.COLORS[0], mutableListOf("a1", "a2", "a3"), quiet = true)
+                store.groups.list += Group("g2", "Личное", Store.COLORS[4], mutableListOf("a6"), notify = false)
+                when (screen) {
+                    "groups" -> openSettings("groups")
+                    "group" -> editGroup(store.groups.list[0]) {}
+                    else -> { store.groups.current = "g1"; feedTab = "all"; openList() }
+                }
+            }
             "quiet" -> { store.settings.quiet = true; openSettings() }
             "sort" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList(); openSettings("sort") }
             "sorted" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList() }
@@ -1155,7 +1164,7 @@ class MainActivity : AppCompatActivity() {
         val featsOn = fmenu != null || (listOpen && feedTab == "new")
         // unread chats on «Чаты», new messages of the feed on «Функции» (or a honey dot while something works by itself)
         val n = unreadChats()
-        val f = if (store.settings.showInbox) feed.size else 0
+        val f = if (store.settings.showInbox) shownFeedItems().size else 0
         dockRow.addView(dockButton(R.drawable.ic_chats, "Чаты", chatsOn, n, shownFeed, false) {
             closeFmenu()
             when {
@@ -1377,7 +1386,7 @@ class MainActivity : AppCompatActivity() {
         val accent = ContextCompat.getColor(this, R.color.accentText)
         val d = android.app.Dialog(this, R.style.Theme_Gemspace_Glass)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        val f = feed.size
+        val f = shownFeedItems().size
         fun item(icon: Int, title: String, sub: String, n: Int, act: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1517,7 +1526,7 @@ class MainActivity : AppCompatActivity() {
         if (!now) renderDock()
     }
 
-    private fun unreadChats() = store.accounts.sumOf { a -> (chats[a.id] ?: emptyList()).count { it.unread > 0 } }
+    private fun unreadChats() = shownAccounts().sumOf { a -> (chats[a.id] ?: emptyList()).count { it.unread > 0 } }
 
     private fun feedTime(ms: Long): String {
         val today = android.text.format.DateUtils.isToday(ms)
@@ -1701,7 +1710,7 @@ class MainActivity : AppCompatActivity() {
     private fun fillList() {
         val tabs = listOf("all", "new")
         listTabs.removeAllViews()
-        val feedN = feed.size
+        val feedN = shownFeedItems().size
         listTabs.addView(segmented(listOf("Все чаты", if (feedN > 0) "Входящие · $feedN" else "Входящие"), tabs.indexOf(feedTab)) { i ->
             if (tabs[i] != feedTab) bcHandler.postDelayed({ if (!isDestroyed) { feedTab = tabs[i]; listShown.clear(); listScroll.scrollTo(0, 0); fillList() } }, 180)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -1738,8 +1747,8 @@ class MainActivity : AppCompatActivity() {
     private fun fillChats() {
         val muted = ContextCompat.getColor(this, R.color.muted)
         if (chatFilter != null && chatFilter != UNREAD && chatFilter != REMIND && chatFilter?.startsWith(LABEL) != true && chatFilter?.startsWith(STATUS) != true &&
-            store.find(chatFilter!!) == null) chatFilter = null
-        val all = store.accounts.flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
+            shownAccounts().none { it.id == chatFilter }) chatFilter = null
+        val all = shownAccounts().flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
             .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
         val ruled = store.settings.chatSort
         val order = meta.statuses.map { it.id }
@@ -1771,7 +1780,7 @@ class MainActivity : AppCompatActivity() {
                 setOnLongClickListener { editLabel(l, null); true }
             })
         }
-        for (a in store.accounts) addChip(chip(a.name, 0, a.color, chatFilter == a.id) { chatFilter = a.id; fillList() })
+        for (a in shownAccounts()) addChip(chip(a.name, 0, a.color, chatFilter == a.id) { chatFilter = a.id; fillList() })
         val q = listQuery.trim().lowercase()
         val rows = all.filter { (a, c, _) ->
             val key = "${a.id}|${c.name}"
@@ -1787,7 +1796,7 @@ class MainActivity : AppCompatActivity() {
                 .sortedWith(compareBy(ChatSort.BY_RANK) { it.second }).map { it.first } }
         // accounts whose list has not come yet: a compact row with a spinner on top, not a footnote; only the
         // awake ones load, the sleeping ones say so and load on a tap
-        val missing = store.accounts.filter { chats[it.id].isNullOrEmpty() }
+        val missing = shownAccounts().filter { chats[it.id].isNullOrEmpty() }
         val loading = missing.filter { views.containsKey(it.id) }
         val asleep = missing.filter { !views.containsKey(it.id) && canLoad(it.id) }
         if (asleep.isNotEmpty()) listRows.addView(TextView(this).apply {
@@ -2049,7 +2058,7 @@ class MainActivity : AppCompatActivity() {
     private fun fillFeed() {
         val fg = ContextCompat.getColor(this, R.color.fg)
         val muted = ContextCompat.getColor(this, R.color.muted)
-        val items = feed.items().filter { store.find(it.account) != null }
+        val items = shownFeedItems()
         if (items.isNotEmpty()) {
             // a text button in the accent (not a muted header-like line); it empties the whole feed, so it asks first
             addChip(TextView(this).apply {
@@ -2061,14 +2070,18 @@ class MainActivity : AppCompatActivity() {
                     HvDialog(this@MainActivity)
                         .setTitle("Очистить «Входящие»?")
                         .setMessage("Пропадёт только этот список. В чатах Gem Space сообщения останутся.")
-                        .setPositiveButton("Очистить") { _, _ -> feed.clear(null); render(); fillList() }
+                        .setPositiveButton("Очистить") { _, _ ->
+                            // a group on the strip: only what is shown goes
+                            if (store.groups.shown == null) feed.clear(null) else shownAccounts().forEach { feed.clear(it.id) }
+                            render(); fillList()
+                        }
                         .setNegativeButton("Отмена", null)
                         .show()
                 }
             })
         }
         if (items.isEmpty()) {
-            listRows.addView(emptyBox(R.drawable.ic_bell, "Новых сообщений нет", "Здесь появятся сообщения всех аккаунтов, как только придут"))
+            listRows.addView(emptyBox(R.drawable.ic_bell, "Новых сообщений нет", if (store.groups.shown == null) "Здесь появятся сообщения всех аккаунтов, как только придут" else "Здесь появятся сообщения аккаунтов этой группы, как только придут"))
         }
         for (item in items) {
             val a = store.find(item.account) ?: continue
@@ -3320,7 +3333,9 @@ class MainActivity : AppCompatActivity() {
         strip.removeAllViews()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
         // Входящие, Все чаты, Рассылка and Автоответы live in the capsule at the bottom (renderDock); the strip has the accounts
-        for (a in store.accounts) {
+        val onStrip = shownAccounts()
+        if (store.groups.list.isNotEmpty() && store.accounts.isNotEmpty()) strip.addView(groupTile())
+        for (a in onStrip) {
             // while "Все чаты" is open, its tile is the chosen one
             val active = a.id == store.active && !listOpen
             val tile = tileFrame(a.name).apply {
@@ -3435,7 +3450,7 @@ class MainActivity : AppCompatActivity() {
         shownUnread.clear()
         store.accounts.forEach { shownUnread[it.id] = counted(it) }
         shownTiles.clear()
-        store.accounts.forEach { shownTiles += it.id }
+        onStrip.forEach { shownTiles += it.id }
         shownActive = if (listOpen) null else store.active
         val showWelcome = store.accounts.isEmpty()
         if (showWelcome && welcome.visibility != View.VISIBLE) {
@@ -3518,6 +3533,190 @@ class MainActivity : AppCompatActivity() {
         if (show) pageProgress.bringToFront()
     }
 
+    /** The app's tick after the words of a menu item that is on. */
+    private fun ticked(text: String, on: Boolean): CharSequence {
+        val s = android.text.SpannableStringBuilder(text)
+        if (on) ContextCompat.getDrawable(this, R.drawable.ic_check)?.mutate()?.let { d ->
+            d.setBounds(0, 0, dp(18), dp(18))
+            d.setTint(ContextCompat.getColor(this, R.color.accentText))
+            s.append("   ")
+            s.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), s.length - 1, s.length, 0)
+        }
+        return s
+    }
+
+    // ---------- «Группы аккаунтов» (Groups.kt) ----------
+
+    /** The accounts on the strip and in the common lists: every one, or those of the picked group. */
+    private fun shownAccounts(): List<Account> = store.accounts.filter { store.groups.shows(it.id) }
+
+    /** New messages of those accounts. */
+    private fun shownFeedItems(): List<FeedItem> = feed.items().filter { store.find(it.account) != null && store.groups.shows(it.account) }
+
+    private fun groupsChanged() { store.save(); render(); refreshList() }
+
+    /** The folder in front of the accounts: the picked group's name and colour, and the menu that picks another. */
+    private fun groupTile(): View {
+        val g = store.groups.shown
+        val rest = if (g == null) 0 else store.accounts.filter { it.id !in g.accounts }.sumOf { counted(it) }
+        return toolTile(R.drawable.ic_folder, g?.name ?: "Группы") {}.apply {
+            if (g != null) (getChildAt(0) as ImageView).setColorFilter(g.color)
+            // unread messages in the accounts the group leaves out
+            if (rest > 0) addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(ContextCompat.getColor(context, R.color.accent))
+                    setStroke(dp(2), ContextCompat.getColor(context, R.color.bar))
+                }
+            }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.START or Gravity.TOP).apply { leftMargin = avatarRightPx() - dp(10); topMargin = dp(AVATAR_TOP - 1) })
+            contentDescription = if (g == null) "Группы аккаунтов" else "Группа «${g.name}», показаны только её аккаунты" + if (rest > 0) ", непрочитанных в остальных: $rest" else ""
+            setOnClickListener { groupMenu(this) }
+            setOnLongClickListener { groupMenu(this); true }
+        }
+    }
+
+    private fun groupMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        val groups = store.groups
+        m.menu.add(0, 0, 0, ticked("Все аккаунты", groups.shown == null))
+        groups.list.forEachIndexed { i, g -> m.menu.add(0, i + 1, i + 1, ticked(g.name, g === groups.shown)) }
+        m.menu.add(1, 100, 100, "Настроить группы…")
+        if (Build.VERSION.SDK_INT >= 28) m.menu.setGroupDividerEnabled(true)
+        m.setOnMenuItemClickListener {
+            if (it.itemId == 100) openSettings("groups") else {
+                groups.current = groups.list.getOrNull(it.itemId - 1)?.id ?: ""
+                groupsChanged()
+            }
+            true
+        }
+        m.show()
+    }
+
+    /** «Группа…» of an account: into one of them, or out of any. */
+    private fun pickGroup(a: Account) {
+        val groups = store.groups
+        if (groups.list.isEmpty()) { openSettings("groups"); return }
+        val names = listOf("Без группы") + groups.list.map { it.name }
+        HvDialog(this).setTitle("Группа аккаунта «${a.name}»")
+            .setSingleChoiceItems(names.toTypedArray(), groups.list.indexOf(groups.of(a.id)) + 1) { d, i ->
+                groups.put(a.id, groups.list.getOrNull(i - 1)?.id ?: ""); groupsChanged(); d.dismiss()
+            }
+            .setNeutralButton("Настроить") { _, _ -> openSettings("groups") }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    /** The settings' «Группы аккаунтов»: the groups, and the button that makes one. */
+    private fun groupsCard(sheet: Sheet) {
+        val card = sheet.card()
+        fun paint() {
+            card.removeAllViews()
+            val groups = store.groups.list
+            sheet.row(card, R.drawable.ic_folder, "Группы", "Например, «Работа» и «Личное». В строке аккаунтов, во «Входящих» и «Всех чатах» остаются аккаунты выбранной группы, остальные работают как обычно",
+                if (groups.size < Groups.MAX) sheet.smallButton("Добавить") { editGroup(null) { paint() } } else null)
+            for (g in groups) {
+                val rules = if (!g.notify) "без уведомлений" else if (g.quiet) "тихо с ${g.quietFrom} до ${g.quietTo}" else null
+                val names = g.accounts.mapNotNull { store.find(it)?.name }
+                val sub = listOfNotNull(if (names.isEmpty()) "пока без аккаунтов" else names.joinToString(", "), rules).joinToString(" · ")
+                sheet.row(card, R.drawable.ic_folder, g.name, sub, sheet.smallButton("Изменить") { editGroup(g) { paint() } }).apply {
+                    (getChildAt(0) as ImageView).setColorFilter(g.color)
+                    setOnClickListener { editGroup(g) { paint() } }
+                }
+            }
+        }
+        paint()
+    }
+
+    /** One group: its name, colour, accounts, notifications and quiet hours. Nothing is kept until «Сохранить». */
+    private fun editGroup(g: Group?, done: () -> Unit) {
+        val groups = store.groups
+        val sheet = Sheet()
+        var color = g?.color ?: (Store.COLORS.firstOrNull { c -> groups.list.none { it.color == c } } ?: Store.COLORS[0])
+        val icon = FrameLayout(this)
+        val tile = sheet.avatar(color, "")
+        icon.addView(tile, FrameLayout.LayoutParams(dp(72), dp(72)))
+        val folder = ImageView(this).apply { setImageResource(R.drawable.ic_folder); setColorFilter(inkOn(color)) }
+        icon.addView(folder, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+        sheet.hero(icon, g?.name ?: "Новая группа", "Аккаунт может быть только в одной группе")
+        val card = sheet.card().apply { setPadding(dp(16), dp(16), dp(16), dp(12)) }
+        card.addView(sheet.fieldLabel("Название"))
+        val name = styleField(EditText(this).apply {
+            setText(g?.name ?: ""); hint = "Например, Работа"; isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(android.text.InputFilter.LengthFilter(Groups.NAME_MAX))
+        })
+        card.addView(name)
+        card.addView(sheet.fieldLabel("Цвет").apply { setPadding(0, dp(16), 0, 0) })
+        card.addView(swatches(color) { c ->
+            color = c
+            (tile.background as GradientDrawable).setColor(c); folder.setColorFilter(inkOn(c)); sheet.pop(icon)
+        })
+        // the accounts one under another: their names may be long
+        val inside = LinkedHashSet<String>(g?.accounts ?: emptyList())
+        if (store.accounts.isNotEmpty()) {
+            sheet.section("Аккаунты")
+            val ca = sheet.card()
+            for (a in store.accounts) {
+                val other = groups.of(a.id)?.takeIf { it !== g }
+                val sw = sheet.toggle(ca, R.drawable.ic_folder, a.name, other?.let { "Сейчас в группе «${it.name}»" }, a.id in inside)
+                val row = sw.parent as LinearLayout
+                row.removeViewAt(0)
+                row.addView(TextView(this).apply {
+                    text = tileInitials(a.name); textSize = 13f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(inkOn(a.color))
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(a.color) }
+                }, 0, LinearLayout.LayoutParams(dp(36), dp(36)))
+                sw.setOnCheckedChangeListener { _, on -> if (on) inside += a.id else inside -= a.id }
+            }
+        }
+        sheet.section("Уведомления")
+        val cn = sheet.card()
+        val notify = sheet.toggle(cn, R.drawable.ic_bell, "Уведомления", "О новых сообщениях в аккаунтах группы", g?.notify ?: true)
+        var from = g?.quietFrom ?: "22:00"
+        var to = g?.quietTo ?: "08:00"
+        val quiet = sheet.toggle(cn, R.drawable.ic_moon, "Свои тихие часы", "Вместо общих тихих часов", g?.quiet ?: false)
+        val hours = quietTimes(sheet, { from }, { from = it }, { to }, { to = it })
+        cn.addView(hours)
+        fun sync() {
+            (quiet.parent as View).visibility = if (notify.isChecked) View.VISIBLE else View.GONE
+            setShown(hours, notify.isChecked && quiet.isChecked)
+        }
+        sync()
+        notify.setOnCheckedChangeListener { _, _ -> sync() }
+        quiet.setOnCheckedChangeListener { _, _ -> sync() }
+        sheet.primary(if (g == null) "Создать" else "Сохранить", sticky = true) {
+            val n = name.text.toString().trim()
+            val group = g ?: Group("g" + System.currentTimeMillis().toString(36), "Группа ${groups.list.size + 1}", color).also { groups.list += it }
+            if (n.isNotEmpty()) group.name = n
+            group.color = color
+            group.notify = notify.isChecked
+            group.quiet = quiet.isChecked
+            group.quietFrom = from; group.quietTo = to
+            for (a in store.accounts) if (a.id in inside) groups.put(a.id, group.id) else group.accounts.remove(a.id)
+            groupsChanged(); done(); sheet.dismiss()
+        }
+        if (g != null) sheet.ghost("Удалить группу", sticky = true) {
+            confirmDelete("Удалить группу «${g.name}»?", "Её аккаунты останутся, но без группы.") { groups.remove(g); groupsChanged(); done(); sheet.dismiss() }
+        }
+        sheet.show()
+    }
+
+    /** «С … до …» under a «тихие часы» switch: two buttons that open the clock. */
+    private fun quietTimes(sheet: Sheet, from: () -> String, setFrom: (String) -> Unit, to: () -> String, setTo: (String) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(48), 0, 0, dp(12))
+        fun time(before: String, get: () -> String, set: (String) -> Unit) {
+            addView(TextView(context).apply { text = before; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(if (childCount > 0) dp(12) else 0, 0, dp(8), 0) })
+            addView(sheet.smallButton(get()) {}.apply {
+                contentDescription = "Тихие часы $before ${get()}"
+                setOnClickListener {
+                    val at = parseHm(get()) ?: 0
+                    android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
+                        set(hm(h * 60 + m)); text = get(); contentDescription = "Тихие часы $before ${get()}"
+                    }, at / 60, at % 60, true).show()
+                }
+            })
+        }
+        time("С", from, setFrom)
+        time("до", to, setTo)
+    }
+
     private fun accountMenu(anchor: View, a: Account) {
         // androidx PopupMenu, styled by the theme's popupMenuStyle: card fill, R_MD corners, a hairline
         val m = PopupMenu(this, anchor)
@@ -3526,27 +3725,18 @@ class MainActivity : AppCompatActivity() {
         if (views.containsKey(a.id) && a.id != store.active) m.menu.add(0, 3, 2, "Усыпить сейчас")
         // a state, shown as the app's tick after the words (not a stock square checkbox), rather than a command
         // that flips its wording
-        val keep = android.text.SpannableStringBuilder("Не усыплять")
-        if (a.pinned) ContextCompat.getDrawable(this, R.drawable.ic_check)?.mutate()?.let { d ->
-            d.setBounds(0, 0, dp(18), dp(18))
-            d.setTint(ContextCompat.getColor(this, R.color.accentText))
-            keep.append("   ")
-            keep.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), keep.length - 1, keep.length, 0)
-        }
-        m.menu.add(0, 4, 3, keep).setContentDescription(if (a.pinned) "Не усыплять, включено" else "Не усыплять, выключено")
-        val only = android.text.SpannableStringBuilder("Только личные сообщения")
-        if (a.personalOnly) ContextCompat.getDrawable(this, R.drawable.ic_check)?.mutate()?.let { d ->
-            d.setBounds(0, 0, dp(18), dp(18))
-            d.setTint(ContextCompat.getColor(this, R.color.accentText))
-            only.append("   ")
-            only.setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), only.length - 1, only.length, 0)
-        }
-        m.menu.add(0, 8, 3, only).setContentDescription(if (a.personalOnly) "Только личные сообщения, включено" else "Только личные сообщения, выключено")
+        m.menu.add(0, 4, 3, ticked("Не усыплять", a.pinned)).setContentDescription(if (a.pinned) "Не усыплять, включено" else "Не усыплять, выключено")
+        m.menu.add(0, 8, 3, ticked("Только личные сообщения", a.personalOnly)).setContentDescription(if (a.personalOnly) "Только личные сообщения, включено" else "Только личные сообщения, выключено")
+        m.menu.add(0, 9, 3, store.groups.of(a.id)?.let { "Группа: ${it.name}" } ?: "Группа…")
         val i = store.accounts.indexOf(a)
         // an old WebView keeps one login for the first account only: that one stays first
         val fixed = if (multiProfile) 0 else 1
-        if (i > fixed) m.menu.add(0, 5, 4, "Переместить влево")
-        if (i >= fixed && i < store.accounts.size - 1) m.menu.add(0, 6, 5, "Переместить вправо")
+        // to the place of the next tile on the strip: a group may hide the accounts between them
+        val near = shownAccounts().map { store.accounts.indexOf(it) }
+        val left = near.lastOrNull { it < i && it >= fixed }
+        val right = near.firstOrNull { it > i }
+        if (left != null && i > fixed) m.menu.add(0, 5, 4, "Переместить влево")
+        if (right != null && i >= fixed) m.menu.add(0, 6, 5, "Переместить вправо")
         // the destructive item apart, in the danger colour
         m.menu.add(1, 7, 6, android.text.SpannableString("Удалить аккаунт…").apply {
             setSpan(android.text.style.ForegroundColorSpan(ContextCompat.getColor(this@MainActivity, R.color.danger)), 0, length, 0)
@@ -3563,11 +3753,12 @@ class MainActivity : AppCompatActivity() {
                 4 -> { a.pinned = !a.pinned; store.save(); if (a.pinned) wakeHidden(a.id); enforceSleep(); render() }
                 5, 6 -> {
                     store.accounts.removeAt(i)
-                    store.accounts.add((if (it.itemId == 5) i - 1 else i + 1).coerceIn(0, store.accounts.size), a)
+                    store.accounts.add(((if (it.itemId == 5) left else right) ?: i).coerceIn(0, store.accounts.size), a)
                     store.save(); render()
                 }
                 7 -> confirmRemove(a)
                 8 -> { a.personalOnly = !a.personalOnly; store.save(); render() }
+                9 -> pickGroup(a)
             }
             true
         }
@@ -3666,6 +3857,8 @@ class MainActivity : AppCompatActivity() {
                 // every account counts personal chats only («для всех аккаунтов»): so does a new one
                 acc.personalOnly = store.accounts.isNotEmpty() && store.accounts.all { it.personalOnly }
                 store.accounts += acc
+                // it joins the group on the strip: it would not be seen there otherwise
+                store.groups.put(acc.id, store.groups.current)
                 store.save()
                 switchTo(acc.id)
             } else {
@@ -3814,24 +4007,8 @@ class MainActivity : AppCompatActivity() {
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
         val quietOn = sheet.toggle(c1, R.drawable.ic_moon, "Тихие часы", "В это время нет уведомлений о новых сообщениях. Счётчики и «Входящие» работают, напоминания приходят", s.quiet)
-        val quietBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(48), 0, 0, dp(12))
-            visibility = if (s.quiet) View.VISIBLE else View.GONE
-            fun time(before: String, get: () -> String, set: (String) -> Unit) {
-                addView(TextView(context).apply { text = before; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(if (childCount > 0) dp(12) else 0, 0, dp(8), 0) })
-                addView(sheet.smallButton(get()) {}.apply {
-                    contentDescription = "Тихие часы $before ${get()}"
-                    setOnClickListener {
-                        val at = parseHm(get()) ?: 0
-                        android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
-                            set(hm(h * 60 + m)); text = get(); contentDescription = "Тихие часы $before ${get()}"; store.save()
-                        }, at / 60, at % 60, true).show()
-                    }
-                })
-            }
-            time("С", { s.quietFrom }) { s.quietFrom = it }
-            time("до", { s.quietTo }) { s.quietTo = it }
-        }
+        val quietBox = quietTimes(sheet, { s.quietFrom }, { s.quietFrom = it; store.save() }, { s.quietTo }, { s.quietTo = it; store.save() })
+            .apply { visibility = if (s.quiet) View.VISIBLE else View.GONE }
         c1.addView(quietBox)
         quietOn.setOnCheckedChangeListener { _, on -> s.quiet = on; store.save(); setShown(quietBox, on) }
         val preview = sheet.toggle(c1, R.drawable.ic_text, "Текст сообщения", "Показывать в уведомлении, а не только имя", s.notifyPreview)
@@ -3873,6 +4050,8 @@ class MainActivity : AppCompatActivity() {
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одним списком", s.showInbox) { s.showInbox = it }
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
         barToggle(R.drawable.ic_bot, "Автоответы", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
+        val groupsSection = sheet.section("Группы аккаунтов")
+        groupsCard(sheet)
         val lockSection = sheet.section("Блокировка")
         lockCard(sheet)
         // «Спящий режим» right after «Общие»: the family order of settings sections
@@ -4176,7 +4355,7 @@ class MainActivity : AppCompatActivity() {
             updateKeepAlive()
             render()
         }
-        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; else -> null })
+        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; "groups" -> groupsSection; else -> null })
     }
 
     /** A full-screen sheet in the welcome screen's look: hero on top, cards of rows, big buttons. Children rise one after another. */
@@ -4405,6 +4584,8 @@ class MainActivity : AppCompatActivity() {
         if (id in crashed) { crashed -= id; crashTimes.remove(id) }
         // opened during a check: from now on a normal awake account
         patrolVisits.remove(id)
+        // the strip must show it; at the start the group picked before stays
+        if (store.active != id) store.groups.reveal(id)
         store.active = id
         store.save()
         attention.remove(id)
@@ -4656,7 +4837,7 @@ class MainActivity : AppCompatActivity() {
         render()
         refreshList()
         if (visible) return
-        if (!store.settings.notifiesAt(clockMinute())) return
+        if (!store.groups.notifies(id, store.settings, clockMinute())) return
         val title = o.optString("title").take(120)
         val body = if (store.settings.notifyPreview) o.optString("body").take(300) else "Новое сообщение"
         Notifier.message(this, account, title, body)
@@ -4737,7 +4918,7 @@ class MainActivity : AppCompatActivity() {
             // more unread chats than at its last check: announced (not at the first check after a start)
             if (a != null && before != null && after > before && store.active != id) {
                 attention += id
-                if (s.notifiesAt(clockMinute())) Notifier.message(this, a, "", "Новых сообщений: ${after - before}")
+                if (store.groups.notifies(id, s, clockMinute())) Notifier.message(this, a, "", "Новых сообщений: ${after - before}")
             }
             render(); refreshList()
         }
@@ -4913,6 +5094,7 @@ class MainActivity : AppCompatActivity() {
         // an old WebView has one login, the first account's: only removing that one clears it
         val wasFirst = store.accounts.firstOrNull() === a
         store.accounts.remove(a)
+        store.groups.put(a.id, "")
         accountAvatars.remove(a.id)
         crashed -= a.id; crashTimes.remove(a.id)
         unread.remove(a.id)
@@ -4944,7 +5126,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (store.active == a.id) store.active = null
         store.save()
-        val next = store.active ?: store.accounts.firstOrNull()?.id
+        val next = store.active ?: (shownAccounts().firstOrNull() ?: store.accounts.firstOrNull())?.id
         if (next != null) switchTo(next) else render()
     }
 

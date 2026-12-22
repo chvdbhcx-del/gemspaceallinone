@@ -4,6 +4,7 @@
 
 mod crm;
 mod feed;
+mod groups;
 mod lock;
 mod night;
 mod ai;
@@ -410,6 +411,8 @@ struct StateView {
     chats: HashMap<String, Vec<ChatRow>>,
     labels: Vec<Label>,
     chat_labels: BTreeMap<String, Vec<String>>,
+    /// «Группы аккаунтов» and the one the rail shows
+    groups: groups::Groups,
     /// notes, statuses and reminders of chats
     #[serde(flatten)]
     meta: ChatMeta,
@@ -473,6 +476,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         chats: live.chats.clone(),
         labels: store.labels.clone(),
         chat_labels: store.chat_labels.clone(),
+        groups: store.groups.clone(),
         meta: store.meta.clone(),
         templates: store.templates.clone(),
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
@@ -1575,6 +1579,10 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         // another account (not the first one shown): its page comes in from the left (inject.js)
         animate = store.active.as_deref().is_some_and(|a| a != id);
+        // the rail must show it; at the start the group picked before stays
+        if store.active.as_deref() != Some(id) {
+            store.groups.reveal(id);
+        }
         store.active = Some(id.to_string());
         live.attention.remove(id);
     }
@@ -1598,12 +1606,14 @@ fn cycle(app: &AppHandle, step: i64) {
     let next = {
         let st = app.state::<AppState>();
         let store = st.store.lock().unwrap();
-        let n = store.accounts.len() as i64;
+        // the accounts on the rail: a group leaves the others out
+        let shown: Vec<&Account> = store.accounts.iter().filter(|a| store.groups.shows(&a.id)).collect();
+        let n = shown.len() as i64;
         if n == 0 {
             return;
         }
-        let cur = store.active.as_ref().and_then(|a| store.accounts.iter().position(|x| &x.id == a)).unwrap_or(0) as i64;
-        store.accounts[((cur + step).rem_euclid(n)) as usize].id.clone()
+        let cur = store.active.as_ref().and_then(|a| shown.iter().position(|x| &x.id == a)).unwrap_or(0) as i64;
+        shown[((cur + step).rem_euclid(n)) as usize].id.clone()
     };
     let _ = switch_to(app, &next);
 }
@@ -1612,7 +1622,7 @@ fn by_index(app: &AppHandle, idx: usize) {
     let id = {
         let st = app.state::<AppState>();
         let store = st.store.lock().unwrap();
-        store.accounts.get(idx).map(|a| a.id.clone())
+        store.accounts.iter().filter(|a| store.groups.shows(&a.id)).nth(idx).map(|a| a.id.clone())
     };
     if let Some(id) = id {
         let _ = switch_to(app, &id);
@@ -1676,6 +1686,9 @@ async fn add_account(app: AppHandle, name: String, color: String, proxy: Option<
         // every account counts personal chats only («для всех аккаунтов»): so does a new one
         account.personal_only = !store.accounts.is_empty() && store.accounts.iter().all(|a| a.personal_only);
         store.accounts.push(account);
+        // it joins the group on the rail: it would not be seen there otherwise
+        let shown = store.groups.current.clone();
+        store.groups.put(&id, &shown);
         id
     };
     save(&app);
@@ -2051,6 +2064,7 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         let prefix = format!("{id}|");
         store.chat_labels.retain(|k, _| !k.starts_with(&prefix));
         store.meta.forget_account(&id);
+        store.clean_groups();
         store.sent.remove(&id);
         store.sent_at.remove(&id);
         store.repeat_book.forget_account(&id);
@@ -2071,7 +2085,8 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         live.crashed.remove(&id);
         let next = if store.active.as_deref() == Some(id.as_str()) {
             store.active = None;
-            store.accounts.first().map(|a| a.id.clone())
+            // the next one of the group on the rail, when it has any left
+            store.accounts.iter().find(|a| store.groups.shows(&a.id)).or(store.accounts.first()).map(|a| a.id.clone())
         } else {
             None
         };
@@ -2095,6 +2110,45 @@ async fn remove_account(app: AppHandle, id: String) -> Result<(), String> {
         publish(&app);
     }
     Ok(())
+}
+
+/// «Группы аккаунтов»: the list as the settings leave it.
+#[tauri::command]
+async fn groups_set(app: AppHandle, list: Vec<groups::Group>) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        store.groups.list = list;
+        store.clean_groups();
+    }
+    save(&app);
+    publish(&app);
+}
+
+/// The group the rail shows ("" = every account).
+#[tauri::command]
+async fn group_show(app: AppHandle, id: String) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        store.groups.current = id;
+        store.clean_groups();
+    }
+    save(&app);
+    publish(&app);
+}
+
+/// Moves the account into a group, out of any other ("" = into none).
+#[tauri::command]
+async fn group_put(app: AppHandle, account: String, id: String) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        store.groups.put(&account, &id);
+        store.clean_groups();
+    }
+    save(&app);
+    publish(&app);
 }
 
 #[tauri::command]
@@ -3059,10 +3113,10 @@ fn handle_hotkey(app: &AppHandle, key: &str) {
 #[tauri::command]
 async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: String, nid: Option<String>, kind: Option<String>) {
     let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
-    let (account, settings, active) = {
+    let (account, settings, active, notifies) = {
         let st = app.state::<AppState>();
         let store = st.store.lock().unwrap();
-        (store.accounts.iter().find(|a| a.id == id).cloned(), store.settings.clone(), store.active.clone())
+        (store.accounts.iter().find(|a| a.id == id).cloned(), store.settings.clone(), store.active.clone(), store.notifies(&id, local_minute()))
     };
     let Some(account) = account else { return };
     // «Только личные сообщения»: a message in a group or channel neither notifies nor enters the feed
@@ -3100,7 +3154,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if focused && !locked && active.as_deref() == Some(id.as_str()) {
         return; // the user is looking at this account
     }
-    if !settings.notifies_at(local_minute()) {
+    if !notifies {
         return;
     }
     let title = title.chars().take(120).collect::<String>();
@@ -3782,6 +3836,9 @@ pub fn run() {
             add_account,
             update_account,
             set_personal_only,
+            groups_set,
+            group_show,
+            group_put,
             set_calls,
             pool_add,
             pool_remove,

@@ -25,7 +25,7 @@ object Backup {
 
     fun safeId(id: String) = id.isNotEmpty() && id.length <= 40 && id.all { it.isLetterOrDigit() && it.code < 128 || it == '-' }
 
-    fun write(accounts: List<Account>, s: Settings, labels: List<Label>, chatLabels: Map<String, List<String>>, meta: ChatMeta? = null, auto: BackupAuto? = null): String {
+    fun write(accounts: List<Account>, s: Settings, labels: List<Label>, chatLabels: Map<String, List<String>>, meta: ChatMeta? = null, auto: BackupAuto? = null, groups: Groups? = null): String {
         val acc = JSONArray()
         accounts.forEach { acc.put(JSONObject().put("id", it.id).put("name", it.name).put("color", hex(it.color)).put("pinned", it.pinned).put("personal_only", it.personalOnly)) }
         val ls = JSONArray()
@@ -42,6 +42,7 @@ object Backup {
         val o = JSONObject().put("app", "hovi-space").put("format", 1).put("platform", "android")
             .put("accounts", acc).put("settings", settings).put("labels", ls).put("chat_labels", map)
         meta?.write(o)
+        groups?.let { o.put("groups", it.json()) }
         auto?.let { writeAuto(o, it, accounts.map { a -> a.id }) }
         return o.toString(2)
     }
@@ -121,7 +122,7 @@ object Backup {
      */
     fun restore(
         json: String, accounts: MutableList<Account>, s: Settings, labels: MutableList<Label>,
-        chatLabels: MutableMap<String, MutableList<String>>, meta: ChatMeta? = null, auto: BackupAuto? = null, newId: () -> String,
+        chatLabels: MutableMap<String, MutableList<String>>, meta: ChatMeta? = null, auto: BackupAuto? = null, groups: Groups? = null, newId: () -> String,
     ): Pair<Int, Int> {
         val o = try { JSONObject(json) } catch (e: Exception) { throw IllegalArgumentException("Это не резервная копия Hivo Space") }
         if (o.optString("app") != "hovi-space" || o.optInt("format") != 1) throw IllegalArgumentException("Это не резервная копия Hivo Space")
@@ -193,6 +194,8 @@ object Backup {
             val acc = key.substringBefore('|', "")
             if (acc.isEmpty()) null else renamed[acc]?.let { "$it|${key.substringAfter('|')}" } ?: key
         }
+        // «Группы аккаунтов»: a file without any leaves the ones here
+        o.optJSONObject("groups")?.takeIf { (it.optJSONArray("list")?.length() ?: 0) > 0 }?.let { groups?.read(it, accounts.map { a -> a.id }.toSet(), renamed) }
         auto?.let { readAuto(o, it, System.currentTimeMillis(), (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optString("id") }, renamed) }
         return added to updated
     }

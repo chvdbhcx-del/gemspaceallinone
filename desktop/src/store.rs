@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use url::Url;
 
+use crate::groups::Groups;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Account {
     pub id: String,
@@ -262,7 +264,7 @@ impl Settings {
 
     /// A new message raises a notification at `minute` (since midnight): they are on and it is not «Тихие часы».
     pub fn notifies_at(&self, minute: u32) -> bool {
-        use crate::night::{parse_hm, window_key};
+use crate::night::{parse_hm, window_key};
         self.notifications
             && !(self.quiet
                 && parse_hm(&self.quiet_from).zip(parse_hm(&self.quiet_to)).is_some_and(|(from, to)| window_key(from, to, minute.into()).is_some()))
@@ -317,6 +319,8 @@ pub struct Store {
     pub labels: Vec<Label>,
     /// "<account id>|<chat name>" -> label ids
     pub chat_labels: BTreeMap<String, Vec<String>>,
+    /// «Группы аккаунтов» (groups.rs)
+    pub groups: Groups,
     /// removed accounts whose data (own browser folder and shared profile) still has to be deleted
     pub pending_delete: Vec<String>,
     /// accounts moved to the shared browser whose old own browser folder still has to be deleted
@@ -365,6 +369,7 @@ impl Default for Store {
             settings: Settings::default(),
             labels: Vec::new(),
             chat_labels: BTreeMap::new(),
+            groups: Groups::default(),
             pending_delete: Vec::new(),
             legacy_cleanup: Vec::new(),
             profile_cleanup: Vec::new(),
@@ -674,6 +679,7 @@ impl Store {
             st.meta.statuses = default_statuses();
         }
         st.settings.clamp();
+        st.clean_groups();
         // pictures saved as https addresses before only data URLs were taken: the initials instead
         for a in &mut st.accounts {
             a.avatar = a.avatar.as_deref().and_then(Account::clean_avatar);
@@ -754,11 +760,25 @@ pub struct Backup {
     pub ai: Option<crate::aireply::Config>,
     #[serde(default)]
     pub repeat: Option<crate::repeat::Config>,
+    /// «Группы аккаунтов» (files from before them have none)
+    #[serde(default)]
+    pub groups: Groups,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
 
 impl Store {
+    /// After a change of the groups or of the accounts: no unknown account, no account in two groups.
+    pub fn clean_groups(&mut self) {
+        let known = self.accounts.iter().map(|a| a.id.clone()).collect();
+        self.groups = std::mem::take(&mut self.groups).cleaned(&known);
+    }
+
+    /// A notification of a new message in this account may come at `minute` of the day.
+    pub fn notifies(&self, account: &str, minute: u32) -> bool {
+        self.settings.notifications && crate::groups::notifies_at(self.groups.of(account), minute).unwrap_or_else(|| self.settings.notifies_at(minute))
+    }
+
     pub fn backup(&self) -> Backup {
         Backup {
             app: BACKUP_APP.into(),
@@ -774,6 +794,7 @@ impl Store {
             night: Some(self.night.clone()),
             ai: Some(self.ai.clone()),
             repeat: Some(self.repeat.clone()),
+            groups: self.groups.clone(),
         }
     }
 
@@ -847,6 +868,10 @@ impl Store {
             let mut rp = rp.clean(&self.repeat, crate::feed::now_ms());
             rp.accounts = rp.accounts.into_iter().map(|a| renamed.get(&a).cloned().unwrap_or(a)).collect();
             self.repeat = rp;
+        }
+        if !b.groups.list.is_empty() {
+            self.groups = b.groups.renamed(&renamed);
+            self.clean_groups();
         }
         let mut labels = self.labels.clone();
         for l in b.labels {
