@@ -15,4 +15,4 @@
     android:maxLines="2"
     android:textColor="@color/fg"
     android:textSize="16sp"
-    app:drawableStartCompat="?attr/listChoiceIndicatorMultiple" />
+    app:drawableStartCompat="?attr/listChoiceIndicatorMultipleAnimated" />
