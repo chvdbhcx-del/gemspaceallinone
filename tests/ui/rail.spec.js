@@ -409,7 +409,18 @@ async function main() {
     assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 2');
     // a status no chat has gets no chip
     assert.ok(await p.$eval('.bc-chips', (b) => [...b.querySelectorAll('.chip')].every((c) => c.hidden || Number(c.querySelector('b').textContent) > 0)));
-    await p.evaluate(() => { bcDraft = { text: '', picked: new Set(), q: '', f: 'all' }; closeOverlay(); });
+    // photos and files: picked by Rust (bc_pick), listed, taken off
+    await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'bc_pick' ? Promise.resolve([
+      { id: 'f1', name: 'Летнее меню.jpg', mime: 'image/jpeg', size: 2400000, path: 'C:\\1.jpg' }, { id: 'f2', name: 'Прайс-лист на декабрь для постоянных клиентов.pdf', mime: 'application/pdf', size: 82000, path: 'C:\\2.pdf' }]) : null); });
+    await p.click('#bc-attach');
+    await p.waitForSelector('.bc-file:nth-child(2)');
+    assert.ok(/^Сначала уйдёт текст, потом 2 файла\. В лимитах это 3 сообщения/.test(await p.$eval('#bc-files-hint', (e) => e.textContent)));
+    if (process.env.SHOTS) { await p.locator('#bc-files').scrollIntoViewIfNeeded(); await p.screenshot({ path: process.env.SHOTS + '/bc-files.png' }); }
+    await p.evaluate(() => { window.__answer = null; });
+    await p.click('.bc-file:nth-child(2) .btn');
+    assert.deepStrictEqual(await p.$$eval('.bc-file .bc-name', (n) => n.map((x) => x.textContent)), ['Летнее меню.jpg']);
+    assert.strictEqual(await p.$eval('#bc-files-hint', (e) => e.textContent), 'Текст уйдёт подписью к файлу.');
+    await p.evaluate(() => { bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' }; closeOverlay(); });
   });
 
   await step('a broadcast goes on when one account signs out, sleeps or is removed', async () => {

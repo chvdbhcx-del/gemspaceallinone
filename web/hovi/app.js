@@ -1208,17 +1208,57 @@
 
   // ---- broadcast (рассылка): the same rules as Android's (MainActivity bc*) ----
   var bc = null;
+  // photos and files: the same limits as Windows (bcfiles.rs) and Android; the bytes lie in this iPhone's database
+  var BC_FILES = 10, BC_FILE_MAX = 30 * 1024 * 1024, BC_FILES_ALL = 100 * 1024 * 1024;
+  var bcFiles = []; // of the form: { id, name, mime, size }
+  var bcDb = null;
+  function bcStore(mode, fn) {
+    bcDb = bcDb || new Promise(function (yes, no) {
+      var r = indexedDB.open('hv-bcast', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('files'); };
+      r.onsuccess = function () { yes(r.result); };
+      r.onerror = function () { bcDb = null; no(r.error); };
+    });
+    return bcDb.then(function (d) {
+      return new Promise(function (yes, no) {
+        var t = d.transaction('files', mode), q = fn(t.objectStore('files'));
+        t.oncomplete = function () { yes(q && q.result); };
+        t.onerror = t.onabort = function () { no(t.error); };
+      });
+    });
+  }
+  /** Only these files stay in the database. */
+  function bcKeepFiles(files) {
+    var ids = files.map(function (f) { return f.id; });
+    bcStore('readwrite', function (o) {
+      var q = o.getAllKeys();
+      q.onsuccess = function () { q.result.forEach(function (k) { if (ids.indexOf(k) < 0) o.delete(k); }); };
+      return q;
+    }).catch(function () {});
+  }
+  function bcLoad(files) {
+    return Promise.all(files.map(function (f) {
+      return bcStore('readonly', function (o) { return o.get(f.id); }).catch(function () { return null; }).then(function (v) {
+        if (!v) throw new Error('Файл «' + f.name + '» не найден на этом iPhone');
+        return { id: f.id, name: f.name, mime: f.mime, size: f.size, blob: new Blob([v], { type: f.mime }) };
+      });
+    }));
+  }
+  function fsize(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' КБ' : (n / 1048576).toFixed(1).replace('.', ',') + ' МБ'; }
+  function word(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
+  /** How many messages a chat gets: the text is the caption of a single file, and goes first before several. */
+  function bcMessages(run) { var n = (run.files || []).length; return n < 2 ? 1 : n + (run.text ? 1 : 0); }
   // The run is kept after every step, so one cut short by iOS closing the app comes back stopped, with the chats
   // not yet reached ready to go on. A message that was on its way then counts as sent: twice is worse than once less.
   function bcKeep(now) {
-    S.bcRun = bc && !bc.done ? { text: bc.text, i: bc.i, sent: bc.sent, items: bc.items.map(function (it) { return { account: it.account, name: it.name, status: it.status, error: it.error || '' }; }) } : null;
+    S.bcRun = bc && !bc.done ? { text: bc.text, files: bc.files || [], i: bc.i, sent: bc.sent, items: bc.items.map(function (it) { return { account: it.account, name: it.name, status: it.status, error: it.error || '' }; }) } : null;
     if (now) return saveNow();
     save(); return true;
   }
   function bcRestore() {
     var r = S.bcRun;
-    if (!r || typeof r.text !== 'string' || !Array.isArray(r.items) || !r.items.length) { S.bcRun = null; return; }
-    bc = { text: r.text, items: r.items, i: r.items.length, sent: +r.sent || 0, fails: 0, token: '', late: {}, nextAt: 0, note: '', done: true, reason: 'Рассылка прервана' };
+    if (!r || typeof r.text !== 'string' || !Array.isArray(r.items) || !r.items.length) { S.bcRun = null; bcKeepFiles([]); return; }
+    bc = { text: r.text, files: Array.isArray(r.files) ? r.files : [], items: r.items, i: r.items.length, sent: +r.sent || 0, fails: 0, token: '', late: {}, nextAt: 0, note: '', done: true, reason: 'Рассылка прервана' };
     r.items.forEach(function (it) { if (it.status === 'sending') { it.status = 'skip'; it.error = 'могло уйти, проверьте чат'; } });
     bc.items.some(function (it, k) { if (it.status === 'wait') { bc.i = k; return true; } });
   }
@@ -1252,7 +1292,8 @@
     var box = sheet('<h2>Рассылка</h2><p class="sub">Одно сообщение в выбранные чаты, по одному, с паузами</p>' +
       '<div class="scard pad"><div class="fld fldrow">Текст' + (M.templates.length ? '<button class="lnk" id="btpl">Шаблоны</button>' : '') + '</div>' +
       (M.templates.length ? '<div class="mgroup tpls" id="btpls" hidden>' + M.templates.slice(0, 30).map(function (t, i) { return '<button class="mi tpl" data-t="' + i + '">' + ico('bolt') + '<span><b>' + esc(t.title) + '</b><small>' + esc(t.text) + '</small></span></button>'; }).join('') + '</div>' : '') +
-      '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …">' + esc(S.bcDraft) + '</textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
+      '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …">' + esc(S.bcDraft) + '</textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p>' +
+      '<div id="bfiles"></div><button class="lnk" id="bfile">Добавить фото или файл</button><p class="hintx" id="bfhint"></p></div>' +
       '<div class="slbl">Кому <span id="bn"></span></div><div class="chips flat noswipe">' + bchip('all', 'Все чаты') + bchip('unread', 'Непрочитанные') +
       M.statuses.map(function (x) { return bchip('s:' + x.id, x.name, x.color); }).join('') +
       S.labels.map(function (l) { return bchip('l:' + l.id, l.name, l.color); }).join('') +
@@ -1292,6 +1333,40 @@
     });
     box.querySelector('#bnone').addEventListener('click', function () { tap(); picked = {}; sync(); });
     box.querySelector('#bt').addEventListener('input', function () { S.bcDraft = this.value; save(); });
+    var drawFiles = function () {
+      var n = bcFiles.length;
+      box.querySelector('#bfiles').innerHTML = bcFiles.map(function (f, i) {
+        return '<div class="bfl"><span class="gn">' + esc(f.name) + '</span><small>' + fsize(f.size) + '</small><button class="lnk" data-drop="' + i + '" aria-label="Убрать «' + esc(f.name) + '»">Убрать</button></div>';
+      }).join('');
+      var h = box.querySelector('#bfhint');
+      h.hidden = !n;
+      h.textContent = n < 2 ? 'Текст уйдёт подписью к файлу.' : 'Сначала уйдёт текст, потом ' + n + ' ' + word(n, 'файл', 'файла', 'файлов') + '. В лимитах это ' + (n + 1) + ' ' + word(n + 1, 'сообщение', 'сообщения', 'сообщений') + ' на чат.';
+    };
+    var addFiles = async function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i], sum = bcFiles.reduce(function (n, x) { return n + x.size; }, 0);
+        if (bcFiles.length >= BC_FILES) { note('Не больше ' + BC_FILES + ' файлов в сообщении'); break; }
+        if (!f.size) { note('Файл «' + f.name + '» пустой'); continue; }
+        if (f.size > BC_FILE_MAX) { note('Файл «' + f.name + '» больше 30 МБ'); continue; }
+        if (sum + f.size > BC_FILES_ALL) { note('Все файлы вместе больше 100 МБ'); break; }
+        var id = uid('f');
+        try {
+          var buf = await f.arrayBuffer();
+          await bcStore('readwrite', function (o) { return o.put(buf, id); });
+        } catch (e) { note('На iPhone не хватило места для файла «' + f.name + '»'); break; }
+        bcFiles.push({ id: id, name: String(f.name || 'файл').slice(0, 120), mime: f.type || 'application/octet-stream', size: f.size });
+        drawFiles();
+      }
+    };
+    drawFiles();
+    box.querySelector('#bfiles').addEventListener('click', function (e) { var b = e.target.closest('[data-drop]'); if (!b) return; tap(); bcFiles.splice(+b.dataset.drop, 1); drawFiles(); });
+    box.querySelector('#bfile').addEventListener('click', function () {
+      tap();
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.multiple = true;
+      inp.addEventListener('change', function () { addFiles(Array.prototype.slice.call(inp.files || [])); });
+      inp.click();
+    });
     // «Шаблоны»: a saved text goes into the field
     if (box.querySelector('#btpl')) {
       box.querySelector('#btpl').addEventListener('click', function () { tap(); var l = box.querySelector('#btpls'); l.hidden = !l.hidden; });
@@ -1303,7 +1378,7 @@
     sync();
     box.querySelector('#bgo').addEventListener('click', function () {
       var text = box.querySelector('#bt').value.trim();
-      if (!text) { box.querySelector('#bt').focus(); return note('Напишите текст рассылки'); }
+      if (!text && !bcFiles.length) { box.querySelector('#bt').focus(); return note('Напишите текст или добавьте файл'); }
       var idx = Object.keys(picked).map(Number).sort(function (a, b) { return a - b; });
       if (!idx.length) return note('Выберите чаты');
       var mn = Math.max(PAUSE_FLOOR, Math.min(600, parseInt(box.querySelector('#bmin').value, 10) || 25));
@@ -1311,8 +1386,9 @@
       S.bc.limit = Math.max(1, Math.min(LIMIT_MAX, parseInt(box.querySelector('#blim').value, 10) || 50));
       save(); pushMeta();
       var go = function () {
-        bc = { text: text, items: idx.map(function (i) { return { account: all[i][0].id, name: all[i][1].name, status: 'wait' }; }), i: 0, sent: 0, fails: 0, token: '', late: {}, nextAt: 0, note: '' };
-        S.bcDraft = '';
+        bc = { text: text, files: bcFiles, items: idx.map(function (i) { return { account: all[i][0].id, name: all[i][1].name, status: 'wait' }; }), i: 0, sent: 0, fails: 0, token: '', late: {}, nextAt: 0, note: '' };
+        S.bcDraft = ''; bcFiles = [];
+        bcKeepFiles(bc.files);
         closeSheet(); openTab('chats'); bcStep();
       };
       if (S.bc.warned) go(); else bcWarn(go);
@@ -1350,11 +1426,15 @@
         if (Date.now() - t0 < 30000) return setTimeout(ready, 500);
         return bcResult(it.account, token, false, 'Страница аккаунта не загрузилась', true);
       }
-      try {
-        if (it.visible) w.__gemspaceSend(it.name, bcPersonal(run.text, it.name), token);
-        else w.__hoviSendBg(it.name, bcPersonal(run.text, it.name), function (ok, err) { window.__hoviHost.bridge(it.account, { t: 'sent', token: token, ok: ok, error: err || '' }); });
-      } catch (e) { return bcResult(it.account, token, false, String(e)); }
-      setTimeout(function () { if (bc === run && run.token === token) { run.late[token] = it.account; bcResult(it.account, token, false, 'Страница не ответила', true); } }, it.visible ? 60000 : 65000);
+      var files = run.files || [];
+      if (it.visible) {
+        try { w.__gemspaceSend(it.name, bcPersonal(run.text, it.name), token); }
+        catch (e) { return bcResult(it.account, token, false, String(e)); }
+      } else (files.length ? bcLoad(files) : Promise.resolve([])).then(function (data) {
+        if (bc !== run || run.token !== token) return;
+        w.__hoviSendBg(it.name, bcPersonal(run.text, it.name), function (ok, err) { window.__hoviHost.bridge(it.account, { t: 'sent', token: token, ok: ok, error: err || '' }); }, data);
+      }).catch(function (e) { bcResult(it.account, token, false, String((e && e.message) || e)); });
+      setTimeout(function () { if (bc === run && run.token === token) { run.late[token] = it.account; bcResult(it.account, token, false, 'Страница не ответила', true); } }, it.visible ? 60000 : files.reduce(function (n, f) { return n + 167000 + f.size / 50; }, 65000)); // the page uploads the files first (forward.js)
     })();
   }
   function bcSkip(run, it, why) { it.status = 'skip'; it.error = why; run.i++; bcKeep(); renderBc(); setTimeout(function () { if (bc === run) bcStep(); }, 300); }
@@ -1365,13 +1445,13 @@
     if (!run.token || run.token !== token) return;
     var it = run.items[run.i]; if (!it || it.account !== id) return;
     run.token = '';
-    if (!ok && !it.visible && /^E_NOBG/.test(error)) { it.visible = true; setTimeout(function () { if (bc === run) bcStep(); }, 0); return; }
+    if (!ok && !it.visible && !(run.files || []).length && /^E_NOBG/.test(error)) { it.visible = true; setTimeout(function () { if (bc === run) bcStep(); }, 0); return; }
     var dup = !ok && /^(E_DUP|Два чата с именем)/.test(error);
     var gone = !ok && !dup && bcTrouble(error);
-    var refused = !ok && !skip && !dup && !gone && /^(E_[A-Z0-9_]+|TIMEOUT)\b/.test(error);
-    if (ok) { it.status = 'ok'; run.fails = 0; run.sent++; countSent(id); rpTrack(id, it.name, bcPersonal(run.text, it.name)); }
+    var refused = !ok && !skip && !dup && !gone && /^((E_[A-Z0-9_]+|TIMEOUT)\b|Файл «)/.test(error);
+    if (ok) { it.status = 'ok'; run.fails = 0; run.sent++; for (var m = bcMessages(run); m > 0; m--) countSent(id); if (run.text) rpTrack(id, it.name, bcPersonal(run.text, it.name)); }
     else if (skip || dup || gone) { it.status = 'skip'; it.error = (dup ? 'два чата с таким именем' : error.replace(/^GONE: /, '')).slice(0, 200); if (/^GONE/.test(error)) countSent(id); }
-    else if (refused) { it.status = 'err'; it.error = error.replace(/^[A-Z0-9_]+:\s*/, '').slice(0, 200); if (/^TIMEOUT/.test(error)) countSent(id); run.stop = true; run.reason = it.error + '. Рассылка остановлена, чтобы не рисковать аккаунтом.'; }
+    else if (refused) { it.status = 'err'; it.error = error.replace(/^[A-Z0-9_]+:\s*/, '').slice(0, 200); if (/^TIMEOUT/.test(error)) countSent(id); run.stop = true; run.reason = it.error + '. Рассылка остановлена' + (/^Файл «/.test(error) ? '.' : ', чтобы не рисковать аккаунтом.'); }
     else { it.status = 'err'; it.error = (error || 'Не отправлено').slice(0, 200); if (++run.fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; } }
     run.i++;
     bcKeep(true);
@@ -1387,6 +1467,7 @@
     if (run.done) return;
     run.items.forEach(function (it) { if (it.status === 'wait' || it.status === 'sending') { it.status = 'skip'; it.error = 'Остановлено'; } });
     run.done = true; run.nextAt = 0;
+    if ((run.files || []).length) bcKeepFiles([]);
     bcKeep(true);
     renderBc();
     note('Рассылка закончена: отправлено ' + run.items.filter(function (x) { return x.status === 'ok'; }).length + ' из ' + run.items.length);

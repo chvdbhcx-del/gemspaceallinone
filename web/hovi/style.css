@@ -432,6 +432,13 @@ body.kb .dock { display: flex; transform: translateY(calc(100% + 40px)); opacity
 .fldrow { display: flex; align-items: center; }
 .lnk { border: 0; background: none; color: var(--acc-text); font: inherit; font-size: 14px; font-weight: 600; padding: 4px 6px; cursor: pointer; }
 .fldrow .lnk { margin-left: auto; }
+/* photos and files of a broadcast */
+.bfl { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.bfl + .bfl { border-top: 1px solid var(--line); }
+.bfl .gn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.bfl small { flex: none; color: var(--muted); font-size: 13px; }
+#bfile, .bfl .lnk { min-height: 44px; }
+#bfile { padding-left: 2px; }
 .bsel { display: flex; align-items: center; gap: 6px; padding: 0 2px 8px; color: var(--muted); font-size: 13px; }
 .bsel #bshown { flex: 1; }
 .mgroup.tpls { margin: 6px 0 10px; max-height: 240px; overflow-y: auto; }

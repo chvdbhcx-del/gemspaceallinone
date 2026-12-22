@@ -11,7 +11,8 @@ const dist = new URL('../dist', import.meta.url).pathname;
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.woff2': 'font/woff2' };
 // a stub account page: it keeps what was sent; the chat «Отказ» refuses, «Тишина» never answers
 const PAGE = `<!doctype html><body>page<script>window.sent = [];
-  window.__hoviSendBg = function (chat, text, cb) {
+  window.__hoviSendBg = function (chat, text, cb, files) {
+    if (files && files.length) return Promise.all(files.map(function (f) { return f.blob.text().then(function (t) { return f.name + ':' + t; }); })).then(function (l) { sent.push([chat, text, l]); cb(true); });
     if (chat === 'Тишина') return;
     setTimeout(function () { if (chat === 'Отказ') return cb(false, 'E_BUSY: занято'); sent.push([chat, text]); cb(true); }, 30);
   };</script>`;
@@ -201,6 +202,26 @@ try {
   await tick(); // Y goes
   same(await p.sent('a2'), [['Y', 'привет']], 'repeat: the other account goes on');
   same(await p.st((S) => [Object.keys(S.rp.waiting), S.rp.waiting['a2|Отказ'].hold > Date.now(), S.rp.done]), [['a1|X', 'a2|Отказ'], true, ['a2|Y']], 'repeat: a refused one waits, only the sent one is done');
+  await p.context().close();
+
+  // photos and files of a broadcast: kept in the database, handed to the page, gone when it is over
+  p = await shell({ bc: { warned: true, min: 20, max: 20, limit: 50 } });
+  await p.say('a1', chats(1));
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  await p.evaluate(() => window.__hoviShell.broadcastSheet());
+  const [pick] = await Promise.all([p.waitForEvent('filechooser'), p.click('#bfile')]);
+  await pick.setFiles([{ name: 'фото.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('JPG') }, { name: 'лишний.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }, { name: 'прайс.pdf', mimeType: 'application/pdf', buffer: Buffer.from('PDF') }]);
+  await p.waitForSelector('.bfl:nth-child(3)');
+  await p.click('.bfl:nth-child(2) [data-drop]');
+  same(await p.textContent('#bfhint'), 'Сначала уйдёт текст, потом 2 файла. В лимитах это 3 сообщения на чат.', 'broadcast: what several files mean for the limits');
+  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/bcfiles.png' });
+  await p.fill('#bt', 'Привет');
+  await p.click('#ball');
+  await p.click('#bgo');
+  await p.waitForTimeout(1500);
+  same((await p.sent('a1'))[0].slice(1), ['Привет', ['фото.jpg:JPG', 'прайс.pdf:PDF']], 'broadcast: the files reach the page');
+  same(await p.st((S) => S.sent.a1.n), 3, 'broadcast: three messages count as three');
+  same(await p.evaluate(() => new Promise((yes) => { const r = indexedDB.open('hv-bcast'); r.onsuccess = () => { const q = r.result.transaction('files').objectStore('files').count(); q.onsuccess = () => yes(q.result); }; })), 0, 'broadcast: no file is left when it is over');
   await p.context().close();
 
   // a broadcast cut short by iOS: the message on its way is not sent twice, the rest can go on

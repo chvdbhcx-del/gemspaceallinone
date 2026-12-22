@@ -83,12 +83,19 @@ function fakeGemSpace() {
     group: groupSvc,
   };
   const stores = window.__gsStores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
-  const mods = { 101: { default: GD }, 102: { default: stores } };
+  // the uploader: a file named «сбой» is refused, any other gets an address
+  const up = { uploadFileWithUrl: async (file, name, type) => {
+    window.__gs.up = (window.__gs.up || []).concat([[name, type, file.size]]);
+    if (/сбой/.test(name)) throw new Error('Upload failed with status 500');
+    return { publicUrl: 'https://cdn.gemspace.invalid/' + name };
+  } };
+  const mods = { 101: { default: GD }, 102: { default: stores }, 103: { default: up } };
   const req = (id) => mods[id];
   // module sources as webpack minifies them (forward.js looks for these words and `default:()=>`)
   req.m = {
     101: function(e,t,n){n.d(t,{default:()=>0});/* createNewMessages handleMessageError */},
     102: function(e,t,n){n.d(t,{default:()=>0});/* GroupsStore UsersStore */},
+    103: function(e,t,n){n.d(t,{default:()=>0,uploadFileWithUrl:()=>0});},
   };
   window.webpackChunkgemspace = { push(c) { c[2](req); } };
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-test="group-link"]')) window.__gs.clicks++; }, true);
@@ -183,6 +190,31 @@ async function main() {
   assert.ok(!none.ok && /не найден/.test(none.error), 'no such chat: ' + none.error);
   assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), 2, 'only the confirmed and the refused message reached createNewMessages');
   console.log('ok  E_DUP, server code, draft and unknown chat are answered, nothing else sent');
+
+  // ---- photos and files of a broadcast (__hoviBcPart, then __hoviSendBg with files) ----
+  const PNG64 = Buffer.from(PNG).toString('base64');
+  const pic = { id: 'f1', name: 'фото.png', mime: 'image/png', size: PNG.length };
+  const doc = { id: 'f2', name: 'прайс.pdf', mime: 'application/pdf', size: 6 };
+  const sendF = (name, text, token, files) => b.evaluate(([n, t, k, f]) => window.__hoviSendBg(n, t, k, f), [name, text, token, files]).then(() => answer(b, token));
+  const part = (id, b64, first, last) => b.evaluate((a) => window.__hoviBcPart(...a), [id, b64, first, last]);
+  const from = await b.evaluate(() => window.__gs.sent.length);
+  assert.strictEqual((await sendF('Кафе «Терраса»', 'Смотрите', 'bf1', [pic])).error, 'E_FILES', 'the page asks for the bytes first');
+  await part('f1', PNG64, true, true);
+  assert.deepStrictEqual(await sendF('Кафе «Терраса»', 'Смотрите', 'bf2', [pic]), { token: 'bf2', ok: true, error: '' }, 'one photo');
+  await part('f2', Buffer.from('%PD').toString('base64'), true, false);
+  assert.strictEqual((await sendF('Кафе «Терраса»', '', 'bf3', [pic, doc])).error, 'E_FILES', 'a file half handed over');
+  await part('f2', Buffer.from('F-1').toString('base64'), false, true);
+  assert.ok((await sendF('Кафе «Терраса»', 'Прайс', 'bf4', [pic, doc])).ok, 'a photo and a document');
+  const files = await b.evaluate((n) => ({ sent: window.__gs.sent.slice(n).map((x) => x.payload), up: window.__gs.up }), from);
+  assert.deepStrictEqual(files.up, [['фото.png', 'image/png', PNG.length], ['прайс.pdf', 'application/pdf', 6]], 'each file is uploaded once');
+  assert.deepStrictEqual(files.sent.map((x) => [x.payloadType, x.text || x.comment, x.fileSize || 0]), [['Image', 'Смотрите', PNG.length], ['RichText', 'Прайс', 0], ['Image', '', PNG.length], ['File', '', 6]], 'caption with one file, text first with several');
+  assert.ok(files.sent[0].graphicSize.width > 0 && files.sent[0].uploaded && /фото\.png$/.test(files.sent[0].url), 'the photo carries its size and address');
+  const bad1 = { id: 'f3', name: 'сбой.pdf', mime: 'application/pdf', size: 3 };
+  await part('f3', Buffer.from('abc').toString('base64'), true, true);
+  const upErr = await sendF('Кафе «Терраса»', 'Прайс', 'bf5', [bad1]);
+  assert.ok(!upErr.ok && /^Файл «сбой\.pdf» не загрузился/.test(upErr.error), 'a failed upload: ' + upErr.error);
+  assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), from + 4, 'nothing goes out when a file did not upload');
+  console.log('ok  photos and files: asked for once, uploaded once, sent with the text');
 
   // ---- «Покинуть группу» / «Удалить чат» (shared/forward.js __hoviGone) and the kind of each chat ----
   await b.waitForFunction(() => window.__calls.filter((x) => x[0] === 'acc_chats').some((x) => x[1].chats.some((c) => c.kind)), null, { timeout: 15000 });

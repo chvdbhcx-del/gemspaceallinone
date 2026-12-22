@@ -2,6 +2,7 @@
 //! Gem Space account (its own WebView2 data folder, so its own cookies and storage, and its own proxy).
 //! The Gem Space web app itself is loaded unmodified from https://web.gemspace.com/.
 
+mod bcfiles;
 mod crm;
 mod feed;
 mod groups;
@@ -2235,10 +2236,12 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 /// available in the page ("E_NOBG") is the account shown while its page opens the chat, types the text and
 /// sends it (shared/chats.js, `__gemspaceSend`). Returns how many it sent today.
 #[tauri::command]
-async fn broadcast_send(app: AppHandle, account: String, name: String, text: String) -> Result<u32, String> {
-    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), true).await?;
-    // «Автоповтор»: the chat now waits for an answer
-    {
+async fn broadcast_send(app: AppHandle, account: String, name: String, text: String, files: Option<Vec<bcfiles::File>>) -> Result<u32, String> {
+    let files = files.unwrap_or_default();
+    bcfiles::check(&files)?;
+    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), &files, true).await?;
+    // «Автоповтор»: the chat now waits for an answer (files alone have no text to repeat)
+    if !text.trim().is_empty() {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
         let c = store.repeat.clone();
@@ -2250,9 +2253,11 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
 
 /// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
 /// send in the background (a broadcast the user started may, «Автоответ в нерабочее время» never does).
-async fn send_text(app: AppHandle, account: String, name: String, text: String, visible: bool) -> Result<u32, String> {
+/// `files` (a broadcast's photos and files) go only in the background: nobody types a file.
+async fn send_text(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool) -> Result<u32, String> {
+    let visible = visible && files.is_empty();
     let text = text.trim().to_string();
-    if text.is_empty() {
+    if text.is_empty() && files.is_empty() {
         return Err("Пустой текст".into());
     }
     if text.chars().count() > 4000 {
@@ -2285,13 +2290,32 @@ async fn send_text(app: AppHandle, account: String, name: String, text: String, 
     }
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
     let (jn, jt) = (q(&name), q(&text));
-    let jk = q(&reserved.token);
-    let _ = wv.eval(format!(
-        "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}); \
-         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'E_NOBG' }});"
-    ));
-    // the page waits up to 15 s for the chat in its stores, then Gem Space confirms within 45 s
-    let mut answer = tokio::time::timeout(std::time::Duration::from_secs(65), rx).await;
+    let jf = bcfiles::for_page(files);
+    let ask = |token: &str| {
+        let jk = q(token);
+        format!(
+            "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}, {jf}); \
+             else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'E_NOBG' }});"
+        )
+    };
+    let _ = wv.eval(ask(&reserved.token));
+    // the page waits up to 15 s for the chat in its stores, then Gem Space confirms within 45 s; files take longer
+    let patience = bcfiles::patience(files);
+    let mut answer = tokio::time::timeout(patience, rx).await;
+    // the page has not got the files yet (a new broadcast, or a page loaded anew): they are handed over, once
+    if matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_FILES")) {
+        let rx = reserved.renew();
+        for f in files {
+            let file = f.clone();
+            let parts = tauri::async_runtime::spawn_blocking(move || bcfiles::parts(&file)).await.map_err(|e| e.to_string())??;
+            for part in parts {
+                let _ = wv.eval(part);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+        let _ = wv.eval(ask(&reserved.token));
+        answer = tokio::time::timeout(patience, rx).await;
+    }
     if !visible && matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_NOBG")) {
         return Err("Страница не может отправить в фоне".into());
     }
@@ -2324,7 +2348,8 @@ async fn send_text(app: AppHandle, account: String, name: String, text: String, 
     }
     match answer {
         Ok(Ok((true, _))) => {
-            let n = count_sent(&app, &account);
+            // several files are several messages, and the limits count messages
+            let n = (0..bcfiles::messages(&text, files)).fold(0, |_, _| count_sent(&app, &account));
             save(&app);
             publish(&app);
             Ok(n)
@@ -2499,6 +2524,16 @@ async fn bc_save(app: AppHandle, progress: Option<serde_json::Value>) -> Result<
     }
     save(&app);
     Ok(())
+}
+
+/// «Добавить фото или файл» of a broadcast: the files the user picks (none when the window is closed). Only
+/// their places are kept; they are read when the broadcast sends them (send_text).
+#[tauri::command]
+async fn bc_pick(app: AppHandle) -> Result<Vec<bcfiles::File>, String> {
+    let Some(picked) = app.dialog().file().set_title("Фото и файлы для рассылки").blocking_pick_files() else {
+        return Ok(Vec::new());
+    };
+    picked.into_iter().map(|p| p.into_path().map_err(|e| e.to_string()).and_then(|p| bcfiles::File::at(&p))).collect()
 }
 
 /// What bc_save kept, for a rail that just loaded.
@@ -3232,7 +3267,7 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     tauri::async_runtime::spawn(async move {
         // a short pause, as a person would take
         tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-        if let Err(e) = send_text(app.clone(), account.clone(), chat.clone(), text, false).await {
+        if let Err(e) = send_text(app.clone(), account.clone(), chat.clone(), text, &[], false).await {
             // it did not go out (busy, limit, no such chat): the next message of this night may try again; a
             // message that may still have gone out stays answered
             if !may_have_gone(&e) {
@@ -3323,7 +3358,7 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
             }
         }
         save(&app);
-        match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), false).await {
+        match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false).await {
             Ok(_) => app.state::<AppState>().live.lock().unwrap().ai_hist.add(&key, true, &text),
             Err(e) => {
                 diag(&app, &account, &format!("ИИ, ответ не ушёл: {}", e.chars().take(120).collect::<String>()));
@@ -3557,7 +3592,7 @@ fn repeat_due(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let account = track.account.clone();
-        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text, false).await;
+        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text, &[], false).await;
         let mut pause = repeat_pause_s();
         if let Err(e) = sent {
             diag(&app, &account, &format!("авто-повтор: {}", e.chars().take(120).collect::<String>()));
@@ -3911,6 +3946,7 @@ pub fn run() {
             send_wait,
             bc_save,
             bc_saved,
+            bc_pick,
             acc_sent,
             acc_log,
             acc_alive,

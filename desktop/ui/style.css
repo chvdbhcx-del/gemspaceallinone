@@ -500,6 +500,15 @@ div.set-row { cursor: default; }
 .af-field > span.bc-to { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .bc-n { color: var(--fg); text-transform: none; letter-spacing: 0; }
 .bc-none { margin-left: auto; font-size: 12px; padding: 4px 10px; text-transform: none; letter-spacing: 0; }
+.bc-files:empty { display: none; }
+.bc-files { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.bc-file { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; }
+.bc-file + .bc-file { border-top: 1px solid var(--line); }
+.bc-file small { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; }
+.bc-file .btn { flex: none; font-size: 12px; padding: 4px 10px; }
+.bc-ext { flex: none; min-width: 36px; padding: 3px 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text, var(--accent)); font-size: 11px; font-weight: 700; text-align: center; text-transform: uppercase; }
+.bc-attach { align-self: flex-start; margin-top: 10px; }
+.bc-form .hint:empty { display: none; }
 .bc-search { position: relative; display: block; }
 .bc-search svg { position: absolute; left: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; fill: var(--muted); pointer-events: none; }
 .bc-search input[type=text] { padding-left: 40px; }

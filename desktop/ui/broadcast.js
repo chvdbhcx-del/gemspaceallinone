@@ -15,7 +15,12 @@ const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16
 const BC_HOUR = 30, BC_EVERY = 10, BC_REST_MIN = 180, BC_REST_MAX = 360;
 const bcClock = (ms) => new Date(Date.now() + ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
-let bcDraft = { text: '', picked: new Set(), q: '', f: 'all' }; // what the form shows, kept while the rail lives
+// photos and files: the same limits as Rust's bcfiles.rs
+const BC_FILES = 10, BC_FILE_MAX = 30 * 1024 * 1024, BC_FILES_ALL = 100 * 1024 * 1024;
+const bcSize = (n) => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' КБ' : (n / 1048576).toFixed(1).replace('.', ',') + ' МБ');
+const bcWord = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+
+let bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' }; // what the form shows, kept while the rail lives
 let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open, visible }
 let bcStarting = false; // between «Начать» and the run: a double click must not start two broadcasts at once
 
@@ -27,7 +32,7 @@ const bcRunning = () => !!(bc && !bc.done);
 // Hivo Space or of the rail cuts a broadcast short, and it then comes back stopped (bcRestore), its chats not yet
 // sent picked in the form, ready to start again. Nothing is kept once it is over or closed.
 function bcPersist() {
-  const progress = bc && !bc.done ? { v: 1, text: bc.text, items: bc.items.map((x) => ({ account: x.account, name: x.name, status: x.status, error: x.error })) } : null;
+  const progress = bc && !bc.done ? { v: 1, text: bc.text, files: bc.files || [], items: bc.items.map((x) => ({ account: x.account, name: x.name, status: x.status, error: x.error })) } : null;
   return invoke('bc_save', { progress }).catch(() => {});
 }
 
@@ -48,9 +53,10 @@ async function bcRestore() {
     else if (x.status === 'wait') { x.status = 'skip'; x.error = 'Не отправлено'; left.push(bcKey(x.account, x.name)); }
   });
   if (!left.length) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
-  bc = { items, text: p.text, i: items.length, stop: true, done: true, open: false,
+  const files = (Array.isArray(p.files) ? p.files : []).filter((x) => x && typeof x.path === 'string' && typeof x.name === 'string');
+  bc = { items, text: p.text, files, i: items.length, stop: true, done: true, open: false,
     reason: `Рассылка прервалась: Hivo Space был закрыт. Не отправлено ${left.length}, эти чаты уже выбраны в «Рассылке», чтобы продолжить.` };
-  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, picked: new Set(left), q: '', f: 'all' };
+  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, files, picked: new Set(left), q: '', f: 'all' };
   renderBc();
 }
 
@@ -95,6 +101,10 @@ function bcForm(body) {
       <label class="af-field"><span class="bc-to">Текст<button type="button" class="btn ghost small bc-tpl" id="bc-tpl" aria-haspopup="menu">Шаблоны ▾</button></span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
       <div class="hint bad" id="bc-text-err" role="alert"></div>
       <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
+      <div class="bc-files" id="bc-files"></div>
+      <button type="button" class="btn small bc-attach" id="bc-attach">Добавить фото или файл</button>
+      <div class="hint" id="bc-files-hint"></div>
+      <div class="hint bad" id="bc-files-err" role="alert"></div>
     </div>
     <div class="af-card">
       <div class="af-field"><span class="bc-to">Кому <b id="bc-n" class="bc-n"></b><button type="button" class="btn ghost small bc-none" id="bc-none" hidden>Снять все</button></span>
@@ -178,6 +188,31 @@ function bcForm(body) {
     } });
     try { const menu = await Menu.new({ items }); await menu.popup(); } catch (e) {}
   };
+  const drawFiles = () => {
+    const fs = bcDraft.files || (bcDraft.files = []);
+    $('#bc-files').innerHTML = fs.map((x, i) => `<div class="bc-file"><span class="bc-ext" aria-hidden="true">${esc((/\.([^.]{1,4})$/.exec(x.name) || [0, 'файл'])[1])}</span><span class="bc-name">${esc(x.name)}</span><small>${bcSize(x.size)}</small>
+      <button type="button" class="btn ghost small" data-drop="${i}" aria-label="Убрать «${esc(x.name)}»">Убрать</button></div>`).join('');
+    $('#bc-files').querySelectorAll('[data-drop]').forEach((b) => { b.onclick = () => { fs.splice(+b.dataset.drop, 1); $('#bc-files-err').textContent = ''; drawFiles(); $('#bc-attach').focus(); }; });
+    const n = fs.length;
+    $('#bc-files-hint').textContent = !n ? '' : n === 1 ? 'Текст уйдёт подписью к файлу.'
+      : `Сначала уйдёт текст, потом ${n} ${bcWord(n, 'файл', 'файла', 'файлов')}. В лимитах это ${n + 1} ${bcWord(n + 1, 'сообщение', 'сообщения', 'сообщений')} на чат.`;
+    $('#bc-attach').disabled = n >= BC_FILES;
+  };
+  drawFiles();
+  $('#bc-attach').onclick = async () => {
+    const say = (m) => { $('#bc-files-err').textContent = m; };
+    say('');
+    let got = [];
+    try { got = await invoke('bc_pick'); } catch (e) { say(String(e)); return; }
+    for (const x of got) {
+      if (bcDraft.files.some((y) => y.path === x.path)) continue;
+      if (bcDraft.files.length >= BC_FILES) { say(`Не больше ${BC_FILES} файлов в сообщении.`); break; }
+      if (x.size > BC_FILE_MAX) { say(`Файл «${x.name}» больше 30 МБ.`); continue; }
+      if (bcDraft.files.reduce((n, y) => n + y.size, x.size) > BC_FILES_ALL) { say('Все файлы вместе не больше 100 МБ.'); break; }
+      bcDraft.files.push(x);
+    }
+    if ($('#bc-files')) { textErr(''); drawFiles(); }
+  };
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
   const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
   $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); };
@@ -188,7 +223,7 @@ function bcForm(body) {
     const text = $('#bc-text').value.trim();
     const err = (m) => { const el = body.querySelector('.err'); el.textContent = m; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
     err('');
-    if (!text) { textErr('Напишите текст'); $('#bc-text').focus(); return; }
+    if (!text && !bcDraft.files.length) { textErr('Напишите текст или добавьте файл'); $('#bc-text').focus(); return; }
     if (!bcDraft.picked.size) { $('#bc-list-err').textContent = 'Выберите хотя бы один чат'; list.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     if (bcRunning()) { err('Предыдущая рассылка ещё идёт'); return; }
     let min = parseInt($('#bc-min').value, 10) || 25;
@@ -204,9 +239,9 @@ function bcForm(body) {
       state.settings = settings;
       try { await invoke('set_settings', { settings }); } catch (e) { bcStarting = false; err(String(e)); return; }
       const order = bcChats().map((c) => bcKey(c.account, c.name)).filter((k) => bcDraft.picked.has(k));
-      bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, i: 0, stop: false, done: false, open: true };
+      bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, files: bcDraft.files || [], i: 0, stop: false, done: false, open: true };
       bcStarting = false;
-      bcDraft = { text: '', picked: new Set(), q: '', f: 'all' };
+      bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' };
       bcPersist();
       await closeOverlay();
       if (!panelOpen) await setPanel(true);
@@ -278,7 +313,7 @@ async function runBroadcast() {
     // on disk before it goes: after a crash right here the chat reads as «сообщение могло уйти», not as unsent
     if (bc === run) await bcPersist();
     try {
-      await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name) });
+      await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name), files: run.files || [] });
       it.status = 'ok'; fails = 0; sent++;
     } catch (e) {
       const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
@@ -299,9 +334,10 @@ async function runBroadcast() {
       }
       // Gem Space's server refused it (spam filter, limits...) or did not confirm it (it may have gone out):
       // stopped at once, as the forward does (shared/forward.js)
-      else if (/^(E_[A-Z0-9_]+|TIMEOUT)\b/.test(msg)) {
+      // a file that is gone or does not upload would fail in every chat
+      else if (/^((E_[A-Z0-9_]+|TIMEOUT)\b|Файл «)/.test(msg)) {
         it.status = 'err'; it.error = msg.replace(/^[A-Z0-9_]+:\s*/, '');
-        run.stop = true; run.reason = `${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом.`;
+        run.stop = true; run.reason = /^Файл «/.test(msg) ? `${msg}. Рассылка остановлена.` : `${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом.`;
       } else {
         it.status = 'err'; it.error = msg;
         if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
