@@ -12,12 +12,16 @@ data class NightConfig(
     var to: String = "09:00",
     var awayMin: Int = 10,
     var text: String = NIGHT_TEXT,
+    /** account → its own text instead of [text] */
+    val texts: MutableMap<String, String> = mutableMapOf(),
     /** accounts it is switched off for; a new account takes part at once */
     val off: MutableSet<String> = mutableSetOf(),
 )
 
 const val NIGHT_TEXT = "Здравствуйте! Спасибо за сообщение. Сейчас нерабочее время — менеджер ответит вам после {до}."
-val NIGHT_AWAY = listOf(0, 5, 10, 30, 60)
+/** the ready text when it answers round the clock: no hours in it */
+const val DAY_TEXT = "Здравствуйте! Спасибо за сообщение. Менеджер скоро ответит вам."
+val NIGHT_AWAY = listOf(0, 5, 10, 15, 30, 60)
 
 /** «19:00» → minutes since midnight, or null. */
 fun parseHm(t: String): Int? {
@@ -58,4 +62,11 @@ fun nightAnswered(c: NightConfig, kind: String, chatKey: String, localMin: Long,
     return done[chatKey] == night
 }
 
-fun nightText(c: NightConfig): String = c.text.ifBlank { NIGHT_TEXT }.replace("{с}", c.from).replace("{до}", c.to)
+/** The text nobody changed yet: another one round the clock. */
+fun nightDefault(c: NightConfig) = if (c.from == c.to) DAY_TEXT else NIGHT_TEXT
+
+/** What a chat of [account] gets; [typed]: the text in the field now. */
+fun nightText(c: NightConfig, account: String = "", typed: String = c.text): String {
+    val t = c.texts[account]?.takeIf { it.isNotBlank() } ?: typed.takeIf { it.isNotBlank() && it != NIGHT_TEXT && it != DAY_TEXT } ?: nightDefault(c)
+    return t.replace("{с}", c.from).replace("{до}", c.to)
+}

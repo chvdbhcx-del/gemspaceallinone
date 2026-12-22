@@ -411,7 +411,8 @@ class MainActivity : AppCompatActivity() {
      *  before), the AI keeps quiet there till the morning. */
     private fun nightReply(account: String, chat: String, kind: String): Boolean {
         val c = store.night
-        if (safeMode || !c.enabled || chat.isBlank()) return false
+        // where the AI answers, the ready text keeps out: one of the two, never both
+        if (safeMode || !c.enabled || chat.isBlank() || aiCovers(store.ai, account, store.aiKey.isNotEmpty())) return false
         val now = System.currentTimeMillis()
         val away = c.awayMin == 0 || (!resumed && pausedAt > 0 && now - pausedAt >= c.awayMin * 60_000L) || (!resumed && pausedAt == 0L)
         val localMin = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 60_000L)
@@ -426,7 +427,7 @@ class MainActivity : AppCompatActivity() {
         val token = "n" + store.newId()
         nightTokens[token] = account to key
         // a short pause, as a person would take
-        bcHandler.postDelayed({ if (!sendBg(account, chat, nightText(c), token)) nightResult(token, false, "Аккаунт не загружен") }, 4_000)
+        bcHandler.postDelayed({ if (!sendBg(account, chat, nightText(c, account), token)) nightResult(token, false, "Аккаунт не загружен") }, 4_000)
         // no answer: it may still have gone out, the chat stays answered for this night
         bcHandler.postDelayed({ nightResult(token, false, NO_ANSWER) }, 70_000)
         return true
@@ -435,10 +436,19 @@ class MainActivity : AppCompatActivity() {
     /** The page's answer for an after-hours text; false when [token] is not one. */
     private fun nightResult(token: String, ok: Boolean, error: String): Boolean {
         val (account, key) = nightTokens.remove(token) ?: return false
-        if (ok || mayHaveGone(error)) countSent(account)
+        val gone = ok || mayHaveGone(error)
         // it surely did not go: the chat's next message tonight gets the text
-        else if (store.nightDone.remove(key) != null) store.save()
+        if (!gone) store.nightDone.remove(key)
+        journal(if (gone) "plain" else "auto_error", account, key.substringAfter('|'), if (gone) nightText(store.night, account) else error)
+        if (gone) countSent(account)
         return true
+    }
+
+    /** Writes down what went out by itself (Journal.kt); the open «Автоответы» or «Автоповтор» shows it at once. */
+    private fun journal(what: String, account: String, chat: String, text: String) {
+        store.journal.add(System.currentTimeMillis(), what, account, chat, text)
+        store.save()
+        moduleRefresh?.invoke()
     }
 
     /** Away from Hivo Space for [min] minutes (0 = always). */
@@ -489,7 +499,7 @@ class MainActivity : AppCompatActivity() {
         val turn = (aiTurn[key] ?: 0) + 1
         aiTurn[key] = turn
         aiPending += key
-        bcHandler.postDelayed({ aiAsk(account, chat, key, turn) }, AI_PAUSE_MS)
+        bcHandler.postDelayed({ aiAsk(account, chat, key, turn) }, c.pauseS * 1000L)
     }
 
     private fun aiAsk(account: String, chat: String, key: String, turn: Int) {
@@ -498,7 +508,8 @@ class MainActivity : AppCompatActivity() {
         val provider = Ai.Provider.of(c.provider)
         val history = aiHistory[key]?.toList()
         if (provider == null || history == null ||
-            hourWait(sentAt[account].orEmpty(), System.currentTimeMillis()) > 0 || store.sentToday(account) >= store.settings.bcLimit) { aiPending -= key; return }
+            hourWait(sentAt[account].orEmpty(), System.currentTimeMillis()) > 0 || store.sentToday(account) >= store.settings.bcLimit ||
+            store.aiSentToday(account) >= c.dailyLimit) { aiPending -= key; return }
         val target = Ai.Target(provider, c.baseUrl, c.model, aiKeyPlain())
         val persona = c.persona; val knowledge = c.knowledge
         aiPool.execute {
@@ -553,6 +564,7 @@ class MainActivity : AppCompatActivity() {
     /** The AI did not answer a client: said in the settings, and by a notification at most once an hour. */
     private fun aiFailed(account: String, chat: String, why: String) {
         aiProblem = why
+        journal("auto_error", account, chat, why)
         val now = System.currentTimeMillis()
         if (demo || now - aiProblemTold < 3_600_000L) return
         aiProblemTold = now
@@ -565,6 +577,8 @@ class MainActivity : AppCompatActivity() {
         val key = "${t.account}|${t.chat}"
         val gone = ok || mayHaveGone(error)
         if (gone) {
+            store.aiSent[t.account] = store.aiSentToday(t.account) + 1
+            journal(if (t.handoff) "hand" else "ai", t.account, t.chat, t.text)
             countSent(t.account)
             aiRemember(aiHistory.getOrPut(key) { mutableListOf() }, Ai.ChatMsg(true, t.text))
         }
@@ -623,7 +637,9 @@ class MainActivity : AppCompatActivity() {
     /** The page's answer for a repeat; false when [token] is not one. */
     private fun repeatResult(token: String, ok: Boolean, error: String): Boolean {
         val t = repeatTokens.remove(token) ?: return false
-        if (ok || mayHaveGone(error)) countSent(t.account)
+        val gone = ok || mayHaveGone(error)
+        journal(if (gone) "repeat" else "repeat_error", t.account, t.chat, if (gone) store.repeat.textFor(t.text) else error)
+        if (gone) countSent(t.account)
         else if (worthRetry(error)) {
             store.repeatBook.putBack(t, java.time.LocalDate.now().toString())
             repeatHold[t.account] = System.currentTimeMillis() + REPEAT_RETRY_MS
@@ -696,6 +712,17 @@ class MainActivity : AppCompatActivity() {
     /** Debug builds: made-up accounts for UI screenshots on an emulator (Demo.kt, .github/workflows/ui-shots.yml). */
     private val demo by lazy { BuildConfig.DEBUG && intent?.getStringExtra("demo") != null }
 
+    private fun demoJournal() {
+        val now = System.currentTimeMillis()
+        val j = store.journal
+        j.add(now - 40_000_000L, "plain", "a2", "Светлана", nightText(store.night))
+        j.add(now - 5_000_000L, "repeat", "a1", "Лиза", REPEAT_TEXT)
+        j.add(now - 2_000_000L, "hand", "a2", "Денис Карпов", "Передал ваш вопрос менеджеру.")
+        j.add(now - 700_000L, "ai", "a1", "Ирина Морозова", "Доставка по городу 300 ₽. Оформить заказ?")
+        store.aiHandoff["a2|Денис Карпов"] = now - 2_000_000L
+        store.repeatBook.waiting["a2|Павел"] = RepeatTrack("a2", "Павел", "Здравствуйте, Павел! Прислать прайс?", now - 30_000_000L)
+    }
+
     /** Opens one screen of the demo for its screenshot. */
     private fun demoScreen(screen: String) {
         val a = store.accounts.getOrNull(0) ?: return
@@ -709,7 +736,12 @@ class MainActivity : AppCompatActivity() {
             "edit" -> editAccount(b)
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
             "remove" -> confirmRemove(b)
-            "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
+            "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; demoJournal(); autoPage() }
+            "autoai" -> { store.night.enabled = true; store.ai.enabled = true; demoJournal(); autoPage(kind = 1) }
+            "autochats" -> { store.ai.enabled = true; demoJournal(); autoPage(tab = 1) }
+            "autolog" -> { demoJournal(); autoPage(tab = 2) }
+            "repeat" -> { store.repeat.enabled = true; demoJournal(); repeatPage() }
+            "repeatwait" -> { store.repeat.enabled = true; demoJournal(); repeatPage(1) }
             "lock" -> LockScreen(this, { "Неверный пароль" }, {}).show()
             "lockset" -> openSettings("lock")
             "proxy" -> openSettings("proxy")
@@ -836,33 +868,6 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Отмена", null).show()
         }
         pressable(this, R_MD)
-    }
-
-    /** «Для каких аккаунтов»: a chip for each one, on unless it is in [off]; null with a single account. */
-    private fun accountPick(off: MutableSet<String>): View? {
-        if (store.accounts.size < 2) return null
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun paint() {
-            row.removeAllViews()
-            for (a in store.accounts) {
-                val on = a.id !in off
-                row.addView(chip(a.name, 0, a.color, on) {
-                    if (on && store.accounts.count { it.id !in off } == 1) {
-                        Toast.makeText(this, "Нужен хотя бы один аккаунт", Toast.LENGTH_SHORT).show()
-                    } else {
-                        if (on) off += a.id else off -= a.id
-                        store.save(); paint()
-                    }
-                }.apply { contentDescription = a.name + if (on) ", включён" else ", выключен" },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
-            }
-        }
-        paint()
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply { text = "Для каких аккаунтов"; textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)) })
-            addView(chipScroll(row))
-        }
     }
 
     /** The accent icon tile of the welcome features and the sheets' rows: one size, radius and tint for both. */
@@ -1187,10 +1192,11 @@ class MainActivity : AppCompatActivity() {
         "inbox".takeIf { store.settings.showInbox },
         "bcast".takeIf { store.settings.showBcast },
         "auto".takeIf { store.settings.showAuto },
+        "repeat".takeIf { store.settings.showRepeat },
         "lock".takeIf { lock.on },
     )
 
-    private fun autoOn() = store.night.enabled || store.ai.enabled || store.repeat.enabled
+    private fun autoOn() = store.night.enabled || store.ai.enabled
 
     /** Draws the capsule's buttons with their counters and moves the pill to the chosen one. */
     private fun renderDock() {
@@ -1212,7 +1218,7 @@ class MainActivity : AppCompatActivity() {
         })
         shownFeed = n
         if (feats.isNotEmpty()) {
-            dockRow.addView(dockButton(R.drawable.ic_grid, "Функции", featsOn, f, shownInbox, f == 0 && (bc?.done == false || autoOn())) {
+            dockRow.addView(dockButton(R.drawable.ic_grid, "Функции", featsOn, f, shownInbox, f == 0 && (bc?.done == false || autoOn() || store.repeat.enabled)) {
                 if (fmenu != null) closeFmenu() else openFmenu()
             })
         }
@@ -1451,13 +1457,10 @@ class MainActivity : AppCompatActivity() {
             "inbox" -> item(R.drawable.ic_bell, "Входящие", if (f > 0) "новых: $f" else "новых нет", f) {
                 if (listOpen) { feedTab = "new"; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() } else { feedTab = "new"; openList() }
             }
-            "bcast" -> item(R.drawable.ic_megaphone, "Рассылка", if (bc?.done == false) "идёт" else "в выбранные чаты", 0) {
-                // the run's progress card lives over «Все чаты», so the list opens under the sheet
-                if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
-                broadcastDialog()
-            }
+            "bcast" -> item(R.drawable.ic_megaphone, "Рассылка", if (bc?.done == false) "идёт" else "в выбранные чаты", 0) { openBroadcast() }
+            "repeat" -> item(R.drawable.ic_repeat, "Автоповтор", if (store.repeat.enabled) "включён" else "выключен", 0) { repeatPage() }
             "lock" -> item(R.drawable.ic_lock, "Заблокировать", "вход по паролю", 0) { lockNow() }
-            else -> item(R.drawable.ic_bot, "Автоответы", if (autoOn()) "включены" else "выключены", 0) { openSettings("auto") }
+            else -> item(R.drawable.ic_bot, "Автоответы", if (autoOn()) "включены" else "выключены", 0) { autoPage() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         d.setContentView(list)
         d.setCanceledOnTouchOutside(true)
@@ -2831,13 +2834,12 @@ class MainActivity : AppCompatActivity() {
         // a full-screen sheet like Settings: hero, cards for the text, the chats and the pace,
         // and "Начать · N чатов" fixed under the list, so the count stays in view while ticking
         val sheet = Sheet()
-        val icon = FrameLayout(this).apply {
-            addView(sheet.avatar(ContextCompat.getColor(context, R.color.accentFill), ""), FrameLayout.LayoutParams(dp(72), dp(72)))
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_megaphone); setColorFilter(Color.WHITE) },
-                FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
-        }
-        sheet.hero(icon, "Рассылка", "Текст уйдёт в выбранные чаты по очереди, с паузой между сообщениями. Только в чаты, которые уже есть в ваших аккаунтах.")
-        sheet.section("Текст")
+        val panes = sheet.page("Рассылка", emptyList(), 0)
+        panes[0].addView(mutedText("Одно сообщение уйдёт в выбранные чаты по очереди, с паузой между ними.", 13f).apply { setPadding(dp(4), dp(4), dp(4), 0) })
+        // the order of the family: to whom, the text, the files, the pace; the first is filled in last
+        val whoBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panes[0].addView(whoBox, wide())
+        sheet.section("2. Текст сообщения")
         val c1 = sheet.card()
         c1.setPadding(dp(16), dp(16), dp(16), dp(14))
         val textField = styleField(EditText(this).apply {
@@ -2887,12 +2889,14 @@ class MainActivity : AppCompatActivity() {
             fileHint.text = if (n < 2) "Текст уйдёт подписью к файлу."
                 else "Сначала уйдёт текст, потом $n ${plural(n, "файл", "файла", "файлов")}. В лимитах это ${n + 1} ${plural(n + 1, "сообщение", "сообщения", "сообщений")} на чат."
         }
-        c1.addView(fileList)
-        c1.addView(sheet.smallButton("Добавить фото или файл") {
+        sheet.section("3. Фото и документы")
+        val cf = sheet.card().apply { setPadding(dp(16), dp(8), dp(16), dp(12)) }
+        cf.addView(fileList)
+        cf.addView(sheet.smallButton("Добавить фото или файл") {
             if (files.size >= BcFiles.MAX_FILES) { Toast.makeText(this, "Не больше ${BcFiles.MAX_FILES} файлов в сообщении", Toast.LENGTH_SHORT).show(); return@smallButton }
             try { bcPick.launch(arrayOf("*/*")) } catch (e: ActivityNotFoundException) { Toast.makeText(this, "На телефоне нет приложения для выбора файлов", Toast.LENGTH_LONG).show() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
-        c1.addView(fileHint)
+        cf.addView(fileHint)
         bcPicked = { uris ->
             Thread {
                 for (uri in uris) try {
@@ -2908,8 +2912,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
         }
-        val who = sheet.section("Кому")
+        sheet.into = whoBox
+        val who = sheet.section("1. Кому отправить")
         val c2 = sheet.card()
+        sheet.into = panes[0]
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c2.addView(chipScroll(quick),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
@@ -2933,7 +2939,7 @@ class MainActivity : AppCompatActivity() {
             else -> filter.drop(2) in labelIds(a.id, c.name)
         }
         fun count() {
-            who.text = if (picked.isEmpty()) "КОМУ" else "КОМУ · ВЫБРАНО ${picked.size}"
+            who.text = if (picked.isEmpty()) "1. КОМУ ОТПРАВИТЬ" else "1. КОМУ ОТПРАВИТЬ · ВЫБРАНО ${picked.size}"
             start.text = if (picked.isEmpty()) "Выберите чаты" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
             // looks ready only when it is: at least one chat and some text
             val ready = picked.isNotEmpty() && (textField.text.isNotBlank() || files.isNotEmpty())
@@ -3012,7 +3018,7 @@ class MainActivity : AppCompatActivity() {
         }
         val s = store.settings
         val pMin = numberField(s.bcPauseMin); val pMax = numberField(s.bcPauseMax); val lim = numberField(s.bcLimit)
-        sheet.section("Темп")
+        sheet.section("4. Пауза и лимит")
         val c3 = sheet.card()
         c3.setPadding(dp(16), dp(14), dp(16), dp(14))
         c3.addView(sheet.fieldLabel("Пауза между сообщениями, с"))
@@ -3024,7 +3030,7 @@ class MainActivity : AppCompatActivity() {
         })
         // the helper under the fields, in line with the advice of the risk warning
         c3.addView(TextView(this).apply { text = "Случайная в этих пределах, не меньше $BC_PAUSE_FLOOR. Советуем от 30. Кроме того, не больше $BC_HOUR_MAX в час и перерыв после каждых $BC_BREAK_EVERY."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
-        c3.addView(sheet.fieldLabel("Не больше в день с одного аккаунта").apply { setPadding(0, dp(16), 0, dp(8)) })
+        c3.addView(sheet.fieldLabel("Сообщений в сутки на аккаунт").apply { setPadding(0, dp(16), 0, dp(8)) })
         val usedToday = store.accounts.filter { store.sentToday(it.id) > 0 }.joinToString(", ") { "${it.name} ${store.sent[it.id]}" }
         c3.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -3049,7 +3055,6 @@ class MainActivity : AppCompatActivity() {
             val go = { bc = Bc(order, body, files.toList()); bcResume = null; BcFiles.keep(bcDir, files); bcPersist(); renderBc(); bcStep() }
             if (s.bcWarned) go() else bcWarn(go)
         }
-        sheet.ghost("Отмена", sticky = true) { sheet.dismiss() }
         textField.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, n: Int) {}
             override fun onTextChanged(t: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -3459,6 +3464,7 @@ class MainActivity : AppCompatActivity() {
     private fun render() {
         if (isDestroyed) return
         strip.removeAllViews()
+        settingsAccounts?.invoke()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
         // Входящие, Все чаты, Рассылка and Автоответы live in the capsule at the bottom (renderDock); the strip has the accounts
         val onStrip = shownAccounts()
@@ -3832,11 +3838,11 @@ class MainActivity : AppCompatActivity() {
         fun time(before: String, get: () -> String, set: (String) -> Unit) {
             addView(TextView(context).apply { text = before; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(if (childCount > 0) dp(12) else 0, 0, dp(8), 0) })
             addView(sheet.smallButton(get()) {}.apply {
-                contentDescription = "Тихие часы $before ${get()}"
+                contentDescription = "$before ${get()}"
                 setOnClickListener {
                     val at = parseHm(get()) ?: 0
                     android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
-                        set(hm(h * 60 + m)); text = get(); contentDescription = "Тихие часы $before ${get()}"
+                        set(hm(h * 60 + m)); text = get(); contentDescription = "$before ${get()}"
                     }, at / 60, at % 60, true).show()
                 }
             })
@@ -4130,7 +4136,27 @@ class MainActivity : AppCompatActivity() {
         val s = store.settings
         val sheet = Sheet()
         // the family header, as in Hivo WA, Hivo Max and Hivogram: «⬢ Настройки» next to the close button
-        sheet.head("Настройки")
+        sheet.page("Настройки", emptyList(), 0, hex = true)
+        // the family's order: the accounts, chats and answers, then the app itself
+        sheet.section("Аккаунты")
+        val accountsCard = sheet.card()
+        drawSettingsAccounts(sheet, accountsCard)
+        val redraw = { drawSettingsAccounts(sheet, accountsCard) }
+        settingsAccounts = redraw
+        sheet.section("Чаты и ответы")
+        val cl = sheet.card()
+        fun link(icon: Int, title: String, sub: String, act: () -> Unit) = sheet.row(cl, icon, title, sub, sheet.chevron()).apply { setOnClickListener { act() }; pressable(this, R_MD) }
+        val autoSub = { "обычные: " + (if (!store.night.enabled) "выключены" else if (store.night.from == store.night.to) "круглосуточно" else "с ${store.night.from} до ${store.night.to}") + " · ИИ: " + if (store.ai.enabled) "включён" else "выключен" }
+        link(R.drawable.ic_bot, "Автоответы", autoSub()) { sheet.dismiss(); autoPage() }
+        link(R.drawable.ic_repeat, "Автоповтор", if (store.repeat.enabled) "включён" else "выключен") { sheet.dismiss(); repeatPage() }
+        link(R.drawable.ic_megaphone, "Рассылка", "пауза ${s.bcPauseMin}–${s.bcPauseMax} с, ${s.bcLimit} в сутки") { sheet.dismiss(); openBroadcast() }
+        link(R.drawable.ic_text, "Шаблоны", if (meta.templates.isEmpty()) "готовые тексты для ответов" else "сохранено: ${meta.templates.size}") { templatesDialog() }
+        val groupsSection = sheet.section("Группы аккаунтов")
+        groupsCard(sheet)
+        val sortSection = sheet.section("Сортировка чатов")
+        sortCard(sheet)
+        val lockSection = sheet.section("Блокировка")
+        lockCard(sheet)
         sheet.section("Общие")
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
@@ -4177,11 +4203,8 @@ class MainActivity : AppCompatActivity() {
             sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одним списком", s.showInbox) { s.showInbox = it }
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
-        barToggle(R.drawable.ic_bot, "Автоответы", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
-        val groupsSection = sheet.section("Группы аккаунтов")
-        groupsCard(sheet)
-        val lockSection = sheet.section("Блокировка")
-        lockCard(sheet)
+        barToggle(R.drawable.ic_bot, "Автоответы", "Готовый текст или ИИ, пока вас нет", s.showAuto) { s.showAuto = it }
+        barToggle(R.drawable.ic_repeat, "Автоповтор", "Ещё одно сообщение тем, кто не ответил на рассылку", s.showRepeat) { s.showRepeat = it }
         // «Спящий режим» right after «Общие»: the family order of settings sections
         sheet.section("Спящий режим")
         val c2 = sheet.card()
@@ -4285,181 +4308,6 @@ class MainActivity : AppCompatActivity() {
         patrolOn.setOnCheckedChangeListener { _, on -> s.patrol = on; store.save(); syncPatrol() }
         sleepOn.setOnCheckedChangeListener { _, on -> s.sleepEnabled = on; store.save(); syncMax(); syncPatrol() }
         syncMax(); syncPatrol()
-        sheet.section("Шаблоны")
-        sheet.row(sheet.card(), R.drawable.ic_text, "Готовые тексты", "Для ответов и рассылки", sheet.smallButton("Открыть") { templatesDialog() })
-        val sortSection = sheet.section("Сортировка чатов")
-        sortCard(sheet)
-        val autoSection = sheet.section("Автоответы")
-        val cn = sheet.card()
-        val nc = store.night
-        val nightOn = sheet.toggle(cn, R.drawable.ic_clock, "Автоответ в нерабочее время",
-            "Ночью на личное сообщение один раз уходит ваш готовый текст, если Hivo Space не открыт", nc.enabled)
-        val nightBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
-        fun timeField(v: String) = styleField(EditText(this).apply {
-            setText(v); isSingleLine = true; gravity = Gravity.CENTER; inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
-            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
-        })
-        val fromF = timeField(nc.from); val toF = timeField(nc.to)
-        nightBox.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(context).apply { text = "С"; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(0, 0, dp(8), 0) })
-            addView(fromF, LinearLayout.LayoutParams(dp(84), dp(48)))
-            addView(TextView(context).apply { text = "до"; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(dp(12), 0, dp(8), 0) })
-            addView(toF, LinearLayout.LayoutParams(dp(84), dp(48)))
-        })
-        fun awayText(min: Int, always: String) = if (min == 0) always else "Если Hivo Space не открыт $min мин"
-        val full = { top: Int -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) } }
-        nightBox.addView(pickField("Когда отвечать", NIGHT_AWAY.map { awayText(it, "Всегда в эти часы") }, NIGHT_AWAY.indexOf(nc.awayMin)) { nc.awayMin = NIGHT_AWAY[it]; store.save() }, full(10))
-        val nightText = styleField(EditText(this).apply {
-            setText(nc.text); minLines = 2; maxLines = 5; gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            filters = arrayOf(android.text.InputFilter.LengthFilter(1000))
-        })
-        nightBox.addView(nightText, full(8))
-        nightBox.addView(TextView(this).apply {
-            text = "{с} и {до} заменятся на время. Только в личных чатах, пока Hivo Space работает в фоне."
-            textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
-        })
-        accountPick(nc.off)?.let { nightBox.addView(it, full(8)) }
-        cn.addView(nightBox)
-        nightBox.visibility = if (nc.enabled) View.VISIBLE else View.GONE
-        nightOn.setOnCheckedChangeListener { _, on -> nc.enabled = on; store.save(); setShown(nightBox, on) }
-        fun saveNight() {
-            parseHm(fromF.text.toString())?.let { nc.from = hm(it) }
-            parseHm(toF.text.toString())?.let { nc.to = hm(it) }
-            nc.text = nightText.text.toString().trim().ifEmpty { NIGHT_TEXT }
-            store.save()
-        }
-        listOf(fromF, toF, nightText).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveNight() } }
-
-        // «Ответы ИИ» in «Автоответы»
-        val ac = store.ai
-        val muted = ContextCompat.getColor(this, R.color.muted)
-        val fgc = ContextCompat.getColor(this, R.color.fg)
-        fun hintText(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, dp(2)) }
-        fun textField(v: String, hint: String, lines: Int = 1, max: Int = 1000) = styleField(EditText(this).apply {
-            setText(v); this.hint = hint
-            if (lines > 1) { minLines = lines; maxLines = lines + 4; gravity = Gravity.TOP or Gravity.START
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-            else isSingleLine = true
-            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
-        })
-        val aiOn = sheet.toggle(cn, R.drawable.ic_bot, "Ответы ИИ",
-            "На личное сообщение отвечает ваш ИИ (свой ключ Gemini, OpenAI, Claude и других), пока вас нет", ac.enabled)
-        val aiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
-        val provBox = FrameLayout(this)
-        val baseF = textField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", max = 300)
-        fun syncBase() { setShown(baseF, Ai.Provider.of(ac.provider)?.ownBase == true) }
-        syncBase()
-        val keyF = textField("", "", max = 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; typeface = ResourcesCompat.getFont(context, R.font.nunito) }
-        val keyNote = hintText("")
-        fun syncKeyHint() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён, можно заменить" else "Ключ API"; keyNote.text = "Ключ: " + (Ai.Provider.of(ac.provider)?.keyHint ?: "") }
-        syncKeyHint()
-        val modelF = textField(ac.model, "Название модели", max = 200)
-        val aiStatus = hintText(if (aiProblem.isNotEmpty()) "В последний раз ИИ не ответил: $aiProblem" else "")
-        if (aiProblem.isNotEmpty()) aiStatus.setTextColor(ContextCompat.getColor(this, R.color.accentText))
-        fun syncProv() {
-            val list = Ai.Provider.entries
-            provBox.removeAllViews()
-            provBox.addView(pickField("Сервис ИИ", list.map { it.title }, list.indexOfFirst { it.id == ac.provider }) { i ->
-                // the model of the old service means nothing to the new one
-                val old = Ai.Provider.of(ac.provider)?.defaultModel
-                ac.provider = list[i].id
-                if (ac.model.isBlank() || ac.model == old) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
-                syncBase(); syncKeyHint(); store.save()
-            })
-        }
-        syncProv()
-        fun saveKey() {
-            val k = keyF.text.toString().trim()
-            if (k.isEmpty()) return
-            store.aiKey = runCatching { Secret.seal(k) }.getOrDefault("")
-            keyF.setText("")
-            // a pasted key tells which service it is from
-            Ai.detect(k).firstOrNull()?.let { if (it.id != ac.provider) { ac.provider = it.id; syncProv(); syncBase() } }
-            syncKeyHint()
-            store.save()
-        }
-        val aiCheck = sheet.smallButton("Проверить ключ и выбрать модель") {
-            saveKey()
-            ac.baseUrl = baseF.text.toString().trim()
-            val provider = Ai.Provider.of(ac.provider) ?: return@smallButton
-            val key = aiKeyPlain(); val base = ac.baseUrl
-            aiStatus.text = "Проверяю…"; aiStatus.setTextColor(muted)
-            aiPool.execute {
-                val r = runCatching { AiNet.listModels(provider, base, key) }
-                bcHandler.post {
-                    if (isDestroyed) return@post
-                    r.onSuccess { models ->
-                        if (models.isEmpty()) { aiStatus.text = "Ключ подошёл, но список моделей пуст: впишите модель сами"; return@onSuccess }
-                        aiStatus.text = "Ключ подошёл, моделей: ${models.size}"; aiProblem = ""
-                        val ids = models.map { m -> m.id + (if (m.recommended) " ★" else "") + (if (m.free) " · бесплатно" else "") }
-                        HvDialog(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i ->
-                            ac.model = models[i].id; modelF.setText(ac.model); store.save()
-                        }.show()
-                    }.onFailure { e -> aiStatus.text = Ai.explain(e.message ?: "Ошибка") }
-                }
-            }
-        }
-        val personaF = textField(ac.persona, "Кто отвечает и каким тоном: «Анна, менеджер салона, на вы, коротко»", lines = 2, max = 4000)
-        val knowF = textField(ac.knowledge, "База знаний: услуги, цены, адрес, часы работы, частые вопросы", lines = 4, max = 20000)
-        val handF = textField(ac.handoffText, "Текст при передаче человеку", lines = 2)
-        aiBox.addView(provBox, full(4)); aiBox.addView(baseF, full(8)); aiBox.addView(keyF, full(8)); aiBox.addView(keyNote)
-        aiBox.addView(modelF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        aiBox.addView(aiCheck, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
-        aiBox.addView(aiStatus)
-        aiBox.addView(hintText("Персона")); aiBox.addView(personaF)
-        aiBox.addView(hintText("База знаний")); aiBox.addView(knowF)
-        aiBox.addView(hintText("Когда ИИ не может помочь, он один раз пишет это, зовёт вас уведомлением и молчит в чате 12 часов")); aiBox.addView(handF)
-        aiBox.addView(pickField("Когда отвечать", AI_AWAY.map { awayText(it, "Всегда") }, AI_AWAY.indexOf(ac.awayMin)) { ac.awayMin = AI_AWAY[it]; store.save() }, full(10))
-        aiBox.addView(hintText("Только личные чаты, в пределах дневного и часового лимита рассылки. Ключ хранится зашифрованным только на этом телефоне."))
-        accountPick(ac.off)?.let { aiBox.addView(it, full(8)) }
-        cn.addView(aiBox)
-        aiBox.visibility = if (ac.enabled) View.VISIBLE else View.GONE
-        aiOn.setOnCheckedChangeListener { _, on -> ac.enabled = on; store.save(); setShown(aiBox, on) }
-        fun saveAi() {
-            saveKey()
-            ac.baseUrl = baseF.text.toString().trim()
-            ac.model = modelF.text.toString().trim()
-            ac.persona = personaF.text.toString().trim()
-            ac.knowledge = knowF.text.toString().trim()
-            ac.handoffText = handF.text.toString().trim().ifEmpty { Ai.HANDOFF_TEXT }
-            store.save()
-        }
-        listOf(baseF, keyF, modelF, personaF, knowF, handF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveAi() } }
-
-        // «Автоповтор»: its own section, as in Hivo WA and Hivo Max
-        sheet.section("Автоповтор")
-        val cr = sheet.card()
-        val rc = store.repeat
-        val repOn = sheet.toggle(cr, R.drawable.ic_repeat, "Автоповтор",
-            "Если на сообщение рассылки не ответили, через заданное время оно уйдёт ещё раз", rc.enabled)
-        val repBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, 0, dp(12)) }
-        val repText = textField(rc.text, "Свой текст повтора", lines = 2)
-        repBox.addView(pickField("Когда повторить", REPEAT_AFTER.map { "Через $it ч без ответа" }, REPEAT_AFTER.indexOf(rc.afterH)) { rc.afterH = REPEAT_AFTER[it]; store.save() }, full(4))
-        repBox.addView(pickField("Что отправить", listOf("Тот же текст рассылки", "Свой текст"), if (rc.what == "own") 1 else 0) {
-            rc.what = if (it == 1) "own" else "same"; store.save(); setShown(repText, it == 1)
-        }, full(8))
-        repBox.addView(repText, full(8))
-        repText.visibility = if (rc.what == "own") View.VISIBLE else View.GONE
-        repBox.addView(pickField("Часы повтора", listOf("Не отправлять с 21:00 до 9:00", "Отправлять в любое время"), if (rc.night) 0 else 1) { rc.night = it == 0; store.save() }, full(8))
-        val limF = styleField(EditText(this).apply { setText(rc.dailyLimit.toString()); isSingleLine = true; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(android.text.InputFilter.LengthFilter(3)) })
-        
-        repBox.addView(hintText("Не больше повторов в день на аккаунт")); repBox.addView(limF, LinearLayout.LayoutParams(dp(96), dp(48)))
-        repBox.addView(hintText("Один раз на чат. Ответ в чате отменяет повтор. Для рассылок после включения, пока Hivo Space работает в фоне."))
-        accountPick(rc.off)?.let { repBox.addView(it, full(8)) }
-        cr.addView(repBox)
-        repBox.visibility = if (rc.enabled) View.VISIBLE else View.GONE
-        repOn.setOnCheckedChangeListener { _, on ->
-            if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
-            rc.enabled = on; store.save(); setShown(repBox, on)
-        }
-        fun saveRepeat() {
-            rc.text = repText.text.toString().trim().ifEmpty { REPEAT_TEXT }
-            rc.dailyLimit = (limF.text.toString().toIntOrNull() ?: 30).coerceIn(1, 150)
-            store.save()
-        }
-        listOf(repText, limF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveRepeat() } }
         val proxySection = sheet.section("Прокси")
         proxyCard(sheet)
         sheet.section("Резервная копия")
@@ -4478,14 +4326,521 @@ class MainActivity : AppCompatActivity() {
         sheet.row(c3, R.drawable.ic_download, "Версия ${BuildConfig.VERSION_NAME}",
             "Проверяется сама при запуске. Внутри обычная веб-версия Gem Space, Hivo Space её не изменяет", check)
         sheet.dialog.setOnDismissListener {
-            saveNight()
-            saveAi()
-            saveRepeat()
+            if (settingsAccounts === redraw) settingsAccounts = null
             enforceSleep()
             updateKeepAlive()
             render()
         }
-        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; "groups" -> groupsSection; "proxy" -> proxySection; else -> null })
+        sheet.show(when (jump) { "sort" -> sortSection; "lock" -> lockSection; "groups" -> groupsSection; "proxy" -> proxySection; else -> null })
+    }
+
+    // ---------- the pages «Автоответы» and «Автоповтор»: the tabs, cards and words of Hivo WA, Hivo Max and Windows ----------
+
+    /** [settingsAccounts]: the settings' own list of accounts, drawn again when they change.
+     *  [moduleRefresh]: draws the open page's lists and states again (a new entry of the journal); null while none is open */
+    private var settingsAccounts: (() -> Unit)? = null
+    private var moduleRefresh: (() -> Unit)? = null
+    /** «Обычные» or «ИИ», as it was left */
+    private var autoKind = -1
+
+    private fun mutedText(t: String, size: Float = 12f) = TextView(this).apply {
+        text = t; textSize = size; setTextColor(ContextCompat.getColor(context, R.color.muted)); setLineSpacing(0f, 1.12f)
+    }
+
+    /** A word that acts, in the accent («Не повторять»), 48dp high to the touch. */
+    private fun linkText(t: String, act: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 14f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.accentText))
+        minHeight = dp(40); gravity = Gravity.CENTER_VERTICAL
+        setOnClickListener { act() }
+    }
+
+    private fun wide(top: Int = 0, bottom: Int = 0) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top); bottomMargin = dp(bottom) }
+
+    /** An account's round picture (or its initials on its colour), 36dp. */
+    private fun accountFace(a: Account): View = accountAvatar(a)?.let { bmp ->
+        ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+            setImageBitmap(bmp)
+        }
+    } ?: TextView(this).apply {
+        text = tileInitials(a.name); textSize = 13f; typeface = fontHeavy; gravity = Gravity.CENTER; setTextColor(inkOn(a.color))
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(a.color) }
+    }
+
+    /** A dot and a word of a state: [ink] 0 = a hollow dot (off). */
+    private fun stateText(t: String, dot: Int) = TextView(this).apply {
+        text = t; textSize = 13f; setTextColor(ContextCompat.getColor(context, R.color.muted))
+        val d = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (dot == 0) setStroke(dp(1), ContextCompat.getColor(this@MainActivity, R.color.switchOff)) else setColor(dot)
+            setBounds(0, 0, dp(8), dp(8))
+        }
+        setCompoundDrawablesRelative(d, null, null, null); compoundDrawablePadding = dp(6)
+    }
+
+    private val greenInk get() = Color.parseColor(if (night) "#4CC38A" else "#1F7F45")
+
+    /** The accounts of a module: a row with the picture, what it does there and a switch. Switching one on while the
+     *  whole thing is off starts it in that account alone. */
+    private inner class ModuleAccounts(
+        val sheet: Sheet, val card: LinearLayout, val off: MutableSet<String>, val on: () -> Boolean, val enable: (Boolean) -> Unit,
+        /** what it does in the account when on there: the words and the dot's colour */
+        val state: (String) -> Pair<String, Int>, val texts: MutableMap<String, String>? = null, val changed: () -> Unit,
+    ) {
+        private val opened = HashSet<String>()
+        private var drawing = false
+
+        fun draw() {
+            // a text being typed stays: the rows are drawn again when it is left
+            if (card.findFocus() is EditText) return
+            drawing = true
+            card.removeAllViews()
+            if (store.accounts.isEmpty()) card.addView(mutedText("Сначала добавьте аккаунт.", 13f).apply { setPadding(0, dp(14), 0, dp(14)) })
+            for (a in store.accounts) {
+                val live = on() && a.id !in off
+                val (word, dot) = when { !on() -> "выключен" to 0; !live -> "не отвечает в этом аккаунте" to 0; else -> state(a.id) }
+                val sw = sheet.switchOf(live)
+                sw.contentDescription = a.name
+                val r = sheet.row(card, accountFace(a), a.name, null, sw)
+                val mid = r.getChildAt(1) as LinearLayout
+                mid.addView(stateText(if (!live && texts == null && off === store.repeat.off) "выключен" else word, dot))
+                r.setOnClickListener { sw.toggle() }
+                if (texts != null && live) {
+                    val f = styleField(EditText(this@MainActivity).apply {
+                        setText(texts[a.id].orEmpty()); hint = "Пусто — уходит общий текст"; minLines = 2; maxLines = 5; gravity = Gravity.TOP or Gravity.START
+                        contentDescription = "Свой текст: ${a.name}"
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        filters = arrayOf(android.text.InputFilter.LengthFilter(1000))
+                        visibility = if (a.id in opened || !texts[a.id].isNullOrBlank()) View.VISIBLE else View.GONE
+                    })
+                    onTyped(f) { v -> if (v.isBlank()) texts.remove(a.id) else texts[a.id] = v; store.save() }
+                    mid.addView(linkText(if (texts[a.id].isNullOrBlank()) "Свой текст" else "Свой текст ✓") {
+                        if (a.id in opened) opened -= a.id else opened += a.id
+                        setShown(f, f.visibility != View.VISIBLE)
+                    })
+                    card.addView(f, wide(bottom = 12))
+                }
+                sw.setOnCheckedChangeListener { _, v ->
+                    if (drawing) return@setOnCheckedChangeListener
+                    card.findFocus()?.clearFocus()
+                    if (v && !on()) { off.clear(); off += store.accounts.map { it.id }.filter { it != a.id }; enable(true) }
+                    else if (v) off -= a.id else off += a.id
+                    store.save()
+                    // after the switch has slid
+                    bcHandler.postDelayed({ if (!isDestroyed) changed() }, 180)
+                }
+            }
+            drawing = false
+        }
+    }
+
+    private fun onTyped(f: EditText, set: (String) -> Unit) = f.addTextChangedListener(object : android.text.TextWatcher {
+        override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, n: Int) {}
+        override fun onTextChanged(t: CharSequence?, st: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(e: android.text.Editable?) { set(e?.toString().orEmpty()) }
+    })
+
+    private fun areaField(v: String, hint: String, lines: Int, max: Int) = styleField(EditText(this).apply {
+        setText(v); this.hint = hint; minLines = lines; maxLines = lines + 4; gravity = Gravity.TOP or Gravity.START
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+    })
+
+    private fun lineField(v: String, hint: String, max: Int) = styleField(EditText(this).apply {
+        setText(v); this.hint = hint; isSingleLine = true; filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+    })
+
+    private fun accountsOn(off: Set<String>) = store.accounts.count { it.id !in off }
+
+    private fun dayTime(t: Long): String {
+        val d = java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault())
+        val day = when (java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), d.toLocalDate()).toInt()) {
+            0 -> "сегодня"; -1 -> "вчера"; 1 -> "завтра"
+            else -> d.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.forLanguageTag("ru")))
+        }
+        return "$day в " + "%d:%02d".format(d.hour, d.minute)
+    }
+
+    /** A chat of a list: its name and a time, the account, [lines] under them, and a word that acts. */
+    private fun chatLine(card: LinearLayout, chat: String, time: String, account: String, tag: Pair<String, Int>?, note: String, act: Pair<String, () -> Unit>? = null) {
+        if (card.childCount > 0) card.addView(View(this).apply { setBackgroundColor(ContextCompat.getColor(context, R.color.line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, if (act == null) dp(12) else dp(2))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(TextView(context).apply { text = chat; textSize = 15f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.fg)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (time.isNotEmpty()) addView(mutedText(time).apply { setPadding(dp(10), dp(2), 0, 0) })
+            })
+            val a = store.find(account)
+            addView(stateText(a?.name ?: "Удалённый аккаунт", a?.color ?: 0).apply { setPadding(0, dp(2), 0, 0) })
+            if (tag != null) addView(TextView(context).apply { text = tag.first; textSize = 13f; setTextColor(tag.second); setPadding(0, dp(2), 0, 0) })
+            if (note.isNotEmpty()) addView(mutedText(note, 13f).apply { setPadding(0, dp(2), 0, 0) })
+            if (act != null) addView(linkText(act.first, act.second), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+    }
+
+    private fun emptyLine(card: LinearLayout, t: String) = card.addView(mutedText(t, 13f).apply { setPadding(0, dp(14), 0, dp(14)) })
+
+    private fun journalLines(card: LinearLayout, list: List<JournalEntry>, empty: String) {
+        card.removeAllViews()
+        for (e in list) {
+            val ink = when (e.what) {
+                "plain", "ai", "repeat" -> greenInk
+                "repeat_off" -> ContextCompat.getColor(this, R.color.muted)
+                else -> ContextCompat.getColor(this, R.color.accentText)
+            }
+            chatLine(card, e.chat, dayTime(e.at), e.account, JOURNAL_TAGS[e.what].orEmpty() to ink, e.text)
+        }
+        if (list.isEmpty()) emptyLine(card, empty)
+    }
+
+    /** The tab «Журнал» of either page; returns what draws it. */
+    private fun journalPane(sheet: Sheet, repeat: Boolean, empty: String): () -> Unit {
+        val card = sheet.card()
+        val clear = linkText("Очистить журнал") {
+            HvDialog(this).setTitle("Очистить журнал?").setPositiveButton("Очистить") { _, _ -> store.journal.clear(repeat); store.save(); moduleRefresh?.invoke() }
+                .setNegativeButton("Отмена", null).show()
+        }.apply { gravity = Gravity.CENTER }
+        sheet.into.addView(clear, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        return {
+            val list = store.journal.list.filter { it.repeat == repeat }
+            journalLines(card, list, empty)
+            clear.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun autoPage(tab: Int = 0, kind: Int = autoKind) {
+        val nc = store.night
+        val ac = store.ai
+        val sheet = Sheet()
+        val panes = sheet.page("Автоответы", listOf("Настройки", "Чаты", "Журнал"), tab)
+        var show: () -> Unit = {}
+        val muted = ContextCompat.getColor(this, R.color.muted)
+        val warn = ContextCompat.getColor(this, R.color.accentText)
+        autoKind = if (kind in 0..1) kind else if (ac.enabled && !nc.enabled) 1 else 0
+
+        // «Настройки»
+        sheet.into = panes[0]
+        val c0 = sheet.card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        val plain = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val smart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val kinds = segmented(listOf("Обычные", "ИИ"), autoKind) {
+            autoKind = it
+            plain.visibility = if (it == 0) View.VISIBLE else View.GONE; smart.visibility = if (it == 1) View.VISIBLE else View.GONE
+            show()
+        }
+        c0.addView(kinds, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        val kindNote = mutedText("", 13f).apply { setPadding(0, dp(10), 0, 0) }
+        c0.addView(kindNote)
+        panes[0].addView(plain, wide()); panes[0].addView(smart, wide())
+        plain.visibility = if (autoKind == 0) View.VISIBLE else View.GONE; smart.visibility = if (autoKind == 1) View.VISIBLE else View.GONE
+
+        // «Обычные»
+        sheet.into = plain
+        val c1 = sheet.card()
+        val nightSw = sheet.toggle(c1, 0, "Включить автоответ", "", nc.enabled)
+        val nightSum = ((nightSw.parent as LinearLayout).getChildAt(0) as LinearLayout).getChildAt(1) as TextView
+        c1.addView(sheet.fieldLabel("Что ответить клиенту").apply { setPadding(0, dp(6), 0, dp(8)) })
+        val textF = areaField(nc.text.takeIf { it != NIGHT_TEXT && it != DAY_TEXT && it.isNotBlank() } ?: nightDefault(nc), "", 3, 1000)
+        c1.addView(textF, wide())
+        val textHelp = mutedText("").apply { setPadding(0, dp(8), 0, dp(14)) }
+        c1.addView(textHelp)
+        sheet.section("Когда отвечать")
+        val c2 = sheet.card().apply { setPadding(dp(16), dp(14), dp(16), dp(2)) }
+        fun always() = nc.from == nc.to
+        var lastHours = if (always()) "19:00" to "09:00" else nc.from to nc.to
+        lateinit var hours: View
+        fun hoursSet() {
+            // the same time twice means the whole day: the other choice says so
+            if (always()) { store.save(); sheet.dismiss(); autoPage() } else { lastHours = nc.from to nc.to; store.save(); show() }
+        }
+        c2.addView(segmented(listOf("По времени", "Круглосуточно"), if (always()) 1 else 0) {
+            val was = nightDefault(nc)
+            if (it == 1) { nc.from = "00:00"; nc.to = "00:00" } else { nc.from = lastHours.first; nc.to = lastHours.second }
+            if (textF.text.isBlank() || textF.text.toString().trim() == was) textF.setText(nightDefault(nc))
+            setShown(hours, it == 0); store.save(); show()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        hours = quietTimes(sheet, { if (always()) lastHours.first else nc.from }, { nc.from = it; hoursSet() }, { if (always()) lastHours.second else nc.to }, { nc.to = it; hoursSet() })
+            .apply { visibility = if (always()) View.GONE else View.VISIBLE; setPadding(0, dp(12), 0, 0) }
+        c2.addView(hours)
+        fun away(v: Int) = if (v == 0) "отвечать всегда" else if (v == 60) "1 ч" else "$v мин"
+        sheet.row(c2, 0, "Отвечать, если меня нет", "Сколько времени Hivo Space не открыт на экране.", null)
+        c2.addView(pickField("Отвечать, если меня нет", NIGHT_AWAY.map(::away), NIGHT_AWAY.indexOf(nc.awayMin)) { nc.awayMin = NIGHT_AWAY[it]; store.save(); show() }, wide(bottom = 14))
+        sheet.section("В каких аккаунтах")
+        val enableNight: (Boolean) -> Unit = { on: Boolean -> nc.enabled = on; if (on && accountsOn(nc.off) == 0) nc.off.clear() }
+        val nightAcc = ModuleAccounts(sheet, sheet.card(), nc.off, { nc.enabled }, enableNight,
+            { if (aiCovers(ac, it, store.aiKey.isNotEmpty())) "здесь отвечает ИИ" to greenInk else "включён" to greenInk }, nc.texts) { show(); render() }
+        sheet.section("Кому ответил")
+        val answered = sheet.card()
+
+        // «ИИ»
+        sheet.into = smart
+        val a1 = sheet.card()
+        val aiSw = sheet.toggle(a1, 0, "Включить ответы ИИ", "", ac.enabled)
+        val aiSum = ((aiSw.parent as LinearLayout).getChildAt(0) as LinearLayout).getChildAt(1) as TextView
+        a1.addView(mutedText("Отвечает людям, которые сами написали вам в личный чат, по вашей базе знаний. Если не знает ответа или человек просит живого специалиста, один раз пишет текст передачи и замолкает в этом чате на 12 часов.", 13f).apply { setPadding(0, 0, 0, dp(14)) })
+        sheet.section("Аккаунты")
+        val enableAi: (Boolean) -> Unit = { on: Boolean -> ac.enabled = on; if (on && accountsOn(ac.off) == 0) ac.off.clear() }
+        val hasKey = { store.aiKey.isNotEmpty() || Ai.Provider.of(ac.provider)?.keyless == true }
+        val aiAcc = ModuleAccounts(sheet, sheet.card(), ac.off, { ac.enabled }, enableAi,
+            { if (!hasKey()) "нет ключа" to ContextCompat.getColor(this, R.color.accent) else "отвечает · сегодня ${store.aiSentToday(it)} из ${ac.dailyLimit}" to greenInk }) { show(); render() }
+        sheet.section("Сервис ИИ")
+        val a2 = sheet.card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        a2.addView(sheet.fieldLabel("Ключ API"))
+        val keyF = lineField("", "", 400).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; typeface = ResourcesCompat.getFont(context, R.font.nunito) }
+        a2.addView(keyF, wide())
+        a2.addView(sheet.fieldLabel("Сервис").apply { setPadding(0, dp(14), 0, dp(8)) })
+        val provBox = FrameLayout(this)
+        a2.addView(provBox, wide())
+        val baseF = lineField(ac.baseUrl, "Адрес сервера, например http://192.168.1.5:11434/v1", 300)
+        a2.addView(baseF, wide(8))
+        a2.addView(sheet.fieldLabel("Модель").apply { setPadding(0, dp(14), 0, dp(8)) })
+        if (ac.model.isBlank()) ac.model = Ai.Provider.of(ac.provider)?.defaultModel.orEmpty()
+        val modelF = lineField(ac.model, "Название модели", 200)
+        a2.addView(modelF, wide())
+        val aiStatus = mutedText(if (aiProblem.isNotEmpty()) "В последний раз ИИ не ответил: $aiProblem" else "", 13f).apply { if (aiProblem.isNotEmpty()) setTextColor(warn) }
+        fun syncKey() { keyF.hint = if (store.aiKey.isNotEmpty()) "Ключ сохранён, можно заменить" else Ai.Provider.of(ac.provider)?.keyHint.orEmpty(); setShown(baseF, Ai.Provider.of(ac.provider)?.ownBase == true) }
+        fun syncProv() {
+            val list = Ai.Provider.entries
+            provBox.removeAllViews()
+            provBox.addView(pickField("Сервис", list.map { it.title }, list.indexOfFirst { it.id == ac.provider }) { i ->
+                // the model of the old service means nothing to the new one
+                val old = Ai.Provider.of(ac.provider)?.defaultModel
+                ac.provider = list[i].id
+                if (ac.model.isBlank() || ac.model == old) { ac.model = list[i].defaultModel; modelF.setText(ac.model) }
+                syncKey(); store.save(); show()
+            })
+        }
+        syncProv(); syncKey()
+        fun saveKey() {
+            val k = keyF.text.toString().trim()
+            if (k.isEmpty()) return
+            store.aiKey = runCatching { Secret.seal(k) }.getOrDefault("")
+            keyF.setText("")
+            // a pasted key tells which service it is from
+            Ai.detect(k).firstOrNull()?.let {
+                if (it.id != ac.provider) {
+                    val old = Ai.Provider.of(ac.provider)?.defaultModel
+                    ac.provider = it.id
+                    if (ac.model.isBlank() || ac.model == old) { ac.model = it.defaultModel; modelF.setText(ac.model) }
+                    syncProv()
+                }
+            }
+            syncKey(); store.save(); show()
+        }
+        a2.addView(sheet.smallButton("Проверить") {
+            saveKey()
+            val provider = Ai.Provider.of(ac.provider) ?: return@smallButton
+            val key = aiKeyPlain(); val base = ac.baseUrl
+            aiStatus.text = "Проверяю…"; aiStatus.setTextColor(muted)
+            aiPool.execute {
+                val r = runCatching { AiNet.listModels(provider, base, key) }
+                bcHandler.post {
+                    if (isDestroyed) return@post
+                    r.onSuccess { models ->
+                        if (models.isEmpty()) { aiStatus.text = "Ключ подошёл, но список моделей пуст: впишите модель сами"; return@onSuccess }
+                        aiStatus.text = "Ключ подошёл, моделей: ${models.size}"; aiProblem = ""
+                        val ids = models.map { m -> m.id + (if (m.recommended) " ★" else "") + (if (m.free) " · бесплатно" else "") }
+                        HvDialog(this).setTitle("Модель").setItems(ids.toTypedArray()) { _, i -> modelF.setText(models[i].id) }.show()
+                    }.onFailure { e -> aiStatus.text = Ai.explain(e.message ?: "Ошибка") }
+                }
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        a2.addView(aiStatus)
+        sheet.section("Что и как отвечать")
+        val a3 = sheet.card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        fun area(title: String, v: String, hint: String, lines: Int, max: Int, first: Boolean = false, set: (String) -> Unit) {
+            a3.addView(sheet.fieldLabel(title).apply { if (!first) setPadding(0, dp(14), 0, dp(8)) })
+            a3.addView(areaField(v, hint, lines, max).also { f -> onTyped(f) { set(it.trim()) } }, wide())
+        }
+        area("Персона и инструкции", ac.persona, "Ты Анна, помощник магазина «Сад и дом». Отвечай дружелюбно, на «вы».", 3, 4000, true) { ac.persona = it }
+        area("База знаний", ac.knowledge, "Часы работы: пн–сб 9:00–20:00.\nДоставка по городу — 300 ₽, бесплатно от 5000 ₽.", 4, 20000) { ac.knowledge = it }
+        area("Текст при передаче человеку", ac.handoffText, Ai.HANDOFF_TEXT, 2, 1000) { ac.handoffText = it.ifEmpty { Ai.HANDOFF_TEXT } }
+        sheet.section("Пауза и лимит")
+        val a4 = sheet.card()
+        sheet.row(a4, 0, "Пауза перед ответом", "Ждёт, не допишет ли человек ещё сообщение.", null)
+        a4.addView(pickField("Пауза перед ответом", AI_PAUSES.map { "$it с" }, AI_PAUSES.indexOf(ac.pauseS)) { ac.pauseS = AI_PAUSES[it]; store.save() }, wide(bottom = 14))
+        val limF = numberField(ac.dailyLimit).apply { filters = arrayOf(android.text.InputFilter.LengthFilter(4)) }
+        onTyped(limF) { v -> v.toIntOrNull()?.let { ac.dailyLimit = it.coerceIn(1, 1000) } }
+        sheet.row(a4, 0, "Ответов в сутки на аккаунт", "Дальше бот молчит до следующих суток.", limF)
+        limF.layoutParams = limF.layoutParams.apply { width = dp(76) }
+        sheet.row(a4, 0, "Отвечать, если меня нет", "Сколько времени Hivo Space не открыт на экране.", null)
+        a4.addView(pickField("Отвечать, если меня нет", AI_AWAY.map(::away), AI_AWAY.indexOf(ac.awayMin)) { ac.awayMin = AI_AWAY[it]; store.save() }, wide(bottom = 14))
+        smart.addView(mutedText("Ключ хранится зашифрованным только на этом телефоне. Ответы идут в пределах дневного и часового лимита рассылки.").apply { setPadding(dp(4), 0, dp(4), dp(10)) })
+        sheet.into = panes[0]
+        sheet.card().addView(mutedText("Важно: автоответ работает, пока Hivo Space запущен. Чтобы Android не закрыл его, оставьте включённым «Работать в фоне» в настройках.", 13f).apply { setPadding(0, dp(12), 0, dp(12)) })
+
+        // «Чаты»
+        sheet.into = panes[1]
+        sheet.section("Бот молчит")
+        val quiet = sheet.card()
+        sheet.section("Бот отвечает")
+        val talks = sheet.card()
+        // «Журнал»
+        sheet.into = panes[2]
+        val drawLog = journalPane(sheet, false, "Пока пусто: здесь появятся ответы бота, передачи человеку и готовые тексты.")
+
+        fun lists() {
+            val now = System.currentTimeMillis()
+            val log = store.journal.list.filter { !it.repeat }
+            journalLines(answered, log.filter { it.what == "plain" }.take(8), "Пока никому: здесь появятся последние ответы.")
+            val held = store.aiHandoff.filter { now - it.value < AI_HANDOFF_MS }
+            quiet.removeAllViews(); talks.removeAllViews()
+            for ((k, t) in held) chatLine(quiet, k.substringAfter('|'), "", k.substringBefore('|'), null,
+                if (t >= AI_STOPPED) "остановлен вами" else "передан человеку до " + dayTime(t + AI_HANDOFF_MS).substringAfter(" в "),
+                "Вернуть боту" to { store.aiHandoff.remove(k); store.save(); lists() })
+            if (held.isEmpty()) emptyLine(quiet, "Таких чатов нет.")
+            val live = log.filter { it.what == "ai" && now - it.at < 86_400_000L && "${it.account}|${it.chat}" !in held }.distinctBy { "${it.account}|${it.chat}" }
+            for (e in live) chatLine(talks, e.chat, "", e.account, null, "последний ответ " + dayTime(e.at),
+                "Не отвечать" to { store.aiHandoff["${e.account}|${e.chat}"] = AI_STOPPED; store.save(); lists() })
+            if (live.isEmpty()) emptyLine(talks, "За сутки бот никому не отвечал.")
+            drawLog()
+            sheet.tab(1, if (held.isEmpty()) "Чаты" else "Чаты · ${held.size}")
+        }
+        fun textSays() {
+            val typed = textF.text.toString()
+            val odd = always() && ("{до}" in typed || "{с}" in typed)
+            textHelp.setTextColor(if (odd) warn else muted)
+            textHelp.text = if (odd) "Ответ круглосуточный, поэтому времени в нём нет: уберите из текста {до} и {с}."
+                else (if (always()) "" else "{до} и {с} заменятся на время. ") + "Так увидит клиент: «${nightText(nc, "", typed)}»"
+        }
+        var painting = false
+        show = {
+            painting = true
+            nightSw.isChecked = nc.enabled; aiSw.isChecked = ac.enabled
+            painting = false
+            val names = (kinds.getChildAt(1) as LinearLayout)
+            (names.getChildAt(0) as TextView).text = if (nc.enabled) "Обычные · вкл" else "Обычные"
+            (names.getChildAt(1) as TextView).text = if (ac.enabled) "ИИ · вкл" else "ИИ"
+            kindNote.text = when {
+                nc.enabled && ac.enabled -> "Включены оба: там, где включён ИИ, отвечает он, в остальных аккаунтах уходит готовый текст."
+                autoKind == 0 -> "Клиенту, который написал вам в личный чат, уходит ваш готовый текст, один раз за ночь или за сутки. Без ИИ и без ключа."
+                else -> "ИИ сам отвечает на вопросы клиентов по вашей базе знаний. Нужен ключ сервиса ИИ."
+            }
+            nightSum.text = when {
+                !nc.enabled -> "Выключен"
+                accountsOn(nc.off) == 0 -> "Включён, но не выбран ни один аккаунт"
+                else -> (if (always()) "Круглосуточно" else "С ${nc.from} до ${nc.to}") + if (nc.awayMin > 0) ", когда вас нет ${away(nc.awayMin)}" else ""
+            }
+            textSays()
+            aiSum.text = when {
+                !ac.enabled -> "Выключены: никто не получает ответов от ИИ"
+                !hasKey() -> "Включены, но нет ключа: вставьте его в «Сервис ИИ»"
+                accountsOn(ac.off) == 0 -> "Включены, но не выбран ни один аккаунт"
+                else -> "Включены, аккаунтов: ${accountsOn(ac.off)}"
+            }
+            nightAcc.draw(); aiAcc.draw()
+        }
+        nightSw.setOnCheckedChangeListener { _, on -> if (!painting) { enableNight(on); store.save(); show(); render() } }
+        aiSw.setOnCheckedChangeListener { _, on -> if (!painting) { enableAi(on); store.save(); show(); render() } }
+        onTyped(textF) { nc.text = it.trim().ifEmpty { NIGHT_TEXT }; textSays() }
+        onTyped(baseF) { ac.baseUrl = it.trim() }
+        onTyped(modelF) { ac.model = it.trim() }
+        keyF.setOnFocusChangeListener { _, has -> keyF.background = fieldBg(has); if (!has) saveKey() }
+        show(); lists()
+        val refresh = { show(); lists() }
+        moduleRefresh = refresh
+        sheet.dialog.setOnDismissListener {
+            if (moduleRefresh === refresh) moduleRefresh = null
+            saveKey(); store.save(); render()
+        }
+        sheet.show()
+    }
+
+    private fun repeatPage(tab: Int = 0) {
+        val rc = store.repeat
+        val sheet = Sheet()
+        val panes = sheet.page("Автоповтор", listOf("Настройки", "Ждут повтора", "Журнал"), tab)
+        val spans = mapOf(12 to "через 12 ч", 24 to "через сутки", 36 to "через 36 ч", 48 to "через 2 суток", 72 to "через 3 суток")
+        var show: () -> Unit = {}
+        sheet.into = panes[0]
+        val c1 = sheet.card()
+        val sw = sheet.toggle(c1, 0, "Включить автоповтор", "", rc.enabled)
+        val sum = ((sw.parent as LinearLayout).getChildAt(0) as LinearLayout).getChildAt(1) as TextView
+        c1.addView(mutedText("Клиент не ответил на вашу рассылку? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил, повтор отменяется.", 13f).apply { setPadding(0, 0, 0, dp(14)) })
+        sheet.section("Аккаунты")
+        val enable: (Boolean) -> Unit = { on ->
+            if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
+            rc.enabled = on; if (on && accountsOn(rc.off) == 0) rc.off.clear()
+        }
+        val accs = ModuleAccounts(sheet, sheet.card(), rc.off, { rc.enabled }, enable, { id ->
+            val w = store.repeatBook.waiting.values.count { it.account == id }
+            (if (w > 0) "ждут повтора: $w" else "следит за рассылками") to greenInk
+        }) { show(); render() }
+        sheet.section("Когда и что отправлять")
+        val c2 = sheet.card()
+        sheet.row(c2, 0, "Повторить, если нет ответа", null, null)
+        c2.addView(pickField("Повторить, если нет ответа", REPEAT_AFTER.map { spans[it] ?: "через $it ч" }, REPEAT_AFTER.indexOf(rc.afterH)) { rc.afterH = REPEAT_AFTER[it]; store.save(); moduleRefresh?.invoke() }, wide(bottom = 14))
+        sheet.row(c2, 0, "Что отправить", null, null)
+        val textF = areaField(rc.text, "Текст напоминания", 2, 1000).apply { visibility = if (rc.what == "own") View.VISIBLE else View.GONE; contentDescription = "Текст напоминания" }
+        c2.addView(pickField("Что отправить", listOf("то же сообщение", "свой текст"), if (rc.what == "own") 1 else 0) { rc.what = if (it == 1) "own" else "same"; store.save(); setShown(textF, it == 1) }, wide(bottom = 14))
+        c2.addView(textF, wide(bottom = 14))
+        onTyped(textF) { rc.text = it.trim().ifEmpty { REPEAT_TEXT } }
+        sheet.toggle(c2, 0, "Не отправлять ночью", "Если время повтора выпало на 21:00–09:00, повтор уйдёт в 09:00.", rc.night).setOnCheckedChangeListener { _, on -> rc.night = on; store.save() }
+        val limF = numberField(rc.dailyLimit)
+        onTyped(limF) { v -> v.toIntOrNull()?.let { rc.dailyLimit = it.coerceIn(1, 150) } }
+        sheet.row(c2, 0, "Повторов в сутки на аккаунт", "Остальные ждут следующих суток.", limF)
+        limF.layoutParams = limF.layoutParams.apply { width = dp(76) }
+        sheet.section("Как это работает")
+        val c3 = sheet.card()
+        emptyLine(c3, "Повтор только один на чат. Считаются только сообщения «Рассылки», отправленные после включения автоповтора.")
+        emptyLine(c3, "Важно: повтор уходит, пока Hivo Space запущен. Чтобы Android не закрыл его, оставьте включённым «Работать в фоне» в настройках.")
+
+        sheet.into = panes[1]
+        panes[1].addView(mutedText("Чаты, где клиент пока не ответил на вашу рассылку.", 13f).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) })
+        val waits = sheet.card()
+        sheet.into = panes[2]
+        val drawLog = journalPane(sheet, true, "Пока пусто: здесь появятся отправленные и отменённые повторы.")
+
+        var painting = false
+        show = {
+            painting = true; sw.isChecked = rc.enabled; painting = false
+            sum.text = when {
+                !rc.enabled -> "Выключен: повторы никому не отправляются"
+                accountsOn(rc.off) == 0 -> "Включён, но не выбран ни один аккаунт"
+                else -> "Повтор ${spans[rc.afterH]}, если клиент не ответил"
+            }
+            accs.draw()
+        }
+        sw.setOnCheckedChangeListener { _, on -> if (!painting) { enable(on); store.save(); show(); render() } }
+        val refresh = {
+            show()
+            val list = store.repeatBook.waiting.values.sortedBy { it.at }
+            waits.removeAllViews()
+            for (t in list) chatLine(waits, t.chat, dayTime(t.at + rc.afterH * 3_600_000L), t.account, null, "Вы, ${dayTime(t.at)}: ${t.text.take(160)}",
+                "Не повторять" to { store.repeatBook.finish(t.account, t.chat); journal("repeat_off", t.account, t.chat, "Отменили вы") })
+            if (list.isEmpty()) emptyLine(waits, "Сейчас никто не ждёт повтора.")
+            sheet.tab(1, if (list.isEmpty()) "Ждут повтора" else "Ждут · ${list.size}")
+            drawLog()
+        }
+        refresh()
+        moduleRefresh = refresh
+        sheet.dialog.setOnDismissListener {
+            if (moduleRefresh === refresh) moduleRefresh = null
+            store.save(); render()
+        }
+        sheet.show()
+    }
+
+    /** «Рассылка» from «Функции» or the settings: the run's progress card lives over «Все чаты», so the list opens under the sheet. */
+    private fun openBroadcast() {
+        if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
+        broadcastDialog()
+    }
+
+    /** «Аккаунты» of the settings: every account with its menu, and «Добавить аккаунт». */
+    private fun drawSettingsAccounts(sheet: Sheet, card: LinearLayout) {
+        card.removeAllViews()
+        for (a in store.accounts) {
+            val up = views.containsKey(a.id) && a.id !in patrolVisits
+            val r = sheet.row(card, accountFace(a), a.name, if (up) "загружен" else "спит", sheet.chevron())
+            r.setOnClickListener { accountMenu(r, a) }
+            pressable(r, R_MD)
+        }
+        val add = sheet.row(card, R.drawable.ic_add, "Добавить аккаунт", null, null)
+        add.setOnClickListener { editAccount(null) }
+        pressable(add, R_MD)
     }
 
     /** «Прокси»: one for the whole app (Proxy.kt); the saved password never comes back to the field. */
@@ -4544,6 +4899,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(28))
         }
+        /** where the next section, card or button goes: [col], or a tab of [page] */
+        var into: LinearLayout = col
+        private val bar = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        private var tabs: FrameLayout? = null
         private val fg = ContextCompat.getColor(this@MainActivity, R.color.fg)
         private val muted = ContextCompat.getColor(this@MainActivity, R.color.muted)
         private val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
@@ -4575,6 +4934,7 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginEnd = -dp(14) })
             val root = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
             scroll = ScrollView(this@MainActivity).apply { isFillViewport = true; addView(col) }
+            root.addView(bar)
             root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             // a hairline over the sticky footer while content still scrolls under it, so the list reads as
             // scrolling on rather than cut off; INVISIBLE (not GONE) keeps the layout still
@@ -4596,22 +4956,46 @@ class MainActivity : AppCompatActivity() {
             paintBars(dialog.window, page)
         }
 
-        /** The Hivo family header in the close button's row: the honey ⬢ and the title, the content below. */
-        fun head(title: String) {
+        /** A page of the capsule, as in the whole family: the title, the close button and the tabs stay on top, one
+         *  column per tab scrolls under them. [hex]: the family's honey hexagon before the title (the settings). */
+        fun page(title: String, names: List<String>, at: Int, hex: Boolean = false): List<LinearLayout> {
             val row = col.getChildAt(0) as FrameLayout
-            val box = LinearLayout(this@MainActivity).apply {
+            col.removeView(row)
+            col.setPadding(dp(20), dp(4), dp(20), dp(28))
+            row.addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_hex); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                if (hex) addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_hex); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
                     LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
-                addView(TextView(this@MainActivity).apply {
-                    text = title; textSize = 24f; typeface = fontHeavy; setTextColor(fg)
-                    ViewCompat.setAccessibilityHeading(this, true)
-                })
+                addView(TextView(this@MainActivity).apply { text = title; textSize = 24f; typeface = fontHeavy; setTextColor(fg); ViewCompat.setAccessibilityHeading(this, true) })
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+            bar.visibility = View.VISIBLE
+            bar.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginStart = dp(20); marginEnd = dp(6); topMargin = dp(8); bottomMargin = dp(6) })
+            val panes = List(maxOf(1, names.size)) { i ->
+                LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; visibility = if (i == at) View.VISIBLE else View.GONE }
+                    .also { col.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
             }
-            row.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
-            // comes in as the family's motion: a short rise
-            box.alpha = 0f; box.translationY = dp(8).toFloat()
-            box.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(EASE_STANDARD).start()
+            if (names.isNotEmpty()) {
+                val t = this@MainActivity.segmented(names, at) { n ->
+                    panes.forEachIndexed { i, p -> p.visibility = if (i == n) View.VISIBLE else View.GONE }
+                    scroll.scrollTo(0, 0)
+                    panes[n].alpha = 0f; panes[n].translationY = dp(8).toFloat()
+                    panes[n].animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(EASE_STANDARD).start()
+                }
+                tabs = t
+                bar.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { marginStart = dp(20); marginEnd = dp(20); bottomMargin = dp(10) })
+            }
+            bar.addView(View(this@MainActivity).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            // a single column: what opens a section of it (show(from)) looks for the section in the scrolling column itself
+            if (panes.size == 1) { col.removeView(panes[0]); into = col; return listOf(col) }
+            into = panes[0]
+            return panes
+        }
+
+        /** The words of a tab, with its count. */
+        fun tab(i: Int, name: String) { ((tabs?.getChildAt(1) as? LinearLayout)?.getChildAt(i) as? TextView)?.text = name }
+
+        fun chevron() = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_down); setColorFilter(muted); rotation = -90f; layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
         }
 
         /** The hero's 72dp tile: round for an account (as in the strip), a rounded square for an icon. */
@@ -4636,7 +5020,7 @@ class MainActivity : AppCompatActivity() {
             col.addView(box)
         }
 
-        fun section(t: String): TextView = label(t).apply { setPadding(dp(4), dp(14), 0, dp(8)) }.also { col.addView(it) }
+        fun section(t: String): TextView = label(t).apply { setPadding(dp(4), dp(14), 0, dp(8)) }.also { into.addView(it) }
 
         fun label(t: String) = TextView(this@MainActivity).apply {
             text = t.uppercase(); textSize = 12f; typeface = fontHeavy; letterSpacing = 0.04f; setTextColor(muted); setPadding(0, 0, 0, dp(8))
@@ -4651,20 +5035,23 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(2), dp(16), dp(2))
             background = GradientDrawable().apply { cornerRadius = dp(R_LG).toFloat(); setColor(cardColor); setStroke(dp(1), line) }
-        }.also { col.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }) }
+        }.also { into.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }) }
 
         fun field(focused: Boolean) = fieldBg(focused)
 
         /** A row of a card: icon tile, title and subtitle, and an optional control at the end. A row without one
          *  passes null: a bare View there would take all the width and squeeze the text to one letter a line. */
-        fun row(card: LinearLayout, icon: Int, title: String, sub: String?, trailing: View?): LinearLayout {
+        fun row(card: LinearLayout, icon: Int, title: String, sub: String?, trailing: View?): LinearLayout =
+            row(card, if (icon == 0) null else iconTile(icon), title, sub, trailing)
+
+        fun row(card: LinearLayout, face: View?, title: String, sub: String?, trailing: View?): LinearLayout {
             if (card.childCount > 0) card.addView(View(this@MainActivity).apply { setBackgroundColor(line) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
             val r = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12))
             }
-            r.addView(iconTile(icon), LinearLayout.LayoutParams(dp(36), dp(36)))
-            val txt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+            if (face != null) r.addView(face, LinearLayout.LayoutParams(dp(36), dp(36)))
+            val txt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(if (face != null) dp(12) else 0, 0, dp(12), 0) }
             txt.addView(TextView(this@MainActivity).apply { text = title; textSize = 15f; typeface = fontHeavy; setTextColor(fg) })
             if (sub != null) txt.addView(TextView(this@MainActivity).apply { text = sub; textSize = 13f; setTextColor(muted) })
             r.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -4674,7 +5061,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun toggle(card: LinearLayout, icon: Int, title: String, sub: String?, on: Boolean): androidx.appcompat.widget.SwitchCompat {
-            val sw = androidx.appcompat.widget.SwitchCompat(this@MainActivity).apply {
+            val sw = switchOf(on)
+            row(card, icon, title, sub, sw).setOnClickListener { sw.toggle() }
+            return sw
+        }
+
+        fun switchOf(on: Boolean) = androidx.appcompat.widget.SwitchCompat(this@MainActivity).apply {
                 // the thumb sits inside a filled 56x28 track (not the old overhanging disc), so on the white
                 // card the control is outlined by its track in both states. The 20dp disc is a layer inset 4dp
                 // in a clear 28dp oval: an InsetDrawable reports its inset as padding, which SwitchCompat takes
@@ -4694,9 +5086,6 @@ class MainActivity : AppCompatActivity() {
                     arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                     intArrayOf(accent, ContextCompat.getColor(this@MainActivity, R.color.switchOff)))
             }
-            row(card, icon, title, sub, sw).setOnClickListener { sw.toggle() }
-            return sw
-        }
 
         fun smallButton(t: String, onClick: () -> Unit) = TextView(this@MainActivity).apply {
             text = t; textSize = 14f; typeface = fontHeavy; setTextColor(fg)
@@ -5035,7 +5424,10 @@ class MainActivity : AppCompatActivity() {
         val added = feed.push(id, o.optString("title"), o.optString("body"), o.optString("nid"), System.currentTimeMillis())
         if (!added) return
         // an answer: no repeat for this chat
-        if (store.repeatBook.waiting.containsKey(repeatKey(id, o.optString("title")))) { store.repeatBook.answered(id, o.optString("title")); store.save() }
+        if (store.repeatBook.waiting.containsKey(repeatKey(id, o.optString("title")))) {
+            store.repeatBook.answered(id, o.optString("title"))
+            journal("repeat_off", id, o.optString("title"), "Клиент ответил")
+        }
         if (!nightReply(id, o.optString("title"), o.optString("kind"))) aiReply(id, o.optString("title"), o.optString("kind"), o.optString("body"))
         val visible = resumed && !lock.locked && store.active == id
         if (store.active != id || lock.locked) attention += id
@@ -5309,6 +5701,8 @@ class MainActivity : AppCompatActivity() {
         store.chatLabels.keys.removeAll { it.startsWith("${a.id}|") }
         store.meta.forget(a.id)
         store.repeatBook.forgetAccount(a.id)
+        store.journal.forgetAccount(a.id)
+        store.night.texts.remove(a.id); store.aiSent.remove(a.id)
         store.night.off -= a.id; store.ai.off -= a.id; store.repeat.off -= a.id
         store.nightDone.keys.removeAll { it.startsWith("${a.id}|") }
         // «Ответы ИИ» of its chats: a reply still waiting for its pause is dropped (aiAsk checks the turn)

@@ -45,6 +45,7 @@ data class Settings(
     var showInbox: Boolean = true,
     var showBcast: Boolean = true,
     var showAuto: Boolean = true,
+    var showRepeat: Boolean = true,
     /** «Сортировка чатов» of «Все чаты» */
     val chatSort: ChatSort = ChatSort(),
 ) {
@@ -178,6 +179,10 @@ class Store(context: Context?) {
     /** «Автоповтор» (Repeat.kt) */
     val repeat = RepeatConfig()
     val repeatBook = RepeatBook()
+    /** «Журнал» of both (Journal.kt), and the AI's answers of [aiSentDay] per account */
+    val journal = Journal()
+    var aiSentDay = ""
+    val aiSent = mutableMapOf<String, Int>()
     /** the broadcast as it was after its last message (MainActivity.bcPersist), "" for none: one cut short by the
      *  app ending comes back stopped, its chats not yet sent ready to start again */
     var broadcast = ""
@@ -227,6 +232,7 @@ class Store(context: Context?) {
                 settings.showInbox = s.optBoolean("showInbox", true)
                 settings.showBcast = s.optBoolean("showBcast", true)
                 settings.showAuto = s.optBoolean("showAuto", true)
+                settings.showRepeat = s.optBoolean("showRepeat", true)
                 settings.readQuiet(s)
                 settings.chatSort.read(s.optJSONObject("chat_sort"))
             }
@@ -242,6 +248,7 @@ class Store(context: Context?) {
             night.awayMin = n.optInt("awayMin", 10).takeIf { it in NIGHT_AWAY } ?: 10
             night.text = n.optString("text", NIGHT_TEXT).take(1000)
             readOff(n, night.off)
+            n.optJSONObject("texts")?.let { m -> m.keys().forEach { k -> night.texts[k] = m.optString(k).take(1000) } }
         }
         o.optJSONObject("nightDone")?.let { m -> m.keys().forEach { k -> nightDone[k] = m.optLong(k) } }
         o.optJSONObject("ai")?.let { a ->
@@ -253,9 +260,14 @@ class Store(context: Context?) {
             ai.knowledge = a.optString("knowledge").take(20000)
             ai.handoffText = a.optString("handoffText", Ai.HANDOFF_TEXT).take(1000)
             ai.awayMin = a.optInt("awayMin", 0).takeIf { it in AI_AWAY } ?: 0
+            ai.pauseS = a.optInt("pauseS", 5).takeIf { it in AI_PAUSES } ?: 5
+            ai.dailyLimit = a.optInt("dailyLimit", 100).coerceIn(1, 1000)
             readOff(a, ai.off)
         }
         aiKey = o.optString("aiKey")
+        aiSentDay = o.optString("aiSentDay")
+        o.optJSONObject("aiSent")?.let { m -> m.keys().forEach { k -> aiSent[k] = m.optInt(k) } }
+        journal.load(o.optJSONArray("journal"))
         o.optJSONObject("aiHandoff")?.let { m -> m.keys().forEach { k -> aiHandoff[k] = m.optLong(k) } }
         o.optJSONObject("repeat")?.let { r ->
             repeat.enabled = r.optBoolean("enabled")
@@ -340,6 +352,7 @@ class Store(context: Context?) {
             .put("showInbox", settings.showInbox)
             .put("showBcast", settings.showBcast)
             .put("showAuto", settings.showAuto)
+            .put("showRepeat", settings.showRepeat)
             .put("quiet", settings.quiet).put("quiet_from", settings.quietFrom).put("quiet_to", settings.quietTo)
             .put("chat_sort", settings.chatSort.json())
         val ls = JSONArray()
@@ -354,12 +367,14 @@ class Store(context: Context?) {
         sentAt.forEach { (k, v) -> v.filter { now - it < 3_600_000L }.takeIf { it.isNotEmpty() }?.let { at.put(k, JSONArray(it)) } }
         o.put("sentAt", at)
         o.put("night", JSONObject().put("enabled", night.enabled).put("from", night.from).put("to", night.to)
-            .put("awayMin", night.awayMin).put("text", night.text).put("off", JSONArray(night.off)))
+            .put("awayMin", night.awayMin).put("text", night.text).put("texts", JSONObject(night.texts as Map<*, *>)).put("off", JSONArray(night.off)))
         o.put("nightDone", JSONObject(nightDone as Map<*, *>))
         o.put("ai", JSONObject().put("enabled", ai.enabled).put("provider", ai.provider).put("baseUrl", ai.baseUrl)
             .put("model", ai.model).put("persona", ai.persona).put("knowledge", ai.knowledge)
-            .put("handoffText", ai.handoffText).put("awayMin", ai.awayMin).put("off", JSONArray(ai.off)))
+            .put("handoffText", ai.handoffText).put("awayMin", ai.awayMin)
+            .put("pauseS", ai.pauseS).put("dailyLimit", ai.dailyLimit).put("off", JSONArray(ai.off)))
         o.put("aiKey", aiKey)
+        o.put("aiSentDay", aiSentDay).put("aiSent", JSONObject(aiSent as Map<*, *>)).put("journal", journal.toJson())
         aiHandoff.entries.removeAll { now - it.value > AI_HANDOFF_MS }
         o.put("aiHandoff", JSONObject(aiHandoff as Map<*, *>))
         o.put("repeat", JSONObject().put("enabled", repeat.enabled).put("afterH", repeat.afterH).put("what", repeat.what)
@@ -375,6 +390,13 @@ class Store(context: Context?) {
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         if (sentDay != today) { sentDay = today; sent.clear() }
         return sent[id] ?: 0
+    }
+
+    /** The AI's answers in [id] today; a new day starts from zero. */
+    fun aiSentToday(id: String): Int {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        if (aiSentDay != today) { aiSentDay = today; aiSent.clear() }
+        return aiSent[id] ?: 0
     }
 
     fun find(id: String?): Account? = accounts.firstOrNull { it.id == id }
