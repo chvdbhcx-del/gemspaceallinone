@@ -21,11 +21,11 @@ class ChatSortTest {
     @Test
     fun rulesInOrder() {
         val s = ChatSort(true)
-        assertEquals(listOf("new", "open", "wait", "label", "done", "plain"), sorted(s, *chats))
-        s.move(3, 0) // «Готово» — в конец goes first
         assertEquals(listOf("new", "open", "wait", "label", "plain", "done"), sorted(s, *chats))
+        s.move(2, 0) // «С метками» goes first
+        assertEquals(listOf("label", "new", "open", "wait", "plain", "done"), sorted(s, *chats))
         s.rules.first { it.rule == SortRule.UNREAD }.on = false
-        assertEquals(listOf("open", "wait", "label", "plain", "new", "done"), sorted(s, *chats))
+        assertEquals(listOf("label", "open", "wait", "plain", "new", "done"), sorted(s, *chats))
     }
 
     @Test
