@@ -590,6 +590,7 @@ function lis(seq) {
   return out.reverse();
 }
 
+let unreadShown = []; // [account, chat] of the «Непрочитанные» list on screen, for «Прочитать все»
 function renderChats() {
   const box = $('#feed-list');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
@@ -612,8 +613,9 @@ function renderChats() {
   all.forEach((r) => {
     r.hit = !q || r.name.toLowerCase().includes(q) || String(r.preview || '').toLowerCase().includes(q) || String(notes[r.key] || '').toLowerCase().includes(q);
     if (!r.hit) return;
-    if (r.unread) unread++;
     const at = rems[r.key];
+    r.later = !!at && at > now; // put off («Отложить на 1 ч», a reminder): not among the unread until then, as in Hivogram
+    if (r.unread && !r.later) unread++;
     if (at) { rem++; if (at <= now) due++; }
     const st = cs[r.key];
     if (st) byStatus.set(st, (byStatus.get(st) || 0) + 1);
@@ -624,6 +626,7 @@ function renderChats() {
   setChips([
     chip('', 'data-k="all"', !feedFilter && !chatUnreadOnly && !labelFilter && !statusFilter && !remindOnly, 'Все'),
     chip('', 'data-k="unread"', chatUnreadOnly, `Непрочитанные${unread ? ` <b class="u">${unread}</b>` : ''}`),
+    chatUnreadOnly && unread ? chip(' act', 'data-k="read"', false, 'Прочитать все', 'Отметить прочитанными все чаты этого списка') : '',
     rem || remindOnly ? chip('', 'data-k="remind"', remindOnly, `Напоминания <b${due ? ' class="u"' : ''}>${due || rem}</b>`, 'Чаты с напоминанием, ближайшие сверху') : '',
   ].concat((state.statuses || []).map((s) => {
     const n = byStatus.get(s.id) || 0;
@@ -645,10 +648,11 @@ function renderChats() {
     + (rclickTipShown ? '' : '<span class="fn-help">Правый клик по чату: шаблон, статус, напоминание, заметка и метки<button type="button" class="fn-x" aria-label="Скрыть подсказку" title="Скрыть подсказку"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></span>');
   if (note._html !== noteHtml) { note.innerHTML = noteHtml; note._html = noteHtml; }
   note.hidden = !noteHtml;
-  const rows = all.filter((r) => r.hit && (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || r.unread)
+  const rows = all.filter((r) => r.hit && (!feedFilter || r.account === feedFilter) && (!chatUnreadOnly || (r.unread && !r.later))
     && (!labelFilter || (cl[r.key] || []).includes(labelFilter))
     && (!statusFilter || cs[r.key] === statusFilter)
     && (!remindOnly || rems[r.key]));
+  if (chatUnreadOnly) unreadShown = rows.map((r) => [r.account, r.name]);
   const ruled = chatSortCmp(cs, cl);
   rows.sort((a, b) => (remindOnly ? (rems[a.key] || 0) - (rems[b.key] || 0) : 0) || ruled(a, b) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
   if (!rows.length) {
@@ -1451,6 +1455,7 @@ async function openOverlay(kind, a) {
     // a deletion asked once more: { icon, title, text, act }
     $('#ov-title').textContent = '';
     body.innerHTML = hvDialogHtml(a.title, a.text, a.ok || 'Удалить');
+    if (a.safe) $('#f-ok').className = 'btn primary'; // nothing is lost by it
     $('#f-ok').onclick = async () => {
       $('#f-ok').disabled = true;
       try { await a.act(); } catch (e) {
@@ -2239,6 +2244,7 @@ $('#feed-chips').addEventListener('click', (e) => {
   if (feedTab !== 'all') feedFilter = c.dataset.a || null;
   else {
     if (c.dataset.k === 'all') { feedFilter = null; chatUnreadOnly = false; labelFilter = null; statusFilter = null; remindOnly = false; }
+    else if (c.dataset.k === 'read') { readAll(unreadShown); return; }
     else if (c.dataset.k === 'unread') chatUnreadOnly = !chatUnreadOnly;
     else if (c.dataset.k === 'remind') remindOnly = !remindOnly;
     else if (c.dataset.s) statusFilter = statusFilter === c.dataset.s ? null : c.dataset.s;

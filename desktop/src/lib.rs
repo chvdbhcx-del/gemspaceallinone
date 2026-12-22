@@ -2645,6 +2645,15 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
     }
 }
 
+/// «Прочитано» / «Прочитать все» of "Все чаты": the account's page marks these chats read through Gem Space itself
+/// (shared/forward.js, `__hoviRead`). A sleeping account is left alone: its list is not fresh anyway.
+#[tauri::command]
+async fn chats_read(app: AppHandle, account: String, names: Vec<String>) -> Result<(), String> {
+    let wv = loaded_page(&app, &account)?;
+    let list = serde_json::to_string(&names.iter().take(500).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    wv.eval(format!("window.__hoviRead && window.__hoviRead({list})")).map_err(|e| e.to_string())
+}
+
 /// «Покинуть группу» / «Удалить чат» from the menu of "Все чаты", after the rail asked once more: the account is
 /// shown and its page leaves the group (if it is one) and deletes the chat through Gem Space itself
 /// (shared/forward.js, `__hoviGone`). Only a chat the account's page lists.
@@ -3787,6 +3796,7 @@ pub fn run() {
             set_templates,
             template_insert,
             chat_leave,
+            chats_read,
             restart_app
         ])
         .setup(|app| {

@@ -722,6 +722,7 @@
   $('chips').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить «Входящие»?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = []; save(); renderList(); renderStrip(); }, true); return; }
+    if (b.dataset.f === 'read-all') { tap(); var many = unreadShown.slice(); confirmSheet('Прочитать все?', 'Прочитанными станут чаты из этого списка: ' + many.length + '. Собеседники увидят, что вы прочитали сообщения.', 'Прочитать', function () { markRead(many); }); return; }
     filter = filter === b.dataset.f && b.dataset.f !== 'all' ? 'all' : b.dataset.f; tap(); renderList();
   });
   /** An empty screen as in the whole family: an icon, a bold line, a grey line. */
@@ -739,6 +740,18 @@
     var all = [];
     S.accounts.forEach(function (a) { (cache(a.id).chats || []).forEach(function (c, i) { all.push([a, c, i]); }); });
     return all;
+  }
+  // «Прочитано» / «Прочитать все» (shared/forward.js, __hoviRead); a sleeping account is left alone
+  var unreadShown = [];
+  function markRead(list) {
+    var by = {}, asleep = 0;
+    list.forEach(function (x) { (by[x[0]] = by[x[0]] || []).push(x[1]); });
+    Object.keys(by).forEach(function (id) {
+      var w = win(id), n = -1;
+      try { n = w && w.__hoviRead ? w.__hoviRead(by[id]) : -1; } catch (e) { n = -1; }
+      if (n < 0) asleep++;
+    });
+    if (asleep) note(Object.keys(by).length === 1 ? 'Аккаунт спит: откройте его, чтобы отметить чаты прочитанными' : 'Спят аккаунтов: ' + asleep + '. Их чаты остались непрочитанными');
   }
   function renderList() {
     if ($('list').hidden) return;
@@ -758,17 +771,19 @@
     }
     var q = $('q').value.trim().toLowerCase();
     var all = rowsAll(), now = Date.now();
-    var unread = all.filter(function (r) { return r[1].unread; }).length;
+    // put off («Отложить на 1 ч», a reminder): not among the unread until then, as in Hivogram
+    var isUnread = function (r) { return !!r[1].unread && !((M.reminders[metaKey(r[0].id, r[1].name)] || 0) > now); };
+    var unread = all.filter(isUnread).length;
     var rem = all.filter(function (r) { return M.reminders[metaKey(r[0].id, r[1].name)]; }).length;
     var chip = function (f, label, n, dot) { return '<button data-f="' + esc(f) + '"' + (filter === f ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + '<span class="cn">' + esc(label) + '</span>' + (n ? '<b>' + n + '</b>' : '') + '</button>'; };
-    $('chips').innerHTML = chip('all', 'Все') + chip('unread', 'Непрочитанные', unread) + (rem ? chip('remind', 'Напоминания', rem) : '') +
+    $('chips').innerHTML = chip('all', 'Все') + chip('unread', 'Непрочитанные', unread) + (filter === 'unread' && unread ? '<button class="act" data-f="read-all">Прочитать все</button>' : '') + (rem ? chip('remind', 'Напоминания', rem) : '') +
       M.statuses.map(function (s) { var n = all.filter(function (r) { return M.chat_status[metaKey(r[0].id, r[1].name)] === s.id; }).length; return n ? chip('s:' + s.id, s.name, n, s.color) : ''; }).join('') +
       S.labels.map(function (l) { var n = all.filter(function (r) { return (S.chatLabels[metaKey(r[0].id, r[1].name)] || []).indexOf(l.id) >= 0; }).length; return n ? chip('l:' + l.id, l.name, n, l.color) : ''; }).join('') +
       (S.accounts.length > 1 ? S.accounts.map(function (a) { return chip('a:' + a.id, a.name, 0, a.color); }).join('') : '');
     var ruled = sortCmp();
     var list = all.filter(function (r) {
       var key = metaKey(r[0].id, r[1].name);
-      if (filter === 'unread' && !r[1].unread) return false;
+      if (filter === 'unread' && !isUnread(r)) return false;
       if (filter === 'remind' && !M.reminders[key]) return false;
       if (filter.indexOf('s:') === 0 && M.chat_status[key] !== filter.slice(2)) return false;
       if (filter.indexOf('l:') === 0 && (S.chatLabels[key] || []).indexOf(filter.slice(2)) < 0) return false;
@@ -778,6 +793,7 @@
       if (filter === 'remind') return (M.reminders[metaKey(x[0].id, x[1].name)] || 0) - (M.reminders[metaKey(y[0].id, y[1].name)] || 0);
       return ruled(x, y) || tv(y[1].time) - tv(x[1].time) || x[2] - y[2];
     });
+    if (filter === 'unread') unreadShown = list.map(function (r) { return [r[0].id, r[1].name]; });
     // account search: accounts whose name matches, above the chats
     var accs = q ? S.accounts.filter(function (a) { return a.name.toLowerCase().indexOf(q) >= 0; }) : [];
     var h = accs.length ? '<p class="sec">Аккаунты</p>' + accs.map(function (a) {
@@ -999,13 +1015,14 @@
     var key = metaKey(accId, name), st = statusOf(key), at = M.reminders[key], ls = labelsOf(key);
     var c = (cache(accId).chats || []).filter(function (x) { return x.name === name; })[0] || {};
     var kinds = c.kind && GONE[c.kind] ? [c.kind] : ['group', 'p2p'];
-    actionSheet(name, '<i class="adot" style="background:' + a.color + '"></i>' + esc(a.name), [
+    actionSheet(name, '<i class="adot" style="background:' + a.color + '"></i>' + esc(a.name), (c.unread ? [{ icon: 'check', label: 'Прочитано', go: function () { markRead([[accId, name]]); } }] : []).concat([
+      { icon: 'clock', label: 'Отложить на 1 ч', go: function () { M.reminders[key] = Date.now() + 36e5; delete S.told[key]; saveMeta(); note('Чат отложен. Напомню ' + remindText(M.reminders[key])); } },
       { icon: 'bolt', label: 'Ответить шаблоном', go: function () { pickTemplate(accId, name); } },
       { icon: 'flag', label: st ? 'Статус: ' + st.name : 'Статус', go: function () { statusSheet(key); } },
       { icon: 'clock', label: at ? 'Напоминание: ' + remindText(at) : 'Напомнить', go: function () { remindSheet(key, name); } },
       { icon: 'note', label: M.notes[key] ? 'Изменить заметку' : 'Заметка', hint: M.notes[key] ? M.notes[key].slice(0, 40) : '', go: function () { noteSheet(key, name); } },
       { icon: 'tag', label: ls.length ? 'Метки: ' + ls[0].name + (ls.length > 1 ? ' +' + (ls.length - 1) : '') : 'Метки', go: function () { labelsSheet(key, name); } },
-    ].concat(kinds.map(function (k) { return { icon: k === 'p2p' ? 'trash' : 'out', label: GONE[k].item, red: true, go: function () { leaveChat(accId, name, k); } }; })));
+    ]).concat(kinds.map(function (k) { return { icon: k === 'p2p' ? 'trash' : 'out', label: GONE[k].item, red: true, go: function () { leaveChat(accId, name, k); } }; })));
   }
   function statusSheet(key) {
     var cur = M.chat_status[key];

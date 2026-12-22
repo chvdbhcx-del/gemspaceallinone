@@ -111,7 +111,10 @@ async function chatMenu(account, name) {
   const kind = (((state.chats || {})[account] || []).find((c) => c.name === name) || {}).kind || '';
   // not known (the page has not told yet): both, and the page checks which one it is
   const gone = (kind ? [kind] : ['group', 'p2p']).map((k) => ({ id: 'gone-' + k, text: GONE[k].item, action: () => leaveChat(account, name, k) }));
+  const unread = ((((state.chats || {})[account] || []).find((c) => c.name === name)) || {}).unread;
   const menu = await Menu.new({ items: [
+    ...(unread ? [{ id: 'read', text: 'Прочитано', action: () => markRead([[account, name]]) }] : []),
+    { id: 'later', text: 'Отложить на 1 ч', action: () => setReminder(key, Date.now() + 3600e3) },
     { id: 'tpl', text: 'Ответить шаблоном', items: tpl },
     { item: 'Separator' },
     { id: 'st', text: st ? `Статус: ${st.name}` : 'Статус', items: statusItems },
@@ -122,6 +125,22 @@ async function chatMenu(account, name) {
     ...gone,
   ] });
   await menu.popup();
+}
+
+// «Прочитано» and «Прочитать все» (shared/forward.js __hoviRead); the senders see it, so many at once are asked about
+async function markRead(list) {
+  const by = new Map();
+  list.forEach(([a, n]) => { if (!by.has(a)) by.set(a, []); by.get(a).push(n); });
+  let asleep = 0;
+  for (const [account, names] of by) {
+    try { await invoke('chats_read', { account, names }); } catch (e) { asleep++; }
+  }
+  if (asleep) toast(by.size === 1 ? 'Аккаунт спит: откройте его, чтобы отметить чаты прочитанными' : `Спят аккаунтов: ${asleep}. Их чаты остались непрочитанными`);
+}
+function readAll(list) {
+  const n = list.length;
+  if (!n) return;
+  openOverlay('confirm', { icon: CHATS_PATH, title: 'Прочитать все?', text: `Прочитанными станут чаты из этого списка: ${n}. Собеседники увидят, что вы прочитали сообщения.`, ok: 'Прочитать', safe: true, act: () => markRead(list.slice()) });
 }
 
 // «Покинуть группу» / «Удалить чат»: asked once more here, then done by the account's page through Gem Space
