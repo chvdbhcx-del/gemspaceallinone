@@ -41,6 +41,8 @@ data class Settings(
     var showInbox: Boolean = true,
     var showBcast: Boolean = true,
     var showAuto: Boolean = true,
+    /** «Сортировка чатов» of «Все чаты» */
+    val chatSort: ChatSort = ChatSort(),
 ) {
     fun clampPatrol() {
         if (patrolPace != "custom") patrolPace = "auto"
@@ -205,6 +207,7 @@ class Store(context: Context?) {
                 settings.showInbox = s.optBoolean("showInbox", true)
                 settings.showBcast = s.optBoolean("showBcast", true)
                 settings.showAuto = s.optBoolean("showAuto", true)
+                settings.chatSort.read(s.optJSONObject("chat_sort"))
             }
         } catch (e: Exception) {
             ok = false
@@ -316,6 +319,7 @@ class Store(context: Context?) {
             .put("showInbox", settings.showInbox)
             .put("showBcast", settings.showBcast)
             .put("showAuto", settings.showAuto)
+            .put("chat_sort", settings.chatSort.json())
         val ls = JSONArray()
         labels.forEach { ls.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) }
         val map = JSONObject()

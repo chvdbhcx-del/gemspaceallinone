@@ -119,6 +119,23 @@ try {
   await p.mouse.click(200, 200);
   await p.waitForTimeout(300);
 
+  // «Сортировка чатов»: by time while it is off, then by the rules in the user's order
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  await p.click('[data-tab="chats"]');
+  await p.st((S) => { S.keep = [S.meta.chat_status, S.chatLabels]; S.meta.chat_status = { 'a2|Клиент 1': 's-done', 'a2|Клиент 2': 's-wait' }; S.chatLabels = { 'a2|Клиент 3': ['l1'] }; });
+  const order = () => p.evaluate(() => { window.__hoviShell.renderList(); return [...document.querySelectorAll('#rows [data-acc="a2"]')].map((e) => e.dataset.chat); });
+  const byTime = await order();
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-go="sort"]');
+  await p.click('#sorton');
+  same([byTime, await order()], [['Клиент 3', 'Клиент 2', 'Клиент 1', 'Клиент 0'], ['Клиент 0', 'Клиент 2', 'Клиент 3', 'Клиент 1']], 'sorting: off by time, on by the rules');
+  await p.click('#sortrules [data-rule="0"]');
+  await p.click('#sortrules [data-mv="3"][data-d="-1"]');
+  same([await order(), await p.st((S) => S.sort.rules.map((r) => r.id + (r.on ? '+' : '-')))], [['Клиент 2', 'Клиент 3', 'Клиент 0', 'Клиент 1'], ['unread-', 'status+', 'done+', 'labels+']], 'sorting: a rule off and a rule moved');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.st((S) => { S.meta.chat_status = S.keep[0]; S.chatLabels = S.keep[1]; delete S.keep; });
+
   // deleting an account takes its answers' books with it
   await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; });
   await p.evaluate(() => window.__hoviShell.menu('a1'));

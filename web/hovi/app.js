@@ -50,6 +50,9 @@
     out: 'M10 17l1.4-1.4-2.6-2.6H20v-2H8.8l2.6-2.6L10 7l-5 5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z',
     trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z',
     edit: 'M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z',
+    sort: 'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',
+    up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z',
+    down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z',
     reload: 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z',
     left: 'M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z',
     right: 'M8.6 19.4 10 20.8l8.8-8.8L10 3.2 8.6 4.6 16 12z',
@@ -59,6 +62,39 @@
     open: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
     globe: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm6.9 6h-2.9a15.6 15.6 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4a14 14 0 0 1 1.9 4h-3.8A14 14 0 0 1 12 4zM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4zm.8 2h2.9a15.6 15.6 0 0 0 1.4 3.6A8 8 0 0 1 5.1 16zM8 8H5.1a8 8 0 0 1 4.3-3.6A15.6 15.6 0 0 0 8 8zm4 12a14 14 0 0 1-1.9-4h3.8A14 14 0 0 1 12 20zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6a15.6 15.6 0 0 0 1.4-3.6h2.9a8 8 0 0 1-4.3 3.6zm1.7-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4z',
   };
+  // «Сортировка чатов» of «Все чаты», as in Hivo Space on Windows (Settings.chat_sort) and Android (ChatSort.kt)
+  var SORT_NAMES = {
+    unread: ['Непрочитанные — выше', 'Чаты с новыми сообщениями поднимаются наверх'],
+    status: ['По статусу', 'В порядке ваших статусов («Открыт», «Ждёт клиента»…), затем чаты без статуса'],
+    labels: ['С метками — выше', 'Чаты, у которых есть хотя бы одна метка'],
+    done: ['«Готово» — в конец', 'Закрытые диалоги уходят вниз списка'],
+  };
+  /** Known rules only, each once; a missing one is added at the end, switched on. */
+  function cleanSort(o) {
+    o = o && typeof o === 'object' ? o : {};
+    var got = {}, rules = (Array.isArray(o.rules) ? o.rules : []).filter(function (r) {
+      return r && Object.prototype.hasOwnProperty.call(SORT_NAMES, r.id) && !got[r.id] && (got[r.id] = true);
+    }).map(function (r) { return { id: r.id, on: r.on !== false }; });
+    Object.keys(SORT_NAMES).forEach(function (id) { if (!got[id]) rules.push({ id: id, on: true }); });
+    return { enabled: o.enabled === true, rules: rules };
+  }
+  /** Compares two rows [account, chat] by the rules that are on; 0 leaves them in the order of time. */
+  function sortCmp() {
+    if (!S.sort.enabled) return function () { return 0; };
+    var ids = M.statuses.map(function (s) { return s.id; });
+    var rank = {
+      unread: function (r) { return r[1].unread ? 0 : 1; },
+      status: function (r, k) { var i = ids.indexOf(M.chat_status[k]); return i < 0 || ids[i] === 's-done' ? ids.length : i; },
+      labels: function (r, k) { return (S.chatLabels[k] || []).length ? 0 : 1; },
+      done: function (r, k) { return M.chat_status[k] === 's-done' ? 1 : 0; },
+    };
+    var on = S.sort.rules.filter(function (r) { return r.on; }).map(function (r) { return rank[r.id]; });
+    return function (x, y) {
+      var a = metaKey(x[0].id, x[1].name), b = metaKey(y[0].id, y[1].name);
+      for (var i = 0; i < on.length; i++) { var d = on[i](x, a) - on[i](y, b); if (d) return d; }
+      return 0;
+    };
+  }
   function ico(n, cls) { return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + '><path d="' + I[n] + '"/></svg>'; }
 
   // ---- state ----
@@ -107,6 +143,7 @@
     ['feed', 'bc', 'auto'].forEach(function (k) { s.feats[k] = s.feats[k] !== false; });
     if (!s.feats.feed && !s.feats.bc && !s.feats.auto) s.feats.feed = true;
     delete s.bar; // the strip's own buttons of older versions: they live in the capsule now
+    s.sort = cleanSort(s.sort);
     if (typeof s.bcDraft !== 'string') s.bcDraft = ''; // the text of a broadcast not started yet
     // «Автоответ в нерабочее время», as in Hivo Space on Windows and Android (Night.kt)
     s.night = s.night || {};
@@ -725,6 +762,7 @@
       M.statuses.map(function (s) { var n = all.filter(function (r) { return M.chat_status[metaKey(r[0].id, r[1].name)] === s.id; }).length; return n ? chip('s:' + s.id, s.name, n, s.color) : ''; }).join('') +
       S.labels.map(function (l) { var n = all.filter(function (r) { return (S.chatLabels[metaKey(r[0].id, r[1].name)] || []).indexOf(l.id) >= 0; }).length; return n ? chip('l:' + l.id, l.name, n, l.color) : ''; }).join('') +
       (S.accounts.length > 1 ? S.accounts.map(function (a) { return chip('a:' + a.id, a.name, 0, a.color); }).join('') : '');
+    var ruled = sortCmp();
     var list = all.filter(function (r) {
       var key = metaKey(r[0].id, r[1].name);
       if (filter === 'unread' && !r[1].unread) return false;
@@ -735,7 +773,7 @@
       return !q || r[1].name.toLowerCase().indexOf(q) >= 0 || (r[1].preview || '').toLowerCase().indexOf(q) >= 0 || (M.notes[key] || '').toLowerCase().indexOf(q) >= 0;
     }).sort(function (x, y) {
       if (filter === 'remind') return (M.reminders[metaKey(x[0].id, x[1].name)] || 0) - (M.reminders[metaKey(y[0].id, y[1].name)] || 0);
-      return tv(y[1].time) - tv(x[1].time) || x[2] - y[2];
+      return ruled(x, y) || tv(y[1].time) - tv(x[1].time) || x[2] - y[2];
     });
     // account search: accounts whose name matches, above the chats
     var accs = q ? S.accounts.filter(function (a) { return a.name.toLowerCase().indexOf(q) >= 0; }) : [];
@@ -1340,7 +1378,7 @@
     return JSON.stringify({
       app: 'hovi-space', format: 1, platform: 'ios',
       accounts: S.accounts.map(function (a) { return { id: a.id, name: a.name, color: a.color, pinned: !!a.pinned, personal_only: !!a.personalOnly }; }),
-      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout, bcLimit: S.bc.limit, bcPauseMin: S.bc.min, bcPauseMax: S.bc.max },
+      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout, bcLimit: S.bc.limit, bcPauseMin: S.bc.min, bcPauseMax: S.bc.max, chat_sort: S.sort },
       // the automatic answers under the names Windows uses; the AI key never leaves the phone
       night: { enabled: S.night.enabled, from: S.night.from, to: S.night.to, away_min: S.night.away, text: S.night.text || NIGHT_TEXT, accounts: on(S.night) },
       ai: { enabled: S.ai.enabled, provider: S.ai.provider, model: S.ai.model, persona: S.ai.persona, knowledge: S.ai.knowledge, handoff_text: S.ai.handoffText, away_min: S.ai.away, accounts: on(S.ai) },
@@ -1363,6 +1401,7 @@
     S.bc.limit = num(st.bcLimit || st.bc_limit, 1, LIMIT_MAX, S.bc.limit);
     S.bc.min = num(st.bcPauseMin || st.bc_pause_min, PAUSE_FLOOR, 600, S.bc.min);
     S.bc.max = Math.max(S.bc.min, num(st.bcPauseMax || st.bc_pause_max, PAUSE_FLOOR, 900, S.bc.max));
+    if (st.chat_sort) S.sort = cleanSort(st.chat_sort); // the same everywhere: from a file of any Hivo Space
     if (o.platform === 'ios') {
       S.maxAwake = num(st.maxAwake, 1, 8, S.maxAwake);
       if (typeof st.patrol === 'boolean') S.patrol = st.patrol;
@@ -1900,6 +1939,33 @@
   }
 
   // ---- settings ----
+  /** «Сортировка чатов»: the switch, and the rules, each switched on or off and moved up or down. */
+  function sortSheet() {
+    var box = sheet('<div class="sh-head"><h1>Сортировка чатов</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div>' +
+      '<div class="scard"><div class="srow"><div class="st"><b>Сортировать «Все чаты» по правилам</b><small>Выключено: сверху чаты с самыми новыми сообщениями</small></div>' +
+      '<button class="sw' + (S.sort.enabled ? ' on' : '') + '" id="sorton" role="switch" aria-checked="' + S.sort.enabled + '" aria-label="Сортировать «Все чаты» по правилам"></button></div></div>' +
+      '<div class="slbl">Правила, сверху важнее</div><div class="scard" id="sortrules"></div>');
+    var paint = function () {
+      var c = box.querySelector('#sortrules'), n = S.sort.rules.length, off = S.sort.enabled ? '' : ' disabled';
+      c.classList.toggle('off', !S.sort.enabled);
+      c.innerHTML = S.sort.rules.map(function (r, i) {
+        var t = SORT_NAMES[r.id];
+        return '<div class="srow"><div class="mv"><button data-mv="' + i + '" data-d="-1" aria-label="Поднять правило «' + t[0] + '»"' + (i ? off : ' disabled') + '>' + ico('up') + '</button>' +
+          '<button data-mv="' + i + '" data-d="1" aria-label="Опустить правило «' + t[0] + '»"' + (i < n - 1 ? off : ' disabled') + '>' + ico('down') + '</button></div>' +
+          '<div class="st"><b>' + t[0] + '</b><small>' + t[1] + '</small></div>' +
+          '<button class="sw' + (r.on ? ' on' : '') + '" data-rule="' + i + '" role="switch" aria-checked="' + r.on + '" aria-label="' + t[0] + '"' + off + '></button></div>';
+      }).join('');
+    };
+    paint();
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b || b.disabled) return;
+      if (b.id === 'sorton') { S.sort.enabled = !S.sort.enabled; b.classList.toggle('on', S.sort.enabled); b.setAttribute('aria-checked', S.sort.enabled); paint(); }
+      else if (b.dataset.rule) { var r = S.sort.rules[+b.dataset.rule]; r.on = !r.on; b.classList.toggle('on', r.on); b.setAttribute('aria-checked', r.on); }
+      else if (b.dataset.mv) { var i = +b.dataset.mv; S.sort.rules.splice(i + +b.dataset.d, 0, S.sort.rules.splice(i, 1)[0]); paint(); }
+      else return;
+      tap(); save(); renderList();
+    });
+  }
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
     var box = sheet('<div class="sh-head"><h1 class="hv-titled">Настройки</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div>' +
@@ -1915,6 +1981,7 @@
       '<div class="slbl">Чаты</div><div class="mgroup">' +
       '<button class="mi" data-go="tpl">' + ico('bolt') + '<span>Шаблоны</span><small>' + M.templates.length + '</small></button>' +
       '<button class="mi" data-go="labels">' + ico('tag') + '<span>Метки и статусы</span><small>' + (S.labels.length + M.statuses.length) + '</small></button>' +
+      '<button class="mi" data-go="sort">' + ico('sort') + '<span>Сортировка чатов</span><small>' + (S.sort.enabled ? 'По правилам' : 'По времени') + '</small></button>' +
       '<button class="mi" data-go="auto">' + ico('bot') + '<span>Автоответы</span><small>' + (autoOn() ? 'Вкл' : 'Выкл') + '</small></button>' +
       '<button class="mi" data-go="bc">' + ico('mega') + '<span>Рассылка</span><small>' + S.bc.min + '–' + S.bc.max + ' с, ' + S.bc.limit + ' в день</small></button></div>' +
       '<div class="slbl">Прокси</div><div class="mgroup"><button class="mi" data-go="proxy">' + ico('globe') + '<span>Для всех аккаунтов</span><small>' + (S.proxy ? esc(proxyHost(S.proxy)) : 'Нет') + '</small></button></div>' +
@@ -1937,7 +2004,7 @@
         return;
       }
       var g = e.target.closest('[data-go]');
-      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
+      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'sort') sortSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
       var ft = e.target.closest('[data-feat]');
       if (ft) {
         tap(); var k = ft.dataset.feat, on = !S.feats[k];

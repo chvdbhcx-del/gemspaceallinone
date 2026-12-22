@@ -105,6 +105,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .stp { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--page); font-weight: 700; flex: none; }
 .sbtn { border: 1px solid var(--line); background: var(--page); border-radius: 12px; padding: 8px 14px; flex: none; }
 .stp button { width: 44px; height: 44px; font-size: 17px; }
+.mv { display: flex; flex-direction: column; flex: none; margin: -4px 0 -4px -10px; }
+.mv button { width: 40px; height: 36px; display: grid; place-items: center; border-radius: 10px; }
+.mv svg { width: 22px; height: 22px; fill: var(--fg); }
+.mv button:disabled { opacity: .3; }
+#sortrules.off { opacity: .55; }
 .slbl { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; padding: 8px 4px; }
 
 /* in-app banner for a message of another account */

@@ -611,6 +611,8 @@ class MainActivity : AppCompatActivity() {
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
             "remove" -> confirmRemove(b)
             "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
+            "sort" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList(); openSettings("sort") }
+            "sorted" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList() }
             "clear" -> { feedTab = "new"; openList(); listChips.getChildAt(0)?.performClick() }
             "search" -> { feedTab = "all"; openList(); listSearch.setText("ъъъ") }
             "bcrun" -> {
@@ -1670,6 +1672,8 @@ class MainActivity : AppCompatActivity() {
             store.find(chatFilter!!) == null) chatFilter = null
         val all = store.accounts.flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
             .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
+        val ruled = store.settings.chatSort
+        val order = meta.statuses.map { it.id }
         val unreadN = all.count { it.second.unread > 0 }
         addChip(chip("Все", 0, null, chatFilter == null) { chatFilter = null; fillList() })
         addChip(chip("Непрочитанные", unreadN, null, chatFilter == UNREAD) { chatFilter = UNREAD; fillList() })
@@ -1702,7 +1706,11 @@ class MainActivity : AppCompatActivity() {
                 (chatFilter?.startsWith(STATUS) == true && meta.chatStatus[key] == chatFilter!!.removePrefix(STATUS)) ||
                 (chatFilter?.startsWith(LABEL) == true && chatFilter!!.removePrefix(LABEL) in labelIds(a.id, c.name))) &&
                 (q.isEmpty() || c.name.lowercase().contains(q) || c.preview.lowercase().contains(q) || meta.notes[key].orEmpty().lowercase().contains(q))
-        }.let { r -> if (chatFilter == REMIND) r.sortedBy { (a, c, _) -> meta.reminders["${a.id}|${c.name}"] ?: Long.MAX_VALUE } else r }
+        }.let { r -> if (chatFilter == REMIND) r.sortedBy { (a, c, _) -> meta.reminders["${a.id}|${c.name}"] ?: Long.MAX_VALUE }
+            else if (!ruled.enabled) r
+            // the user's rules first, the time inside them (the sort is stable)
+            else r.map { t -> t to ruled.rank(t.second.unread > 0, meta.chatStatus["${t.first.id}|${t.second.name}"], labelIds(t.first.id, t.second.name).isNotEmpty(), order) }
+                .sortedWith(compareBy(ChatSort.BY_RANK) { it.second }).map { it.first } }
         // accounts whose list has not come yet: a compact row with a spinner on top, not a footnote; only the
         // awake ones load, the sleeping ones say so and load on a tap
         val missing = store.accounts.filter { chats[it.id].isNullOrEmpty() }
@@ -3576,6 +3584,42 @@ class MainActivity : AppCompatActivity() {
     private fun confirmRemove(a: Account) = confirmDelete("Удалить аккаунт «${a.name}»?",
         "Аккаунт исчезнет из Hivo Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.") { remove(a) }
 
+    /** «Сортировка чатов»: the switch, and the rules, each switched on or off and moved up or down. */
+    private fun sortCard(sheet: Sheet) {
+        val cfg = store.settings.chatSort
+        val card = sheet.card()
+        val on = sheet.toggle(card, R.drawable.ic_sort, "Сортировать «Все чаты» по правилам", "Выключено: сверху чаты с самыми новыми сообщениями", cfg.enabled)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (cfg.enabled) View.VISIBLE else View.GONE }
+        card.addView(box)
+        fun saved() { store.save(); if (listOpen) fillList() }
+        fun paint() {
+            box.removeAllViews()
+            cfg.rules.forEachIndexed { i, item ->
+                fun mover(icon: Int, to: Int, what: String) = ImageView(this).apply {
+                    setImageResource(icon); setPadding(dp(10), dp(10), dp(10), dp(10))
+                    setColorFilter(ContextCompat.getColor(context, R.color.fg))
+                    contentDescription = "$what правило «${item.rule.title}»"
+                    isEnabled = to in cfg.rules.indices; alpha = if (isEnabled) 1f else 0.3f
+                    setOnClickListener { cfg.move(i, to); saved(); paint() }
+                    pressable(this, R_MD)
+                }
+                val sw = sheet.toggle(box, R.drawable.ic_sort, item.rule.title, item.rule.hint, item.on)
+                sw.setOnCheckedChangeListener { _, v -> item.on = v; saved() }
+                // the arrows stand in the place of the icon tile, so the texts keep the width of the other rows
+                (sw.parent as LinearLayout).apply {
+                    removeViewAt(0)
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(mover(R.drawable.ic_up, i - 1, "Поднять"), LinearLayout.LayoutParams(dp(40), dp(40)))
+                        addView(mover(R.drawable.ic_down, i + 1, "Опустить"), LinearLayout.LayoutParams(dp(40), dp(40)))
+                    }, 0)
+                }
+            }
+        }
+        paint()
+        on.setOnCheckedChangeListener { _, v -> cfg.enabled = v; saved(); setShown(box, v) }
+    }
+
     private fun openSettings(jump: String? = null) {
         val s = store.settings
         val sheet = Sheet()
@@ -3728,6 +3772,8 @@ class MainActivity : AppCompatActivity() {
         syncMax(); syncPatrol()
         sheet.section("Шаблоны")
         sheet.row(sheet.card(), R.drawable.ic_text, "Готовые тексты", "Для ответов и рассылки", sheet.smallButton("Открыть") { templatesDialog() })
+        val sortSection = sheet.section("Сортировка чатов")
+        sortCard(sheet)
         val autoSection = sheet.section("Автоответы")
         val cn = sheet.card()
         val nc = store.night
@@ -3922,7 +3968,7 @@ class MainActivity : AppCompatActivity() {
             updateKeepAlive()
             render()
         }
-        sheet.show(if (jump == "auto") autoSection else null)
+        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; else -> null })
     }
 
     /** A full-screen sheet in the welcome screen's look: hero on top, cards of rows, big buttons. Children rise one after another. */

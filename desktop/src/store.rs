@@ -803,6 +803,10 @@ impl Store {
                 self.settings = s;
                 self.settings.clamp();
             }
+        } else if let Some(mut sort) = b.settings.get("chat_sort").and_then(|v| serde_json::from_value::<ChatSort>(v.clone()).ok()) {
+            // the sorting is the same everywhere: it comes from a file of any Hivo Space
+            sort.clean();
+            self.settings.chat_sort = sort;
         }
         if let Some(mut night) = b.night.and_then(|n| n.clean().ok()) {
             // accounts by the ids they have here
@@ -1062,7 +1066,7 @@ mod tests {
         let bad: Backup = serde_json::from_str(r#"{"app":"other","format":1,"platform":"windows"}"#).unwrap();
         assert!(s.restore(bad).is_err());
         let odd: Backup = serde_json::from_str(r##"{"app":"hovi-space","format":1,"platform":"android",
-            "settings":{"max_awake":2},
+            "settings":{"max_awake":2,"chat_sort":{"enabled":true,"rules":[{"id":"done","on":false}]}},
             "accounts":[{"id":"../x","name":"  ","color":"red","proxy":"ftp://h:1","pinned":true}],
             "labels":[{"id":"l1","name":"Оплата","color":"#00ff00"},{"id":"bad id","name":"x","color":"#000000"}],
             "chat_labels":{"../x|Чат":["l1","nope"],"nobar":["l1"]}}"##).unwrap();
@@ -1071,6 +1075,7 @@ mod tests {
         assert!(safe_id(&a.id) && a.id != "../x");
         assert_eq!((a.color.as_str(), a.proxy.is_none(), a.pinned), ("#3aa0ff", true, true));
         assert_eq!(s.settings.max_awake, Settings::default().max_awake); // an Android file keeps these settings
+        assert!(s.settings.chat_sort.enabled && s.settings.chat_sort.rules.len() == 4 && !s.settings.chat_sort.rules[0].on); // the sorting is common
         assert_eq!(s.labels.len(), 1);
         assert_eq!(s.chat_labels.get(&format!("{}|Чат", a.id)), Some(&vec!["l1".to_string()]));
         assert_eq!(s.chat_labels.len(), 1);

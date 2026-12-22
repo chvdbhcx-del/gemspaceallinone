@@ -36,6 +36,7 @@ object Backup {
             .put("sleepEnabled", s.sleepEnabled).put("maxAwake", s.maxAwake).put("uiScale", s.uiScale)
             .put("patrol", s.patrol).put("patrolPace", s.patrolPace).put("patrolEvery", s.patrolEvery).put("patrolSlots", s.patrolSlots).put("patrolVisit", s.patrolVisit)
             .put("showInbox", s.showInbox).put("showBcast", s.showBcast).put("showAuto", s.showAuto)
+            .put("chat_sort", s.chatSort.json())
             .put("bcLimit", s.bcLimit).put("bcPauseMin", s.bcPauseMin).put("bcPauseMax", s.bcPauseMax)
         val o = JSONObject().put("app", "hovi-space").put("format", 1).put("platform", "android")
             .put("accounts", acc).put("settings", settings).put("labels", ls).put("chat_labels", map)
@@ -145,6 +146,8 @@ object Backup {
                 added++
             }
         }
+        // the sorting is the same everywhere: it comes from a file of any Hivo Space
+        s.chatSort.read(o.optJSONObject("settings")?.optJSONObject("chat_sort"))
         if (o.optString("platform") == "android") o.optJSONObject("settings")?.let { j ->
             s.notifications = j.optBoolean("notifications", s.notifications)
             s.notifyPreview = j.optBoolean("notifyPreview", s.notifyPreview)
