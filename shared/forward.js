@@ -826,6 +826,30 @@
     return n;
   };
 
+  // ---------- «Прочитано» / «Прочитать все» of "Все чаты", through Gem Space itself ----------
+  // Gem Space's own menu item «Отметить прочитанным» (bundle, 2026-12-16): group.markGroupsAsUnread([id], false) for
+  // a chat marked unread, then messaging.confirmReadMessages({groupId, messageId}) of its last message.
+  // Two chats of one name: both, the list shows them as one row. Answers how many chats it took on.
+  var readQueue = Promise.resolve();
+  window.__hoviRead = function (names) {
+    if (!internals(true) || !GD.messaging || typeof GD.messaging.confirmReadMessages !== 'function') return -1;
+    var n = 0;
+    (Array.isArray(names) ? names : []).slice(0, 500).forEach(function (name) {
+      groupsNamed(norm(name)).forEach(function (g) {
+        var id = get(g, 'id');
+        if (!id || !(get(g, 'unread') || Number(get(g, 'numberOfUnread')) > 0)) return;
+        n++;
+        // one after another with a pause: hundreds of requests at once would look like a flood
+        readQueue = readQueue.then(function () {
+          var last = get(g, 'lastMessage');
+          if (get(g, 'unread') && GD.group && GD.group.markGroupsAsUnread) GD.group.markGroupsAsUnread([id], false);
+          if (last && last.unread) GD.messaging.confirmReadMessages({ groupId: id, messageId: last.id });
+        }).catch(function () {}).then(function () { return new Promise(function (ok) { setTimeout(ok, 150); }); });
+      });
+    });
+    return n;
+  };
+
   // ---------- «Покинуть группу» (leave, then the chat is deleted) and «Удалить чат», through Gem Space itself ----------
   // Gem Space's own menu (bundle, 2026-12-16): «Покинуть группу» = group.leaveGroup({groupId}), shown only when
   // !withoutMe && !isOwner && isChatGroup && usersCount > 1; «Удалить группу» = group.deleteGroup({groupId}) for the

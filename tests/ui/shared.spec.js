@@ -53,6 +53,7 @@ function fakeGemSpace() {
   ]);
   // GD.group as in Gem Space's bundle: {groupId} in, {error} out; leaving an open group keeps it as a guest
   const groupSvc = {
+    markGroupsAsUnread(ids, on) { window.__gs.read.push(`unread ${ids.join()} ${on}`); },
     leaveGroup({ groupId }) {
       window.__gs.gone.push('leave ' + groupId);
       const g = groups.get(groupId);
@@ -65,6 +66,7 @@ function fakeGemSpace() {
   };
   const GD = {
     messaging: {
+      confirmReadMessages({ groupId, messageId }) { window.__gs.read.push(`confirm ${groupId} ${messageId}`); },
       createNewMessages(groupId, msgs) {
         const m = msgs[0];
         window.__gs.sent.push({ groupId, payload: m.payload.toJSON() });
@@ -202,6 +204,18 @@ async function main() {
   assert.deepStrictEqual(await gone('Лиза', 'p2p', 'l4'), { token: 'l4', ok: true, error: '' }, 'delete a personal chat');
   const two = await gone('Бухгалтерия', 'group', 'l5');
   assert.ok(!two.ok && /Два чата/.test(two.error), 'two chats with one name, no hint: ' + two.error);
+  // «Прочитать все»: a chat marked unread and one with new messages; a read one is left alone
+  const read = await b.evaluate(async () => {
+    const gs = window.__gsStores.GroupsStore, S = window.__gs; S.read = [];
+    gs.data.set('r1', { id: 'r1', title: 'Новый клиент', type: 'group.private.single', numberOfUnread: 2, lastMessage: { id: 'm1', unread: true } });
+    gs.data.set('r2', { id: 'r2', title: 'Отмеченный', type: 'group.private.single', unread: true, lastMessage: { id: 'm2', unread: false } });
+    gs.data.set('r3', { id: 'r3', title: 'Прочитанный', type: 'group.private.single', numberOfUnread: 0, lastMessage: { id: 'm3', unread: false } });
+    const n = window.__hoviRead(['Новый клиент', 'Отмеченный', 'Прочитанный', 'Нет такого']);
+    await new Promise((r) => setTimeout(r, 600));
+    ['r1', 'r2', 'r3'].forEach((k) => gs.data.delete(k));
+    return [n, S.read];
+  });
+  assert.deepStrictEqual(read, [2, ['confirm r1 m1', 'unread r2 false']], 'marked read through Gem Space');
   // two chats with one name: the row's link (list menu) or the open chat (menu ⋮) says which one
   const goneHint = (name, kind, token, hint) => b.evaluate(([n, k, t, h]) => window.__hoviGone(n, k, t, h), [name, kind, token, hint]).then(() => answer(b, token));
   assert.deepStrictEqual(await goneHint('Бухгалтерия', 'group', 'l6', { href: '/chat/g4' }), { token: 'l6', ok: true, error: '' }, 'by the row link');

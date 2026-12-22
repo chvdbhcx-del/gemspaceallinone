@@ -150,6 +150,20 @@ try {
   same([await order(), await p.st((S) => S.sort.rules.map((r) => r.id + (r.on ? '+' : '-')))], [['Клиент 2', 'Клиент 3', 'Клиент 0', 'Клиент 1'], ['unread-', 'status+', 'done+', 'labels+']], 'sorting: a rule off and a rule moved');
   await p.click('#sheet [data-act="close"]');
   await p.waitForTimeout(400);
+  // «Отложить на 1 ч» takes a chat out of «Непрочитанные», «Прочитать все» hands the rest to the account's page
+  const unreadList = () => p.evaluate(() => { window.__hoviShell.renderList(); return [...document.querySelectorAll('#rows [data-acc="a2"]')].map((e) => e.dataset.chat); });
+  await p.click('#chips [data-f="unread"]');
+  const before = await unreadList();
+  await p.st((S) => { S.meta.reminders['a2|Клиент 0'] = Date.now() + 36e5; });
+  const later = await unreadList();
+  await p.st((S) => { delete S.meta.reminders['a2|Клиент 0']; });
+  await unreadList();
+  await p.click('#chips [data-f="read-all"]');
+  same([before, later, await p.evaluate(() => document.querySelector('.hv-dlg b').textContent)], [['Клиент 0'], [], 'Прочитать все?'], 'unread: a chat put off leaves the list, «Прочитать все» asks first');
+  await p.click('.hv-dlg [data-v="0"]');
+  await p.waitForTimeout(400);
+  await p.click('#chips [data-f="all"]');
+
   await p.st((S) => { S.meta.chat_status = S.keep[0]; S.chatLabels = S.keep[1]; delete S.keep; });
 
   // deleting an account takes its answers' books with it

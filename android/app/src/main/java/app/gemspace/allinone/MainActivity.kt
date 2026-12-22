@@ -1675,9 +1675,14 @@ class MainActivity : AppCompatActivity() {
             .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
         val ruled = store.settings.chatSort
         val order = meta.statuses.map { it.id }
-        val unreadN = all.count { it.second.unread > 0 }
+        // put off («Отложить на 1 ч», a reminder): not among the unread until then, as in Hivogram
+        val now = System.currentTimeMillis()
+        val waits = { a: Account, c: ChatRow -> c.unread > 0 && (meta.reminders["${a.id}|${c.name}"] ?: 0L) <= now }
+        val unreadRows = all.filter { (a, c, _) -> waits(a, c) }
+        val unreadN = unreadRows.size
         addChip(chip("Все", 0, null, chatFilter == null) { chatFilter = null; fillList() })
         addChip(chip("Непрочитанные", unreadN, null, chatFilter == UNREAD) { chatFilter = UNREAD; fillList() })
+        if (chatFilter == UNREAD && unreadN > 0) addChip(chip("Прочитать все", 0, null, false) { readAll(unreadRows.map { (a, c, _) -> a.id to c.name }) })
         val withReminder = all.count { (a, c, _) -> meta.reminders.containsKey("${a.id}|${c.name}") }
         if (withReminder > 0 || chatFilter == REMIND) {
             val dueN = all.count { (a, c, _) -> meta.isDue("${a.id}|${c.name}") }
@@ -1702,7 +1707,7 @@ class MainActivity : AppCompatActivity() {
         val q = listQuery.trim().lowercase()
         val rows = all.filter { (a, c, _) ->
             val key = "${a.id}|${c.name}"
-            (chatFilter == null || (chatFilter == UNREAD && c.unread > 0) || chatFilter == a.id ||
+            (chatFilter == null || (chatFilter == UNREAD && waits(a, c)) || chatFilter == a.id ||
                 (chatFilter == REMIND && meta.reminders.containsKey(key)) ||
                 (chatFilter?.startsWith(STATUS) == true && meta.chatStatus[key] == chatFilter!!.removePrefix(STATUS)) ||
                 (chatFilter?.startsWith(LABEL) == true && chatFilter!!.removePrefix(LABEL) in labelIds(a.id, c.name))) &&
@@ -2266,6 +2271,9 @@ class MainActivity : AppCompatActivity() {
         val st = meta.status(key)
         val at = meta.reminders[key]
         val labelNames = labelIds(a.id, name).mapNotNull { id -> store.labels.firstOrNull { it.id == id }?.name }
+        val unread = (chats[a.id]?.firstOrNull { it.name == name }?.unread ?: 0) > 0
+        // first what is done with one tap: the sender sees «Прочитано», «Отложить» hides it from the unread for an hour
+        val first = listOfNotNull(if (unread) "Прочитано" else null, "Отложить на 1 ч")
         val items = arrayOf(
             "Ответить шаблоном",
             if (st != null) "Статус: ${st.name}" else "Статус",
@@ -2277,9 +2285,12 @@ class MainActivity : AppCompatActivity() {
         // «Покинуть группу» / «Удалить чат»; a chat whose kind the page has not told yet gets both
         val kind = chats[a.id]?.firstOrNull { it.name == name }?.kind.orEmpty()
         val gone = if (kind.isNotEmpty()) listOf(kind) else listOf("group", "p2p")
-        val all = items + gone.map { GONE.getValue(it).item }
-        HvDialog(this).setTitle(name).setItems(all) { _, i ->
+        val all = first.toTypedArray() + items + gone.map { GONE.getValue(it).item }
+        HvDialog(this).setTitle(name).setItems(all) { _, at0 ->
+            val i = at0 - first.size
             when (i) {
+                -1 -> { meta.reminders[key] = System.currentTimeMillis() + 3_600_000L; saveMeta(); remindToast(key) }
+                -2 -> markRead(listOf(a.id to name))
                 0 -> pickTemplate(a.id, name)
                 1 -> statusDialog(key)
                 2 -> remindDialog(key, name)
@@ -2288,6 +2299,26 @@ class MainActivity : AppCompatActivity() {
                 else -> leaveChat(a, name, gone[i - items.size])
             }
         }.setNegativeButton("Отмена", null).show()
+    }
+
+    /** «Прочитано» / «Прочитать все» (shared/forward.js, __hoviRead); a sleeping account is left alone. */
+    private fun markRead(list: List<Pair<String, String>>) {
+        val by = list.groupBy({ it.first }, { it.second })
+        var asleep = 0
+        for ((id, names) in by) {
+            val wv = views[id]
+            if (wv == null || id !in pageReady) { asleep++; continue }
+            wv.evaluateJavascript("window.__hoviRead && window.__hoviRead(${org.json.JSONArray(names.take(500))})", null)
+        }
+        if (asleep > 0) Toast.makeText(this, if (by.size == 1) "Аккаунт спит: откройте его, чтобы отметить чаты прочитанными"
+            else "Спят аккаунтов: $asleep. Их чаты остались непрочитанными", Toast.LENGTH_LONG).show()
+    }
+
+    /** The senders see it, so many at once are asked about. */
+    private fun readAll(list: List<Pair<String, String>>) {
+        HvDialog(this).setTitle("Прочитать все?")
+            .setMessage("Прочитанными станут чаты из этого списка: ${list.size}. Собеседники увидят, что вы прочитали сообщения.")
+            .setPositiveButton("Прочитать") { _, _ -> markRead(list) }.setNegativeButton("Отмена", null).show()
     }
 
     private class Gone(val item: String, val title: String, val ok: String, val text: String)
