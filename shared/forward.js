@@ -742,6 +742,25 @@
     kindCache = { at: Date.now(), map: map };
     return map;
   };
+  // name -> unread messages of every chat Gem Space has loaded; null while its store is not found or still loads
+  var namesCache = { at: 0, map: null };
+  window.__hoviChatNames = function () {
+    if (!stores() || ROOT.GroupsStore.isLoading) return null;
+    if (namesCache.map && Date.now() - namesCache.at < 1000) return namesCache.map;
+    var map = Object.create(null), n = 0;
+    try {
+      ROOT.GroupsStore.data.forEach(function (g) {
+        if (!g || get(g, 'isFake')) return;
+        var t = titleOf(g).slice(0, 80);
+        if (!t) return;
+        n++;
+        map[t] = (map[t] || 0) + (Number(get(g, 'numberOfUnread')) || (get(g, 'unread') ? 1 : 0));
+      });
+    } catch (e) { return null; }
+    if (!n) return null;
+    namesCache = { at: Date.now(), map: map };
+    return map;
+  };
   // of the chats with this name, the one meant: the open chat (hint.active) or the one whose id is in the
   // row's link (hint.href); with no hint or no match, only a name no other chat has
   function pick(list, hint) {
@@ -1026,7 +1045,7 @@
       '.hvf-row:hover{background:var(--base-17,#f3f3f3)}',
       '.hvf-list:focus{outline:none}',
       '.hvf-row.cur{box-shadow:inset 0 0 0 2px var(--brand-secondary-40,#8c6df2)}',
-      '.hvf-keys{flex-shrink:0;margin-inline-end:6px;font-style:normal;color:var(--base-80,#65636b);opacity:.75;font:11px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
+      '.hvf-keys{flex-shrink:0;margin-inline-end:6px;font-style:normal;color:var(--base-80,#65636b);opacity:.75;font:12px/16px var(--primary-font-family,Roboto,Arial,sans-serif)}',
       '.hvf-row.on{background:color-mix(in srgb,var(--brand-secondary-40,#8c6df2) 12%,transparent)}',
       // chosen chats next to each other make one block
       '.hvf-row.on+.hvf-row.on{border-top-left-radius:0;border-top-right-radius:0}',

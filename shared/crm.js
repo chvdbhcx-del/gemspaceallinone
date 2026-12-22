@@ -122,12 +122,19 @@
     soon();
   }
   function saveTemplates(list) {
-    M.templates = list;
-    edit({ templates: list });
+    var gone = missing(M.templates, list);
+    M.templates = list.slice();
+    edit({ templates: list, del_templates: gone });
+  }
+  // what the user deleted in the dialog is named by id: a list alone never deletes, so a page with an old copy
+  // cannot take away what was added elsewhere
+  function missing(was, now) {
+    return was.filter(function (x) { return !now.some(function (y) { return y.id === x.id; }); }).map(function (x) { return x.id; });
   }
   function saveStatuses(list) {
+    var gone = missing(M.statuses, list);
     M.statuses = list;
-    edit({ statuses: list });
+    edit({ statuses: list, del_statuses: gone });
     soon();
     folders();
   }
@@ -180,7 +187,7 @@
       // a long note gives way first, then the marks: the chat's name keeps its letters (up to half the row)
       '.hovi-marks{flex-shrink:1;min-width:0;overflow:hidden;margin-inline-end:6px}.hovi-marks .hovi-pill,.hovi-mtime{flex-shrink:0}',
       'h6:has(+ .hovi-marks){flex-shrink:0;max-width:50%;overflow:hidden;text-overflow:ellipsis}',
-      '.hovi-pill{display:inline-block;max-width:120px;padding:0 7px;border-radius:9px;color:#fff;font:500 11px/18px var(--primary-font-family,Roboto,Arial,sans-serif);',
+      '.hovi-pill{display:inline-block;max-width:120px;padding:0 7px;border-radius:9px;color:#fff;font:500 12px/18px var(--primary-font-family,Roboto,Arial,sans-serif);',
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.hovi-head{display:inline-flex;align-items:center;gap:6px;margin-inline-end:8px;min-width:0}',
       '.hovi-hb{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:32px;box-sizing:border-box;padding:0 10px;border:1px solid var(--base-30,#e7e6e8);',

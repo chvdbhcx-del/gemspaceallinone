@@ -10,7 +10,7 @@
   window.__gemspaceChats = true;
   if (!window.__hoviWeb && !/(^|\.)gemspace\.com$/.test(location.hostname)) return;
   var ROW = '[data-test="group-link"]';
-  var MAX = 40;
+  var MAX = 80;
 
   function text(el) {
     return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
@@ -155,13 +155,62 @@
     });
   }
 
+  // The list on screen can be only a part of the account's chats: «Личные» or a status tab (shared/folders.js),
+  // Gem Space's «Каналы» or search, a list scrolled down (its rows are virtualized). The chats it does not show
+  // stay as they were last seen, so «Все чаты», broadcasts and automatic replies keep them; a chat Gem Space's
+  // own store no longer has is dropped. The chats on screen come first when the list shows its beginning in
+  // full; otherwise every chat keeps its place, and one not seen before goes to the front.
+  var kept = [];
+  function narrowed(rows) {
+    try { if (window.__hoviFolderOn && window.__hoviFolderOn()) return true; } catch (e) {}
+    var s = document.querySelector('[data-test="group-search"]');
+    var i = s && (s.matches('input') ? s : s.querySelector('input'));
+    if (i && i.value.trim()) return true;
+    var row = document.querySelector(ROW);
+    for (var el = row; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el.scrollTop > 10;
+    }
+    return !rows.length;
+  }
+  function merge(rows) {
+    // no chat list at all: the sign-in page
+    if (!rows.length && !document.querySelector('[data-test="group-search"]')) return [];
+    var fresh = Object.create(null), old = Object.create(null), known = null, part = narrowed(rows);
+    rows.forEach(function (c) { fresh[c.name] = c; });
+    kept.forEach(function (c) { old[c.name] = 1; });
+    try { known = window.__hoviChatNames ? window.__hoviChatNames() : null; } catch (e) {}
+    // without the store a full list says itself which chats are gone
+    if (!known && !part) return rows;
+    var rest = kept.filter(function (c) { return !fresh[c.name] && (!known || c.name in known); });
+    // a message to a chat out of sight: its count follows Gem Space's store
+    if (known) rest = rest.map(function (c) {
+      var unread = known[c.name];
+      return unread === c.unread ? c : Object.assign({}, c, { unread: unread });
+    });
+    if (!part) return rows.concat(rest).slice(0, MAX);
+    var left = Object.create(null);
+    rest.forEach(function (c) { left[c.name] = c; });
+    var out = rows.filter(function (c) { return !old[c.name]; });
+    kept.forEach(function (c) { var x = fresh[c.name] || left[c.name]; if (x) out.push(x); });
+    // over the limit: the chats on screen stay, so a message can go to them
+    if (out.length > MAX) {
+      var spare = out.length - MAX;
+      for (var i = out.length - 1; i >= 0 && spare > 0; i--) if (!fresh[out[i].name]) { out.splice(i, 1); spare--; }
+    }
+    return out.slice(0, MAX);
+  }
+  // the whole list as it stands now, read just before a folder shortens it (shared/folders.js); false: no rows yet
+  window.__hoviChatsKeep = function () {
+    try { var l = read(); if (!l.length) return false; kept = merge(l); return true; } catch (e) { return false; }
+  };
+
   var last = '';
   var timer = null;
   function flush() {
     try { myAvatar(); } catch (e) {}
     timer = null;
     var list;
-    try { list = read(); } catch (e) { return; }
+    try { list = kept = merge(read()); } catch (e) { return; }
     // a chat list means the account is signed in: from now on Hivo Space reroutes its notifications (inject.js)
     if (list.length && window.__gemspaceInstall) {
       try { localStorage.setItem('hovi-signed-in', '1'); } catch (e) {}
@@ -226,6 +275,8 @@
   window.__gemspaceOpenChat = function (name) {
     name = String(name || '');
     var t0 = Date.now();
+    // an open folder («Личные», a status) or Gem Space's «Каналы» may hide the chat
+    try { if (window.__hoviFolderShow) window.__hoviFolderShow(name); } catch (e) {}
     (function attempt() {
       var any = document.querySelector(ROW);
       if (!any) { if (Date.now() - t0 < 20000) setTimeout(attempt, 500); return; }

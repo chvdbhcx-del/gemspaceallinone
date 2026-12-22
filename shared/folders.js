@@ -24,6 +24,8 @@
   var ver = null; // observable: bumped when a chat's status changes (shared/crm.js), the status folder recomputes
   var folder = 'all';
   var prevPanel = '';
+  var bornAt = Date.now();
+  var metaCame = false; // the statuses have come from Hivo Space (possibly none)
   try { folder = localStorage.getItem(KEY) || 'all'; prevPanel = localStorage.getItem(KEY + '.prev') || ''; } catch (e) {}
   if (folder !== 'p2p' && !/^s:/.test(folder)) folder = 'all';
 
@@ -143,7 +145,7 @@
   function apply() {
     if (!box) return;
     // a status deleted (once the statuses have come: just after a start they are not there yet) ends its folder
-    if (folder !== 'all' && !isFolder(folder) && statuses().length) {
+    if (folder !== 'all' && !isFolder(folder) && metaCame) {
       folder = 'all';
       var m = panel();
       if (prevPanel && (m === 'chats' || m === 'none')) setPanel(prevPanel);
@@ -151,6 +153,13 @@
       save();
     }
     var on = folder !== 'all' && isFolder(folder) && !dialogOpen() ? folder : '';
+    // the whole list is remembered first (shared/chats.js): a folder must not take chats out of «Все чаты».
+    // After a start with a folder open the list is waited for, 10 s at most
+    if (on && !box.get() && window.__hoviChatsKeep && !window.__hoviChatsKeep() && Date.now() - bornAt < 10000) {
+      soon();
+      return;
+    }
+    if (on && panel() !== 'chats' && panel() !== 'none') setPanel('chats');
     if (box.get() !== on) {
       try { MX.runInAction(function () { box.set(on); }); } catch (e) {}
     }
@@ -179,16 +188,16 @@
       '.hovi-folders{animation:hovi-fdrop .25s cubic-bezier(.22,1,.36,1) both}@keyframes hovi-fdrop{from{opacity:0;transform:translateY(-.5rem)}}',
       '.hovi-fn{animation:hovi-fbadge .15s cubic-bezier(.34,1.32,.64,1) both}@keyframes hovi-fbadge{from{transform:scale(0);opacity:0}}',
       '.hovi-ft{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;gap:7px;padding:9px 12px 11px;cursor:pointer;',
-      'color:var(--base-80,#65636b);font-weight:600;border-radius:10px 10px 0 0;transition:color .2s ease,background-color .2s ease;-webkit-tap-highlight-color:transparent}',
+      'color:var(--base-80,#65636b);font-weight:600;border-radius:10px 10px 0 0;transition:color .15s cubic-bezier(.22,1,.36,1),background-color .15s cubic-bezier(.22,1,.36,1);-webkit-tap-highlight-color:transparent}',
       '.hovi-ft:hover{color:var(--base-110,#1f1f21);background:var(--base-17,#f3f3f3)}',
       '.hovi-ft:focus-visible{outline:2px solid var(--brand-primary-40,#ff4d4d);outline-offset:-2px}',
       '.hovi-ft.on{color:var(--brand-primary-40,#ff4d4d)}',
       '.hovi-fn{min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;background:var(--base-80,#8e8d93);color:var(--base-0,#fff);',
-      'font:700 12px/20px var(--primary-font-family,Roboto,Arial,sans-serif);text-align:center;font-variant-numeric:tabular-nums;transition:background-color .2s ease}',
+      'font:700 12px/20px var(--primary-font-family,Roboto,Arial,sans-serif);text-align:center;font-variant-numeric:tabular-nums;transition:background-color .15s cubic-bezier(.22,1,.36,1)}',
       '.hovi-fn:empty{display:none}',
       '.hovi-ft.on .hovi-fn{background:var(--brand-primary-40,#ff4d4d);color:#fff}',
       '.hovi-fbar{position:absolute;left:0;bottom:-1px;width:0;height:3px;border-radius:3px 3px 0 0;background:var(--brand-primary-40,#ff4d4d);',
-      'transition:transform .28s cubic-bezier(.2,.8,.2,1),width .28s cubic-bezier(.2,.8,.2,1)}',
+      'transition:transform .3s cubic-bezier(.25,1,.5,1),width .3s cubic-bezier(.25,1,.5,1)}',
       '@media (prefers-color-scheme:dark){.hovi-folders{border-bottom-color:var(--base-30,#2a292d)}',
       '.hovi-ft{color:var(--base-80,#a9a8ad)}.hovi-ft:hover{color:var(--base-110,#ececee);background:var(--base-17,#2c2c30)}}',
       '@media (prefers-reduced-motion:reduce){.hovi-fbar,.hovi-ft,.hovi-fn{transition:none}.hovi-folders,.hovi-fn{animation:none}}',
@@ -323,7 +332,7 @@
     try { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (e) {}
     try {
       holder.animate([{ opacity: 0.25, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
-        { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
     } catch (e) {}
   }
 
@@ -331,6 +340,7 @@
     f = isFolder(f) ? f : 'all';
     if (!installed || f === folder) return;
     var m = panel();
+    if (folder === 'all' && window.__hoviChatsKeep) window.__hoviChatsKeep(); // the whole list, before the panel changes
     if (f !== 'all') {
       // «Личные» and a status are Gem Space's «Чаты» list, shortened: the «Все» panel switches to it
       if (folder === 'all') prevPanel = m === 'chats' || m === 'none' ? '' : m;
@@ -348,6 +358,20 @@
     soon();
   }
   window.__hoviFolder = choose;
+  // whether the list on screen is shortened: by a folder or by Gem Space's own «Каналы» or «Чаты»
+  window.__hoviFolderOn = function () {
+    return !!(box && box.get()) || (installed && panel() !== 'allGroups' && panel() !== 'none');
+  };
+  // «Все чаты» opens this chat: a folder that hides it is left
+  window.__hoviFolderShow = function (name) {
+    if (!installed) return;
+    var hit = null;
+    try { ROOT.GroupsStore.groups.forEach(function (g) { if (!hit && titleOf(g) === name) hit = g; }); } catch (e) {}
+    if (!hit) return;
+    if (folder !== 'all' && !keep(folder, hit)) choose('all');
+    var m = panel();
+    if ((m === 'channels' && !hit.isChannel) || (m === 'chats' && hit.isChannel)) setPanel('allGroups');
+  };
 
   // unread chats (Gem Space's way: muted ones skipped, a chat marked unread counts) in each tab
   function count() {
@@ -369,6 +393,7 @@
   }
   // shared/crm.js: a status was set, removed, renamed or recoloured
   window.__hoviFoldersChanged = function () {
+    metaCame = true;
     if (!ver) return;
     try { MX.runInAction(function () { ver.set(ver.get() + 1); }); } catch (e) {}
     soon();
@@ -396,10 +421,6 @@
       counts = c;
       if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; draw(true); }); }
     });
-    if (folder !== 'all') {
-      var m = panel();
-      if (m !== 'chats' && m !== 'none') setPanel('chats');
-    }
     new MutationObserver(function (list) {
       for (var i = 0; i < list.length; i++) {
         var t = list[i].target;

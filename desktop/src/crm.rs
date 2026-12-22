@@ -199,8 +199,8 @@ pub fn due(reminders: &BTreeMap<String, i64>, told: &BTreeMap<String, i64>, now:
 
 /// A change made in Gem Space's own menus (shared/crm.js): the status, reminder or note of one chat of the
 /// page's account, or the statuses or templates. `get` is a page that has just loaded and asks for them.
-/// Statuses and templates from a page are only added or changed, never deleted (a page with an old copy
-/// must not take away what the rail added); the ban-risk warning is read only in the rail or a dialog of
+/// Statuses and templates from a page's list are only added or changed (a page with an old copy must not take
+/// away what the rail added); what the user deleted in the page's dialog comes by id in `del_*`. The ban-risk warning is read only in the rail or a dialog of
 /// Hivo Space, so a page's `warned` is not taken (unknown fields are ignored).
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
@@ -212,6 +212,8 @@ pub struct MetaEdit {
     pub remind: Option<i64>,
     pub statuses: Option<Vec<Label>>,
     pub templates: Option<Vec<Template>>,
+    pub del_statuses: Vec<String>,
+    pub del_templates: Vec<String>,
     /// one forwarded message went out (shared/forward.js): counts toward the account's daily and hourly limits
     pub sent: bool,
     /// a forward is running in this page (true) or is over (false): the account must not be put to sleep
@@ -245,13 +247,15 @@ impl ChatMeta {
                 }
             }
         }
-        // added or renamed by id, never deleted (see MetaEdit)
+        // added or renamed by id; deleted only when named (see MetaEdit)
         for s in e.statuses.iter().flatten() {
             match self.statuses.iter_mut().find(|x| x.id == s.id) {
                 Some(x) => *x = s.clone(),
                 None => self.statuses.push(s.clone()),
             }
         }
+        // clean() then takes the deleted status off its chats
+        self.statuses.retain(|x| !e.del_statuses.contains(&x.id));
         self.clean()
     }
 }
@@ -301,13 +305,17 @@ mod tests {
     }
 
     #[test]
-    fn a_page_adds_and_renames_statuses_but_never_deletes_them() {
+    fn a_page_deletes_only_the_statuses_it_names() {
         let m = ChatMeta { statuses: default_statuses(), ..Default::default() };
         let e = |s: &str| -> MetaEdit { serde_json::from_str(s).unwrap() };
         let m = m.apply("a1", &e(r##"{"statuses":[{"id":"s-open","name":"В работе","color":"#3aa0ff"},{"id":"s-vip","name":"VIP","color":"#00ff00"}]}"##));
         assert_eq!(m.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["В работе", "Ждёт клиента", "Готово", "VIP"]);
         let m = m.apply("a1", &e(r#"{"statuses":[]}"#));
-        assert_eq!(m.statuses.len(), 4);
+        assert_eq!(m.statuses.len(), 4, "a list alone never deletes");
+        let m = m.apply("a1", &e(r#"{"chat":"Ирина","status":"s-vip"}"#));
+        let m = m.apply("a1", &e(r#"{"statuses":[],"del_statuses":["s-vip"]}"#));
+        assert_eq!(m.statuses.len(), 3);
+        assert!(m.chat_status.is_empty(), "the deleted status leaves its chats");
         // a page's "warned" is not a field of the edit: ignored
         assert!(!e(r#"{"warned":true,"sent":true}"#).get);
     }

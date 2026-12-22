@@ -23,12 +23,12 @@ const bcKey = (account, name) => account + '|' + name;
 const bcSplit = (key) => { const i = key.indexOf('|'); return { account: key.slice(0, i), name: key.slice(i + 1) }; };
 const bcRunning = () => !!(bc && !bc.done);
 
-// The broadcast's progress is kept in Hivo Space's state file after every message (lib.rs bc_save): a restart of
+// The broadcast's progress is kept in Hivo Space's state file before and after every message (lib.rs bc_save): a restart of
 // Hivo Space or of the rail cuts a broadcast short, and it then comes back stopped (bcRestore), its chats not yet
 // sent picked in the form, ready to start again. Nothing is kept once it is over or closed.
 function bcPersist() {
   const progress = bc && !bc.done ? { v: 1, text: bc.text, items: bc.items.map((x) => ({ account: x.account, name: x.name, status: x.status, error: x.error })) } : null;
-  invoke('bc_save', { progress }).catch(() => {});
+  return invoke('bc_save', { progress }).catch(() => {});
 }
 
 const BC_CUT = 'Hivo Space закрылся во время отправки, сообщение могло уйти';
@@ -173,7 +173,7 @@ function bcForm(body) {
     items.push({ id: 'bt-save', text: 'Сохранить текст как шаблон', enabled: !!cur && (state.templates || []).length < 60, action: async () => {
       const title = cur.split('\n')[0].slice(0, 40);
       await saveTemplates((state.templates || []).concat({ id: newId('t'), title, text: cur }));
-      if (typeof toast === 'function') toast('Шаблон сохранён');
+      if (typeof toast === 'function') toast('Шаблон сохранён', true);
     } });
     try { const menu = await Menu.new({ items }); await menu.popup(); } catch (e) {}
   };
@@ -274,6 +274,8 @@ async function runBroadcast() {
       if (run.stop) break;
     }
     it.status = 'sending'; renderBc();
+    // on disk before it goes: after a crash right here the chat reads as «сообщение могло уйти», not as unsent
+    if (bc === run) await bcPersist();
     try {
       await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name) });
       it.status = 'ok'; fails = 0; sent++;
@@ -282,6 +284,7 @@ async function runBroadcast() {
       // this account sends only on screen and a window of the rail covers it: the same chat once it is closed
       if (/^E_VIEW/.test(msg)) {
         run.visible = true; it.status = 'wait'; run.i--;
+        if (bc === run) bcPersist();
         await bcSleep(run, 1000);
         continue;
       }
@@ -341,7 +344,7 @@ function renderBc() {
         // the finished card folds away before it is gone
         const was = bc; const end = () => { if (bc === was) { bc = null; bcPersist(); renderBc(); } }; // a new run started meanwhile stays
         if (!motionOk()) { end(); return; }
-        box.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -8px' }], { duration: 180, easing: 'cubic-bezier(.4,0,1,1)' }).finished.then(end, end);
+        box.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -8px' }], { duration: 200, easing: 'cubic-bezier(.4,0,1,1)' }).finished.then(end, end);
         return;
       }
       bc.stop = true; if (!bc.reason) bc.reason = 'Остановлено вами';

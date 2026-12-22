@@ -158,6 +158,26 @@ impl Book {
         due
     }
 
+    /// A due chat is on its way: it waits no more, and one repeat of the day is used.
+    pub fn start(&mut self, k: &str) {
+        self.waiting.remove(k);
+        self.done.insert(k.to_string());
+    }
+
+    /// The repeat did not go out (a limit, the account busy or not loaded): the chat waits again.
+    pub fn put_back(&mut self, t: Track, day: &str) {
+        let k = key(&t.account, &t.chat);
+        if !self.done.remove(&k) {
+            return; // its account was removed meanwhile
+        }
+        if self.day == day {
+            if let Some(n) = self.sent.get_mut(&t.account) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        self.waiting.insert(k, t);
+    }
+
     /// Takes one repeat of the account's daily limit; false when it is used up.
     pub fn take(&mut self, account: &str, day: &str, limit: u32) -> bool {
         if self.day != day {
@@ -200,6 +220,24 @@ mod tests {
         assert!(b.due(&c, 1000 + 25 * H, 12 * 60).is_empty());
         b.sent_by_us(&c, "a", "Ирина", "Снова", 1000 + 26 * H);
         assert!(b.waiting.is_empty(), "a chat gets one repeat at most");
+    }
+
+    #[test]
+    fn a_repeat_that_did_not_go_waits_again() {
+        let c = on();
+        let mut b = Book::default();
+        b.sent_by_us(&c, "a", "Ирина", "Привет", 1000);
+        let (k, t) = b.due(&c, 1000 + 24 * H, 12 * 60).remove(0);
+        assert!(b.take("a", "d1", 1));
+        b.start(&k);
+        assert!(b.due(&c, 1000 + 24 * H, 12 * 60).is_empty());
+        b.put_back(t.clone(), "d1");
+        assert_eq!(b.due(&c, 1000 + 24 * H, 12 * 60).len(), 1);
+        assert!(b.take("a", "d1", 1), "the unused repeat is given back");
+        b.start(&k);
+        b.forget_account("a");
+        b.put_back(t, "d1");
+        assert!(b.waiting.is_empty(), "a removed account gets nothing back");
     }
 
     #[test]

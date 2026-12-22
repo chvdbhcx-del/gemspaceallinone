@@ -397,13 +397,57 @@ async function main() {
       bc = null; renderBc(); bcDraft = { text: '', picked: new Set(), q: '' };
       return r;
     });
-    // saved after each message, cleared once it is over
-    assert.deepStrictEqual(res.kept, ['ok,wait', 'ok,ok', null]);
+    // saved before and after each message, cleared once it is over
+    assert.deepStrictEqual(res.kept, ['sending,wait', 'ok,wait', 'ok,sending', 'ok,ok', null]);
     assert.ok(res.done && /Не отправлено 2/.test(res.reason), res.reason);
     // the one on its way is never sent twice; the waiting ones are picked again
     assert.deepStrictEqual(res.st, ['R1:ok', 'R2:skip', 'R3:skip', 'R4:skip']);
     assert.deepStrictEqual(res.draft, ['a2|R3', 'a2|R4']);
     assert.strictEqual(res.text, 'Привет');
+  });
+
+  await step('settings typed right before «Рассылка» is clicked are saved, sections keep clear of the title bar', async () => {
+    await p.evaluate(() => { window.__calls.length = 0; });
+    await p.click('#gear');
+    await p.waitForSelector('#s-night');
+    if (!(await p.isChecked('#s-night'))) await p.evaluate(() => document.querySelector('#s-night').click());
+    await p.fill('#s-night-text', 'Ответим утром');
+    await p.click('#bcast');
+    await p.waitForSelector('#bc-text');
+    const sent = await p.evaluate(() => window.__calls.filter((c) => c[0] === 'night_set').map((c) => c[1].config.text).pop());
+    assert.strictEqual(sent, 'Ответим утром');
+    await p.waitForTimeout(500);
+    assert.ok(await p.isVisible('#bc-text'), 'the broadcast form stays open');
+    await p.click('#gear');
+    await p.waitForSelector('#set-nav button');
+    for (const name of ['Пул VPN', 'Обновления']) {
+      await p.evaluate((n) => [...document.querySelectorAll('#set-nav button')].find((x) => x.textContent.trim() === n).click(), name);
+      await p.waitForTimeout(1500); // the smooth scroll
+      const at = await p.evaluate((n) => ({ on: document.querySelector('#set-nav .on').textContent.trim(), top: [...document.querySelectorAll('.set-label')].find((x) => x.textContent.trim() === n).getBoundingClientRect().top }), name);
+      assert.strictEqual(at.on, name);
+      assert.ok(at.top >= 56, `«${name}» under the title bar: ${at.top}`);
+    }
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.querySelector('#overlay').hidden);
+  });
+
+  await step('good news is not an error, the AI trouble is said once and stays in the settings', async () => {
+    const r = await p.evaluate(async () => {
+      const t = document.querySelector('#toast'), look = () => ({ ok: t.classList.contains('ok'), more: t.querySelector('.t-more').textContent, text: t.querySelector('.t-msg').textContent });
+      toast('Шаблон сохранён', true);
+      const a = look(), gear = document.querySelector('#gear').getBoundingClientRect(), b = t.getBoundingClientRect();
+      const free = b.bottom <= gear.top || b.left >= gear.right;
+      await window.__push({ ai_problem: 'ключ не подходит' });
+      await new Promise((ok) => setTimeout(ok, 300));
+      const c = look();
+      t.hidden = true;
+      await window.__push({ ai_problem: 'ключ не подходит' });
+      await new Promise((ok) => setTimeout(ok, 300));
+      const again = !t.hidden;
+      await window.__push({ ai_problem: '' });
+      return { a, free, c, again };
+    });
+    assert.deepStrictEqual(r, { a: { ok: true, more: 'Готово', text: 'Шаблон сохранён' }, free: true, c: { ok: false, more: 'Ошибка', text: 'Ответы ИИ не работают: ключ не подходит' }, again: false });
   });
 
   const all = await p.evaluate(() => window.__calls.map((x) => x[0]));

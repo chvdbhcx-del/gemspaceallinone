@@ -22,6 +22,8 @@ try { mobxFile = require.resolve('mobx/dist/mobx.esm.js', { paths: [ROOT, proces
 const MOBX = fs.readFileSync(mobxFile, 'utf8');
 const FOLDERS = fs.readFileSync(path.join(ROOT, 'shared/folders.js'), 'utf8');
 
+const CHATS = fs.readFileSync(path.join(ROOT, 'shared/chats.js'), 'utf8');
+
 const PAGE = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Gem Space</title></head><body>
 <nav><button data-test="all">Все</button><button data-test="chats">Чаты</button><button data-test="channels">Каналы</button></nav>
 <div id="side" style="display:flex;flex-direction:column;height:600px;width:360px">
@@ -120,6 +122,10 @@ const BUNDLE = `(function () {
     window.__hoviStatusList = () => window.__st.list;
     window.__hoviStatusIdOf = (n) => window.__st.of[n] || '';` });
   await ctx.addInitScript({ content: FOLDERS });
+  // the list Hivo Space gets (shared/chats.js), with the store's names as shared/forward.js gives them
+  await ctx.addInitScript({ content: `window.__got = []; window.__gemspaceSendChats = (l) => window.__got.push(l.map((c) => c.name));
+    window.__hoviChatNames = () => { if (!window.__root) return null; const o = {}; window.__root.GroupsStore.groups.forEach((g) => { o[g.title] = g.numberOfUnread; }); return o; };` });
+  await ctx.addInitScript({ content: CHATS });
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
@@ -226,6 +232,29 @@ const BUNDLE = `(function () {
   assert.strictEqual(s.on, 'all');
   assert.strictEqual((await names()).length, 7);
 
+  // every status deleted while a status tab is open: «Все» is back as well
+  await p.click('.hovi-ft[data-f="s:s-inv"]');
+  await settle();
+  await p.evaluate(() => { window.__keepSt = window.__st; window.__st = { list: [], of: {} }; window.__hoviFoldersChanged(); });
+  await settle();
+  assert.strictEqual((await state()).on, 'all', 'no tab is chosen');
+  await p.evaluate(() => { window.__st = window.__keepSt; window.__hoviFoldersChanged(); });
+  await settle();
+
+  // a folder shortens the page's list, not the one Hivo Space has; a chat gone from Gem Space goes from it too
+  const got = () => p.evaluate(() => window.__got[window.__got.length - 1].slice().sort());
+  const allNames = (await names()).slice().sort();
+  await p.waitForTimeout(1500);
+  assert.deepStrictEqual(await got(), allNames);
+  await p.click('.hovi-ft[data-f="s:s-inv"]');
+  await p.waitForTimeout(1800);
+  assert.ok((await names()).length < 7);
+  assert.deepStrictEqual(await got(), allNames, 'a status tab took chats out of «Все чаты»');
+  // «Все чаты» opens a chat the folder hides: the folder is left
+  await p.evaluate(() => window.__gemspaceOpenChat('Склад'));
+  await settle();
+  assert.strictEqual((await state()).on, 'all');
+
   // the choice survives a reload
   await p.click('.hovi-ft[data-f="p2p"]');
   await settle();
@@ -237,6 +266,8 @@ const BUNDLE = `(function () {
   assert.strictEqual(s.panel, 'chats');
   assert.deepStrictEqual(await names(), ['Ирина Морозова', 'Денис Карпов', 'Ольга']);
   assert.strictEqual(s.title, '(11) Gem Space');
+  await p.waitForTimeout(1800);
+  assert.strictEqual((await got()).length, 7, 'a start with a folder open lost chats: ' + await got());
 
   assert.deepStrictEqual(errors, [], 'page errors: ' + errors.join('; '));
   await browser.close();
