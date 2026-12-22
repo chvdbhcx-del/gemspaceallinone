@@ -144,6 +144,8 @@
     if (!s.feats.feed && !s.feats.bc && !s.feats.auto) s.feats.feed = true;
     delete s.bar; // the strip's own buttons of older versions: they live in the capsule now
     s.sort = cleanSort(s.sort);
+    // «Тихие часы»: no banners of new messages in these hours
+    s.quiet = s.quiet && typeof s.quiet === 'object' ? s.quiet : { on: false, from: '22:00', to: '08:00' };
     if (typeof s.bcDraft !== 'string') s.bcDraft = ''; // the text of a broadcast not started yet
     // «Автоответ в нерабочее время», as in Hivo Space on Windows and Android (Night.kt)
     s.night = s.night || {};
@@ -507,6 +509,7 @@
         if (id !== S.active) ac.attention = true;
         save(); renderStrip(); renderList();
         if (id === S.active && !document.hidden) return;
+        if (quietNow()) return;
         banner(ac, o, function () { show(id); var w = win(id); if (!(w && w.__gemspaceOpen && w.__gemspaceOpen(o.nid))) openChat(id, o.title); });
       }
     },
@@ -1378,7 +1381,7 @@
     return JSON.stringify({
       app: 'hovi-space', format: 1, platform: 'ios',
       accounts: S.accounts.map(function (a) { return { id: a.id, name: a.name, color: a.color, pinned: !!a.pinned, personal_only: !!a.personalOnly }; }),
-      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout, bcLimit: S.bc.limit, bcPauseMin: S.bc.min, bcPauseMax: S.bc.max, chat_sort: S.sort },
+      settings: { maxAwake: S.maxAwake, patrol: S.patrol, layout: S.layout, bcLimit: S.bc.limit, bcPauseMin: S.bc.min, bcPauseMax: S.bc.max, chat_sort: S.sort, quiet: S.quiet.on, quiet_from: S.quiet.from, quiet_to: S.quiet.to },
       // the automatic answers under the names Windows uses; the AI key never leaves the phone
       night: { enabled: S.night.enabled, from: S.night.from, to: S.night.to, away_min: S.night.away, text: S.night.text || NIGHT_TEXT, accounts: on(S.night) },
       ai: { enabled: S.ai.enabled, provider: S.ai.provider, model: S.ai.model, persona: S.ai.persona, knowledge: S.ai.knowledge, handoff_text: S.ai.handoffText, away_min: S.ai.away, accounts: on(S.ai) },
@@ -1403,6 +1406,9 @@
     S.bc.max = Math.max(S.bc.min, num(st.bcPauseMax || st.bc_pause_max, PAUSE_FLOOR, 900, S.bc.max));
     if (st.chat_sort) S.sort = cleanSort(st.chat_sort); // the same everywhere: from a file of any Hivo Space
     if (o.platform === 'ios') {
+      if (typeof st.quiet === 'boolean') S.quiet.on = st.quiet;
+      if (parseHm(st.quiet_from) !== null) S.quiet.from = st.quiet_from;
+      if (parseHm(st.quiet_to) !== null) S.quiet.to = st.quiet_to;
       S.maxAwake = num(st.maxAwake, 1, 8, S.maxAwake);
       if (typeof st.patrol === 'boolean') S.patrol = st.patrol;
       if (['top', 'bottom', 'list'].indexOf(st.layout) >= 0) S.layout = st.layout;
@@ -1590,6 +1596,11 @@
   function nightText() { var n = S.night; return (n.text.trim() || NIGHT_TEXT).split('{с}').join(n.from).split('{до}').join(n.to); }
   /** A send that ended without a clear refusal: the message may be in the chat (as lib.rs may_have_gone). */
   function mayHaveGone(err) { return /^(TIMEOUT|GONE)/.test(err || '') || err === 'Страница не ответила'; }
+  /** «Тихие часы» are on now, by the phone's clock. */
+  function quietNow() {
+    var from = parseHm(S.quiet.from), to = parseHm(S.quiet.to), d = new Date();
+    return !!S.quiet.on && from !== null && to !== null && nightKey(from, to, d.getHours() * 60 + d.getMinutes()) !== null;
+  }
   function nightReply(id, chat, kind) {
     var n = S.night;
     if (!n.enabled || !chat || kind !== 'p2p' || n.off.indexOf(id) >= 0) return false;
@@ -1991,7 +2002,10 @@
       '<div class="slbl">Если вход не проходит</div><div class="mgroup">' +
       '<button class="mi" data-go="report">' + ico('note') + '<span>Отчёт о входе<em>Попробуйте войти, затем отправьте файл. Только адреса запросов и ошибки, без переписки</em></span><small>' + readLog().length + '</small></button>' +
       (readLog().length ? '<button class="mi red" data-go="report-clear">' + ico('trash') + '<span>Очистить отчёт</span></button>' : '') + '</div>' +
-      '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
+      '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><b>Тихие часы</b><small>В это время нет баннеров о новых сообщениях. Счётчики и «Входящие» работают, напоминания приходят</small></div>' +
+      '<button class="sw' + (S.quiet.on ? ' on' : '') + '" data-s="quiet" role="switch" aria-checked="' + !!S.quiet.on + '" aria-label="Тихие часы"></button></div>' +
+      '<div class="hmrow" id="quieth" style="padding:0 0 12px"' + (S.quiet.on ? '' : ' hidden') + '><span>с</span><input class="inp" type="time" data-q="from" aria-label="Начало тихих часов" value="' + esc(S.quiet.from) + '"><span>до</span><input class="inp" type="time" data-q="to" aria-label="Конец тихих часов" value="' + esc(S.quiet.to) + '"></div>' +
+      '<div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
       'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Входящими» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
       '<p class="ver">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p>', { tall: true });
@@ -2016,8 +2030,12 @@
       if (b.dataset.s === '-') S.maxAwake = Math.max(1, S.maxAwake - 1);
       if (b.dataset.s === '+') S.maxAwake = Math.min(8, S.maxAwake + 1);
       if (b.dataset.s === 'patrol') { S.patrol = !S.patrol; b.classList.toggle('on', S.patrol); b.setAttribute('aria-checked', S.patrol); }
+      if (b.dataset.s === 'quiet') { S.quiet.on = !S.quiet.on; b.classList.toggle('on', S.quiet.on); b.setAttribute('aria-checked', S.quiet.on); box.querySelector('#quieth').hidden = !S.quiet.on; }
       box.querySelector('#smax').textContent = S.maxAwake;
       save(); enforce();
+    });
+    box.querySelector('#quieth').addEventListener('change', function (e) {
+      if (e.target.dataset.q && parseHm(e.target.value) !== null) { S.quiet[e.target.dataset.q] = e.target.value; save(); }
     });
     box.querySelector('#bfile').addEventListener('change', function () {
       var f = this.files && this.files[0]; if (!f) return;

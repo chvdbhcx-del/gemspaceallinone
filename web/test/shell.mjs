@@ -109,6 +109,22 @@ try {
   await p.waitForTimeout(2200);
   same((await p.sent('a1')).length, 1, 'an account left out gets no answer of the AI');
 
+  // «Тихие часы»: all day (from = to) no banner of a new message, the feed still gets it
+  await p.st((S) => { S.quiet = { on: true, from: '00:00', to: '00:00' }; });
+  await p.evaluate(() => { document.querySelector('#toast').hidden = true; });
+  await p.say('a2', { ...msg, nid: 20, title: 'Клиент 2', kind: 'group', body: 'Ночью' });
+  same(await p.st((S) => [document.querySelector('#toast').hidden, S.feed[0].body]), [true, 'Ночью'], 'quiet hours: no banner, the feed goes on');
+  await p.st((S) => { S.quiet.on = false; });
+  await p.say('a2', { ...msg, nid: 21, title: 'Клиент 2', kind: 'group', body: 'Днём' });
+  same(await p.st(() => document.querySelector('#toast').hidden), false, 'and the banner is back after them');
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-s="quiet"]');
+  await p.fill('[data-q="from"]', '23:30');
+  same(await p.st((S) => S.quiet), { on: true, from: '23:30', to: '00:00' }, 'quiet hours are set in the settings');
+  await p.click('[data-s="quiet"]');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+
   // «Функции»: an item can be hidden
   await p.evaluate(() => window.__hoviShell.settings());
   await p.click('[data-feat="bc"]');

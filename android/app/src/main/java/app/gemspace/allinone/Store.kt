@@ -18,6 +18,10 @@ data class Account(
 
 data class Settings(
     var notifications: Boolean = true,
+    /** «Тихие часы»: no notifications of new messages from [quietFrom] till [quietTo] by the phone's clock */
+    var quiet: Boolean = false,
+    var quietFrom: String = "22:00",
+    var quietTo: String = "08:00",
     var notifyPreview: Boolean = true,
     var keepAlive: Boolean = true,
     var sleepEnabled: Boolean = true,
@@ -44,6 +48,19 @@ data class Settings(
     /** «Сортировка чатов» of «Все чаты» */
     val chatSort: ChatSort = ChatSort(),
 ) {
+    /** A new message raises a notification at [minute] (since midnight): they are on and it is not «Тихие часы». */
+    fun notifiesAt(minute: Int): Boolean {
+        if (!notifications || !quiet) return notifications
+        return nightKey(parseHm(quietFrom) ?: return true, parseHm(quietTo) ?: return true, minute.toLong()) == null
+    }
+
+    /** «Тихие часы» from the saved settings or a backup; a value that is no time leaves the old one. */
+    fun readQuiet(o: org.json.JSONObject) {
+        quiet = o.optBoolean("quiet", quiet)
+        parseHm(o.optString("quiet_from"))?.let { quietFrom = hm(it) }
+        parseHm(o.optString("quiet_to"))?.let { quietTo = hm(it) }
+    }
+
     fun clampPatrol() {
         if (patrolPace != "custom") patrolPace = "auto"
         patrolEvery = patrolEvery.coerceIn(1, 60)
@@ -207,6 +224,7 @@ class Store(context: Context?) {
                 settings.showInbox = s.optBoolean("showInbox", true)
                 settings.showBcast = s.optBoolean("showBcast", true)
                 settings.showAuto = s.optBoolean("showAuto", true)
+                settings.readQuiet(s)
                 settings.chatSort.read(s.optJSONObject("chat_sort"))
             }
         } catch (e: Exception) {
@@ -319,6 +337,7 @@ class Store(context: Context?) {
             .put("showInbox", settings.showInbox)
             .put("showBcast", settings.showBcast)
             .put("showAuto", settings.showAuto)
+            .put("quiet", settings.quiet).put("quiet_from", settings.quietFrom).put("quiet_to", settings.quietTo)
             .put("chat_sort", settings.chatSort.json())
         val ls = JSONArray()
         labels.forEach { ls.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) }

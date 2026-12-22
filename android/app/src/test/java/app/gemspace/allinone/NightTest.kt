@@ -48,4 +48,15 @@ class NightTest {
         assertNull(nightDecide(c, "p2p", "a|Ирина", true, day + 20 * 60, emptyMap()))
         assertEquals(20_000L, nightDecide(c, "p2p", "b|Ирина", true, day + 20 * 60, emptyMap()))
     }
+
+    @Test
+    fun quietHoursKeepNotificationsBack() {
+        val s = Settings(quiet = true)
+        s.readQuiet(org.json.JSONObject("""{"quiet_from":"9:05","quiet_to":"nope"}"""))
+        assertEquals("09:05" to "08:00", s.quietFrom to s.quietTo)
+        s.quietFrom = "22:00"
+        assertEquals(listOf(false, false, true, true), listOf(22 * 60, 0, 8 * 60, 12 * 60).map { s.notifiesAt(it) })
+        s.quiet = false
+        assertEquals(true, s.notifiesAt(0))
+    }
 }

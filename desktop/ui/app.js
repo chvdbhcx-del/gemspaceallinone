@@ -1581,6 +1581,9 @@ async function openOverlay(kind, a) {
       <div class="set-label">Общие</div>
       <div class="af-card set-card">
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
+        ${row(CLOCK_PATH, 's-quiet', s.quiet, 'Тихие часы', 'В это время нет уведомлений о новых сообщениях. Счётчики и «Входящие» работают, напоминания приходят')}
+        <div class="night-box quiet-box${s.quiet ? ' open' : ''}" id="s-quiet-box"><div class="night-times">
+          <label>С <input type="time" id="s-quiet-from" value="${esc(s.quiet_from || '22:00')}"></label><label>до <input type="time" id="s-quiet-to" value="${esc(s.quiet_to || '08:00')}"></label></div></div>
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
@@ -1925,6 +1928,9 @@ async function openOverlay(kind, a) {
     const formSettings = () => ({
       ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
       notifications: $('#s-notif').checked,
+      quiet: $('#s-quiet').checked,
+      quiet_from: $('#s-quiet-from').value || state.settings.quiet_from,
+      quiet_to: $('#s-quiet-to').value || state.settings.quiet_to,
       notify_preview: $('#s-preview').checked,
       sleep_enabled: $('#s-sleep').checked,
       max_awake: clampMax(),
@@ -1939,7 +1945,7 @@ async function openOverlay(kind, a) {
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'quiet', 'quiet_from', 'quiet_to', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']
       .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'find_on_rail' ? state.settings[k] === true : k.startsWith('rail_') ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
@@ -2019,6 +2025,7 @@ async function openOverlay(kind, a) {
       }).join('');
     }
     paintSort();
+    $('#s-quiet').addEventListener('change', (e) => $('#s-quiet-box').classList.toggle('open', e.target.checked));
     $('#s-sort-rules').addEventListener('change', (e) => { const i = e.target.dataset.sort; if (i != null) sortRules[Number(i)].on = e.target.checked; });
     $('#s-sort-rules').addEventListener('click', (e) => {
       const b = e.target.closest('[data-mv]'); if (!b) return;

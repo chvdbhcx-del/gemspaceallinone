@@ -611,6 +611,7 @@ class MainActivity : AppCompatActivity() {
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
             "remove" -> confirmRemove(b)
             "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
+            "quiet" -> { store.settings.quiet = true; openSettings() }
             "sort" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList(); openSettings("sort") }
             "sorted" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList() }
             "clear" -> { feedTab = "new"; openList(); listChips.getChildAt(0)?.performClick() }
@@ -3584,6 +3585,9 @@ class MainActivity : AppCompatActivity() {
     private fun confirmRemove(a: Account) = confirmDelete("Удалить аккаунт «${a.name}»?",
         "Аккаунт исчезнет из Hivo Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.") { remove(a) }
 
+    /** Minutes since midnight on the phone's clock. */
+    private fun clockMinute(): Int = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+
     /** «Сортировка чатов»: the switch, and the rules, each switched on or off and moved up or down. */
     private fun sortCard(sheet: Sheet) {
         val cfg = store.settings.chatSort
@@ -3628,6 +3632,27 @@ class MainActivity : AppCompatActivity() {
         sheet.section("Общие")
         val c1 = sheet.card()
         val notif = sheet.toggle(c1, R.drawable.ic_bell, "Уведомления", "О новых сообщениях во всех аккаунтах", s.notifications)
+        val quietOn = sheet.toggle(c1, R.drawable.ic_moon, "Тихие часы", "В это время нет уведомлений о новых сообщениях. Счётчики и «Входящие» работают, напоминания приходят", s.quiet)
+        val quietBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(48), 0, 0, dp(12))
+            visibility = if (s.quiet) View.VISIBLE else View.GONE
+            fun time(before: String, get: () -> String, set: (String) -> Unit) {
+                addView(TextView(context).apply { text = before; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(if (childCount > 0) dp(12) else 0, 0, dp(8), 0) })
+                addView(sheet.smallButton(get()) {}.apply {
+                    contentDescription = "Тихие часы $before ${get()}"
+                    setOnClickListener {
+                        val at = parseHm(get()) ?: 0
+                        android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
+                            set(hm(h * 60 + m)); text = get(); contentDescription = "Тихие часы $before ${get()}"; store.save()
+                        }, at / 60, at % 60, true).show()
+                    }
+                })
+            }
+            time("С", { s.quietFrom }) { s.quietFrom = it }
+            time("до", { s.quietTo }) { s.quietTo = it }
+        }
+        c1.addView(quietBox)
+        quietOn.setOnCheckedChangeListener { _, on -> s.quiet = on; store.save(); setShown(quietBox, on) }
         val preview = sheet.toggle(c1, R.drawable.ic_text, "Текст сообщения", "Показывать в уведомлении, а не только имя", s.notifyPreview)
         val keep = sheet.toggle(c1, R.drawable.ic_bolt, "Работать в фоне", "Значок в шторке, уведомления не теряются", s.keepAlive)
         val onlyAll = sheet.toggle(c1, R.drawable.ic_chats, "Только личные сообщения",
@@ -4448,7 +4473,7 @@ class MainActivity : AppCompatActivity() {
         render()
         refreshList()
         if (visible) return
-        if (!store.settings.notifications) return
+        if (!store.settings.notifiesAt(clockMinute())) return
         val title = o.optString("title").take(120)
         val body = if (store.settings.notifyPreview) o.optString("body").take(300) else "Новое сообщение"
         Notifier.message(this, account, title, body)
@@ -4529,7 +4554,7 @@ class MainActivity : AppCompatActivity() {
             // more unread chats than at its last check: announced (not at the first check after a start)
             if (a != null && before != null && after > before && store.active != id) {
                 attention += id
-                if (s.notifications) Notifier.message(this, a, "", "Новых сообщений: ${after - before}")
+                if (s.notifiesAt(clockMinute())) Notifier.message(this, a, "", "Новых сообщений: ${after - before}")
             }
             render(); refreshList()
         }

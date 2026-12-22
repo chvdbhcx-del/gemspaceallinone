@@ -1104,7 +1104,7 @@ fn patrol(app: &AppHandle) {
         // would announce every old unread chat after a start)
         if let (Some(before), Some(name)) = (before.filter(|b| after > *b), name) {
             st.live.lock().unwrap().attention.insert(id.clone());
-            if settings.notifications {
+            if settings.notifies_at(local_minute()) {
                 let n = after - before;
                 let _ = app.notification().builder().title(name).body(format!("Новых чатов с сообщениями: {n}")).show();
             }
@@ -3031,7 +3031,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if focused && active.as_deref() == Some(id.as_str()) {
         return; // the user is looking at this account
     }
-    if !settings.notifications {
+    if !settings.notifies_at(local_minute()) {
         return;
     }
     let title = title.chars().take(120).collect::<String>();
