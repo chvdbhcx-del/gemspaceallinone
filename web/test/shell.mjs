@@ -227,6 +227,53 @@ try {
   same(await p.evaluate(() => !!document.querySelector('#lock')), true, 'lock: closed after a new start');
   await p.context().close();
 
+  // «Группы аккаунтов» (hovi/groups.js): what the picked group leaves, its notifications, a new account, the backup
+  const grp = (id, name, list, more) => ({ id, name, color: '#3aa0ff', accounts: list, notify: true, quiet: false, quiet_from: '22:00', quiet_to: '08:00', ...more });
+  p = await shell({ groups: { list: [grp('g1', 'Работа', ['a1', 'a2', 'нет']), grp('g2', 'Личное', ['a2'], { color: 'red' }), grp('!', 'x', [])], current: 'g9' } });
+  same(await p.st((S) => [S.groups.current, S.groups.list.map((g) => [g.id, g.accounts, g.color])]), ['', [['g1', ['a1', 'a2'], '#3aa0ff'], ['g2', [], '#26a69a']]], 'groups: an account in one group only, nothing unknown');
+  const tiles = () => p.evaluate(() => [...document.querySelectorAll('#strip .tile[data-id]')].map((x) => x.dataset.id));
+  const pickGroup = async (t) => { await p.click('#strip .grp'); await p.click('#sheet .mi >> text="' + t + '"'); await p.waitForTimeout(300); };
+  await p.st((S) => { S.groups.list[0].accounts = ['a1']; S.groups.list[1].accounts = ['a2']; });
+  await p.say('a1', chats(3)); await p.say('a2', chats(2));
+  await p.say('a1', { t: 'notify', title: 'К', body: 'раз', nid: 1 }); await p.say('a2', { t: 'notify', title: 'К', body: 'два', nid: 2 });
+  await pickGroup('Личное');
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  const inbox = async () => { await p.click('#list [data-tab="feed"]'); const n = await p.locator('#rows .gr').count(); return [n, await p.textContent('#list [data-tab="feed"]')]; };
+  same([await tiles(), await p.locator('#rows .gr').count(), await p.textContent('#dock .badge'), await inbox()], [['a2'], 2, '1', [1, 'Входящие · 1']], 'groups: only the accounts of the picked group');
+  same(await p.evaluate(() => !!document.querySelector('#strip .grp .badge.dot')), true, 'groups: the button says something waits in the others');
+  await p.click('#chips [data-f="clear-feed"]'); await p.click('.hv-dlg [data-v="1"]');
+  same(await p.st((S) => S.feed.map((f) => f.account)), ['a1'], 'groups: only what is seen is cleared');
+  await p.evaluate(() => window.__hoviShell.show('a1'));
+  same([await tiles(), await p.st((S) => S.groups.current)], [['a1', 'a2'], ''], 'groups: opening an account outside the group shows all');
+  const told = async (id, body) => { await p.evaluate(() => { document.querySelector('#toast').hidden = true; }); await p.say(id, { t: 'notify', title: 'Т', body, nid: 9 }); return p.evaluate(() => !document.querySelector('#toast').hidden); };
+  const was = [await told('a2', 'слышно')];
+  await p.st((S) => { S.groups.list[1].notify = false; }); was.push(await told('a2', 'выключены'));
+  await p.st((S) => { Object.assign(S.groups.list[1], { notify: true, quiet: true, quiet_from: '00:00', quiet_to: '00:00' }); }); was.push(await told('a2', 'тихо'));
+  const at = new Date(), hhmm = (m) => new Date(at.getTime() + m * 60000).toTimeString().slice(0, 5);
+  await p.evaluate(([f, t]) => { const S = window.__hoviShell.S; S.quiet = { on: true, from: '00:00', to: '00:00' }; Object.assign(S.groups.list[1], { quiet_from: f, quiet_to: t }); }, [hhmm(120), hhmm(180)]);
+  was.push(await told('a2', 'свои часы'));
+  await p.st((S) => { S.groups.list[1].quiet = false; }); was.push(await told('a2', 'общие часы'));
+  same(was, [true, false, false, true, false], 'groups: notifications off, own quiet hours in place of the common ones');
+  await p.st((S) => { S.quiet.on = false; });
+  await pickGroup('Личное');
+  await p.click('#strip [data-act="add"]'); await p.fill('#ename', 'Новый'); await p.click('#eok'); await p.waitForTimeout(400);
+  same([(await tiles()).length, await p.st((S) => [S.groups.current, S.groups.list[1].accounts.length])], [2, ['g2', 2]], 'groups: a new account joins the group on the strip');
+  await p.evaluate(() => window.__hoviShell.menu('a2')); await p.click('#sheet >> text="Группа"'); await p.click('#sheet >> text="Без группы"');
+  same([(await tiles()).length, await p.st((S) => S.groups.list[1].accounts.includes('a2'))], [1, false], 'groups: an account leaves its group from its menu');
+  await p.click('#dock [data-act="settings"]'); await p.click('[data-go="groups"]'); await p.click('#gradd');
+  await p.click('.grc:last-child [data-ga="a2"]'); await p.fill('.grc:last-child .grn', 'Склад'); await p.click('.grc:last-child [data-gk="quiet"]');
+  same(await p.st((S) => { const g = S.groups.list[2]; return [g.name, g.accounts, g.quiet]; }), ['Склад', ['a2'], true], 'groups: made in the settings');
+  if (process.env.SHOTS) { await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/groups.png' }); }
+  await p.click('.grc:first-child [data-gdel]'); await p.click('.hv-dlg [data-v="1"]'); await p.waitForTimeout(400);
+  same(await p.st((S) => S.groups.list.map((g) => g.name)), ['Личное', 'Склад'], 'groups: a deleted one is gone');
+  await p.click('#sheet [data-act="close"]'); await p.waitForTimeout(300);
+  await p.click('#dock [data-act="settings"]'); await p.waitForTimeout(300);
+  await p.setInputFiles('#bfile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ app: 'hovi-space', format: 1, accounts: [{ id: 'из файла!', name: 'С ПК', color: '#e53935' }], groups: { list: [grp('w1', 'Из копии', ['из файла!', 'a1'])] } })) });
+  await p.waitForTimeout(500);
+  same(await p.st((S) => { const id = S.accounts.find((a) => a.name === 'С ПК').id; return S.groups.list.map((g) => [g.name, g.accounts.map((x) => (x === id ? 'новый' : x))]); }), [['Из копии', ['новый', 'a1']]], 'groups: come from a backup with the accounts of this phone');
+  if (process.env.SHOTS) { await p.screenshot({ path: process.env.SHOTS + '/strip.png' }); await p.st((S) => { S.layout = 'list'; }); await p.evaluate(() => window.__hoviShell.show('home')); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/home.png' }); await p.click('[data-grp="w1"]'); await p.waitForTimeout(300); await p.screenshot({ path: process.env.SHOTS + '/home2.png' }); }
+  await p.context().close();
+
   // big pictures never push the notes out of the storage; a full storage is said aloud
   p = await shell({});
   await p.say('a1', chats(200, { avatar: 'data:image/png;base64,' + 'A'.repeat(50000) }));

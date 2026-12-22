@@ -9,7 +9,7 @@ import android.graphics.Color
  */
 object Demo {
     fun fill(store: Store, chats: MutableMap<String, List<ChatRow>>, feed: Feed, unread: MutableMap<String, Int>, attention: MutableSet<String>, kind: String) {
-        store.accounts.clear(); store.labels.clear(); store.chatLabels.clear()
+        store.accounts.clear(); store.groups.list.clear(); store.groups.current = ""; store.labels.clear(); store.chatLabels.clear()
         store.meta.notes.clear(); store.meta.chatStatus.clear(); store.meta.reminders.clear(); store.meta.templates.clear()
         if (store.meta.statuses.isEmpty()) store.meta.statuses += ChatMeta.defaultStatuses()
         store.active = null

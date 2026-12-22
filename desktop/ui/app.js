@@ -249,12 +249,13 @@ function renderRail(prev) {
   if (document.body.dataset.view !== railView()) document.body.dataset.view = railView();
   if (!gripping) gridSize(state.settings && state.settings.grid_width);
   const smallGrid = railView() === 'grid' && gridG < 40;
-  const keep = new Set(state.accounts.map((a) => a.id));
+  const list0 = railAccounts(); // a group leaves the other accounts out
+  const keep = new Set(list0.map((a) => a.id));
   // where each tile stood, so a moved account (Выше / Ниже) glides to its new place
   const was = prev || tileTops();
   tiles.querySelectorAll('.tile').forEach((t) => { if (!keep.has(t.dataset.id)) { shown.delete(t.dataset.id); was.delete(t); leave(t, moveIndicator); } });
   const byId = new Map([...tiles.querySelectorAll('.tile:not([data-leaving])')].map((t) => [t.dataset.id, t]));
-  state.accounts.forEach((a, i) => {
+  list0.forEach((a, i) => {
     let b = byId.get(a.id);
     if (!b) {
       b = document.createElement('button');
@@ -307,14 +308,14 @@ function renderRail(prev) {
   });
   // the order on screen: the saved order, or in the list view three groups (pinned, with new messages, the rest)
   const tileOf = (a) => byId.get(a.id);
-  let seq = state.accounts.map(tileOf);
+  let seq = list0.map(tileOf);
   const secs = new Set();
   if (railView() === 'list') {
     const groups = [['pin', 'Закреплённые', (a) => a.pinned], ['new', 'С новыми сообщениями', (a) => !a.pinned && (a.unread > 0 || a.attention)],
       ['rest', 'Остальные', (a) => !a.pinned && !(a.unread > 0 || a.attention)]];
     seq = [];
     groups.forEach(([key, title, test]) => {
-      const list = state.accounts.filter(test);
+      const list = list0.filter(test);
       if (!list.length) return;
       let h = tiles.querySelector(`.sec[data-sec="${key}"]`);
       if (!h) { h = document.createElement('div'); h.className = 'sec'; h.dataset.sec = key; h.textContent = title; tiles.appendChild(h); }
@@ -351,6 +352,7 @@ function renderRail(prev) {
   $('#feed').hidden = none || off('rail_feed'); $('#inbox').hidden = none || off('rail_inbox');
   $('#bcast').hidden = none || off('rail_bcast'); $('#autoreply').hidden = none || off('rail_autoreply'); $('#find').hidden = none || !(state.settings && state.settings.find_on_rail === true); $('.sep').hidden = none || ['#inbox', '#feed', '#bcast', '#autoreply', '#find'].every((q) => $(q).hidden); // nothing over the line, no line
   $('#add').hidden = none;
+  paintGroup();
   renderFeedButton();
   renderUpdateButton();
   paintLock();
@@ -366,7 +368,8 @@ function renderUpdateButton() {
 function renderFeedButton() {
   const b = $('#feed');
   // unread messages, the same unit as the account badges below it (the per-chat count is on the «Непрочитанные» chip)
-  const n = state.total_unread || state.accounts.reduce((s, a) => s + (a.unread || 0), 0);
+  const accs = railAccounts();
+  const n = accs.reduce((s, a) => s + (a.unread || 0), 0);
   // «Входящие» is the same column on its own tab (Hivo family rail: Входящие, Все чаты, Рассылка, Автоответы)
   b.classList.toggle('active', panelOpen && feedTab === 'all');
   $('#inbox').classList.toggle('active', panelOpen && feedTab === 'new');
@@ -382,7 +385,7 @@ function renderFeedButton() {
   const due = typeof dueCount === 'function' ? dueCount() : 0;
   b.querySelectorAll('.due-mark').forEach((x) => x.remove());
   if (due) b.insertAdjacentHTML('beforeend', `<span class="due-mark" title="Напоминаний: ${due}">${icon(BELL_PATH)}</span>`);
-  const f = (state.feed || []).length;
+  const f = (state.feed || []).filter((x) => accs.some((a) => a.id === x.account)).length;
   const fn = $('#p-feed-n'); if (fn) fn.textContent = f ? (f > 99 ? '99+' : String(f)) : '';
   // the feed counter, mirrored on the «Входящие» tile
   const ib = $('#inbox');
@@ -594,15 +597,16 @@ function lis(seq) {
 let unreadShown = []; // [account, chat] of the «Непрочитанные» list on screen, for «Прочитать все»
 function renderChats() {
   const box = $('#feed-list');
-  const accounts = new Map(state.accounts.map((a) => [a.id, a]));
+  const shownAccs = railAccounts();
+  const accounts = new Map(shownAccs.map((a) => [a.id, a]));
   const lists = state.chats || {};
   const q = chatQuery.trim().toLowerCase();
   const cl = state.chat_labels || {};
   const all = [];
   const times = new Map(); // the same few labels ("12:41", "Вчера") over and over
   const timeOf = (t) => { let v = times.get(t); if (v === undefined) { v = chatTime(t); times.set(t, v); } return v; };
-  state.accounts.forEach((a) => (lists[a.id] || []).forEach((c, i) => all.push({ ...c, account: a.id, key: a.id + '|' + c.name, i, at: timeOf(c.time) })));
-  const present = state.accounts.filter((a) => (lists[a.id] || []).length);
+  shownAccs.forEach((a) => (lists[a.id] || []).forEach((c, i) => all.push({ ...c, account: a.id, key: a.id + '|' + c.name, i, at: timeOf(c.time) })));
+  const present = shownAccs.filter((a) => (lists[a.id] || []).length);
   if (feedFilter && !present.some((a) => a.id === feedFilter)) feedFilter = null;
   if (labelFilter && !(state.labels || []).some((l) => l.id === labelFilter)) labelFilter = null;
   if (statusFilter && !(state.statuses || []).some((x) => x.id === statusFilter)) statusFilter = null;
@@ -640,7 +644,7 @@ function renderChats() {
   $('#feed-clear').hidden = true;
   // one line that asks for an action: sleeping accounts have no list until opened (their names open them);
   // the right-click tip shows once, with a ×
-  const missing = state.accounts.filter((a) => !(lists[a.id] || []).length);
+  const missing = shownAccs.filter((a) => !(lists[a.id] || []).length);
   const asleep = missing.filter((a) => a.awake === false);
   const loading = missing.filter((a) => a.awake !== false);
   const note = $('#feed-note');
@@ -794,7 +798,7 @@ function feedHeld() {
 function releaseFeed() { if (feedDirty && panelOpen && !feedHeld()) renderFeed(true); }
 // everything the column shows but the chat lists, which are compared field by field (sameChats)
 function feedSignature() {
-  const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), state.accounts.map((a) => [a.id, a.name, a.color, a.awake]), state.settings && state.settings.chat_sort];
+  const base = [feedTab, feedFilter, chatQuery, new Date().toDateString(), railAccounts().map((a) => [a.id, a.name, a.color, a.awake]), state.settings && state.settings.chat_sort];
   if (feedTab !== 'all') return JSON.stringify(base.concat([state.feed]));
   return JSON.stringify(base.concat([chatUnreadOnly, labelFilter, statusFilter, remindOnly, selectedChat, rclickTipShown, dueCount(),
     state.labels, state.chat_labels, state.statuses, state.chat_status, state.notes, state.reminders]));
@@ -845,12 +849,13 @@ function renderFeedNow() {
   note.hidden = false;
   note._html = null;
   note.textContent = nb('Список собирается из уведомлений, пока Hivo Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
-  const accounts = new Map(state.accounts.map((a) => [a.id, a]));
+  const shownAccs = railAccounts();
+  const accounts = new Map(shownAccs.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
   const per = new Map();
   items.forEach((i) => per.set(i.account, (per.get(i.account) || 0) + 1));
-  const present = state.accounts.filter((a) => per.has(a.id));
+  const present = shownAccs.filter((a) => per.has(a.id));
   setChips(items.length ? [`<button type="button" class="chip${feedFilter ? '' : ' on'}" data-a="" aria-pressed="${!feedFilter}">Все <b>${items.length}</b></button>`]
     .concat(present.map((a) => `<button type="button" class="chip${feedFilter === a.id ? ' on' : ''}" data-a="${esc(a.id)}" aria-pressed="${feedFilter === a.id}"><i style="background:${esc(a.color)}"></i>${esc(a.name)} <b>${per.get(a.id)}</b></button>`)).join('') : '');
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
@@ -860,7 +865,7 @@ function renderFeedNow() {
   $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» отсюда. В чатах они останутся` : 'Убрать все сообщения отсюда. В чатах они останутся';
   if (!rows.length) {
     box.innerHTML = `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 12h-4a3 3 0 0 1-6 0H5V5h14z"/></svg>
-      <b>Новых сообщений нет</b><span>Здесь появятся сообщения всех аккаунтов, как только придут.</span></div>`;
+      <b>Новых сообщений нет</b><span>${railGroup() ? 'Здесь появятся сообщения аккаунтов этой группы' : 'Здесь появятся сообщения всех аккаунтов'}, как только придут.</span></div>`;
     box._mode = 'feed';
     return;
   }
@@ -922,6 +927,7 @@ const MENU_ICONS = {
   vpn: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6zM9 12l2 2 4-4"/>',
   person: '<path fill-rule="evenodd" d="M4.016 19.432c.125-2.203.98-4.022 2.347-5.315C7.84 12.722 9.845 12 12 12a9 9 0 0 1 1.194.076c1.695.218 3.244.907 4.443 2.04C19.12 15.52 20 17.542 20 20a1 1 0 1 1-2 0c0-1.96-.689-3.439-1.737-4.43a5 5 0 0 0-.417-.355C14.828 14.436 13.498 14 12 14c-1.712 0-3.205.57-4.263 1.57a5 5 0 0 0-.375.394C6.527 16.94 6 18.284 6 20a1 1 0 1 1-2 0 10 10 0 0 1 .016-.568M16.7 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M12.2 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/>',
   people: '<path fill-rule="evenodd" d="M7.5 12C3.4 12 0 15.4 0 19.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5v.5c0 .6.4 1 1 1s1-.4 1-1v-.5c0-4.1-3.4-7.5-7.5-7.5m0-1C5 11 3 9 3 6.5S5 2 7.5 2 12 4 12 6.5 10 11 7.5 11m0-7C6.1 4 5 5.1 5 6.5S6.1 9 7.5 9 10 7.9 10 6.5 8.9 4 7.5 4m10 8c-1.9 0-3.5-1.6-3.5-3.5S15.6 5 17.5 5 21 6.6 21 8.5 19.4 12 17.5 12m0-5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5S19 9.3 19 8.5 18.3 7 17.5 7m.4 6c2.9 0 5.4 2 5.9 4.8 0 1.024-.8 1.2-.8 1.2s-1.234.198-1.5-1c-.4-1.8-1.7-3-3.6-3-.326 0-.72.1-1.07.218-.526.177-1.131-.02-1.38-.518-.248-.497-.048-1.106.474-1.297.588-.215 1.301-.403 1.976-.403"/>',
+  folder: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   up: '<g transform="rotate(90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
   down: '<g transform="rotate(-90 12 12)"><path fill-rule="evenodd" d="M4 12a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M12.707 4.293a1 1 0 0 1 0 1.414L6.414 12l6.293 6.293a1 1 0 0 1-1.414 1.414l-7-7a1 1 0 0 1 0-1.414l7-7a1 1 0 0 1 1.414 0"/></g>',
   trash: '<path fill-rule="evenodd" d="M6 6a1 1 0 0 1 1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 1 1 2 0v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V7a1 1 0 0 1 1-1"/><path fill-rule="evenodd" d="M3 6a1 1 0 0 1 1-1h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1"/><path fill-rule="evenodd" d="M11 3a1 1 0 0 0-1 1v1a1 1 0 0 1-2 0V4a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v1a1 1 0 1 1-2 0V4a1 1 0 0 0-1-1z"/>',
@@ -1000,8 +1006,12 @@ async function accountMenu(a, i) {
     }, 'people']);
   }
   rows.push(sep);
-  if (i > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: -1 }).catch(alertErr) }, 'up']);
-  if (i < state.accounts.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: 1 }).catch(alertErr) }, 'down']);
+  rows.push([groupItem(a), 'folder']);
+  // to the place of the next tile on the rail: a group may hide the accounts between them
+  const near = railAccounts(), k = near.findIndex((x) => x.id === a.id);
+  const to = (d) => state.accounts.findIndex((x) => x.id === near[k + d].id) - i;
+  if (k > 0) rows.push([{ id: 'up', text: 'Выше', action: () => invoke('move_account', { id: a.id, delta: to(-1) }).catch(alertErr) }, 'up']);
+  if (k >= 0 && k < near.length - 1) rows.push([{ id: 'down', text: 'Ниже', action: () => invoke('move_account', { id: a.id, delta: to(1) }).catch(alertErr) }, 'down']);
   rows.push([{ id: 'remove', text: 'Удалить аккаунт…', action: () => openOverlay('remove', a) }, 'trash', true]);
   if (a.restart_needed) rows.push(sep, [{ id: 'restart', text: 'Перезапустить Hivo Space', action: () => invoke('restart_app').catch(alertErr) }, 'reload']);
   const items = await Promise.all(rows.map((r) => (r === sep ? sep : iconItem(r[0], r[1], r[2]))));
@@ -1600,6 +1610,7 @@ async function openOverlay(kind, a) {
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
           <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
+      ${groupsCard()}
       ${lockCard()}
       <div class="set-label" id="set-rail">Кнопки на полосе</div>
       <div class="af-card set-card">
@@ -2017,6 +2028,7 @@ async function openOverlay(kind, a) {
       if (!list.trim()) return;
       invoke('pool_add', { files: [], list }).then((r) => { poolAdded(r); pasteText.value = ''; pasteBox.hidden = true; }).catch(alertErr);
     };
+    bindGroupsCard();
     bindLockCard();
     const poolCfg = () => invoke('pool_config', { everyDays: Number(($('#s-pool-days .on') || {}).dataset?.v ?? 7), sameCountry: $('#s-pool-country').checked }).catch(alertErr);
     $('#s-pool-days').addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(poolCfg, 0); });
@@ -2316,7 +2328,9 @@ $('#feed-clear').onclick = async () => {
     await wait(200 + rows.length * 18);
   }
   // not cleared: the swept rows come back (they stay drawn until the list changes)
-  invoke('feed_clear', { account: feedFilter }).catch((e) => { rows.forEach((r) => r.getAnimations().forEach((a) => a.cancel())); alertErr(e); });
+  // a group on the rail: only what is shown goes
+  const from = feedFilter || !railGroup() ? [feedFilter] : railAccounts().map((a) => a.id);
+  Promise.all(from.map((account) => invoke('feed_clear', { account }))).catch((e) => { rows.forEach((r) => r.getAnimations().forEach((a) => a.cancel())); alertErr(e); });
 };
 $('#p-tabs').querySelectorAll('button').forEach((b) => {
   b.onclick = () => {
@@ -2432,7 +2446,7 @@ function apply(s) {
   if (qsOpen) $('#qs-n').textContent = $('#qs-q').value.trim() ? $('#qs-n').textContent : `${state.accounts.length}`;
   if (panelOpen) renderFeed(true);
   // «Пул VPN» in the open settings: an exit added, removed or taken shows (the push comes after the command's answer)
-  if (overlayKind === 'settings') paintPool();
+  if (overlayKind === 'settings') { paintPool(); paintGroups(); }
   if (typeof remindSchedule === 'function') remindSchedule();
   const sheet = overlayKind || overlayOpening;
   if (!state.accounts.length && sheet !== 'add' && sheet !== 'welcome') openOverlay('welcome');
@@ -2473,7 +2487,8 @@ const accTest = { all: () => true, new: (a) => a.unread > 0 || a.attention, slee
 function syncAccChips() {
   const box = $('#acc-chips');
   if (!box) return;
-  const n = { all: state.accounts.length, new: state.accounts.filter(accTest.new).length, sleep: state.accounts.filter(accTest.sleep).length };
+  const accs = railAccounts();
+  const n = { all: accs.length, new: accs.filter(accTest.new).length, sleep: accs.filter(accTest.sleep).length };
   box.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('on', b.dataset.f === accFilter);
     b.setAttribute('aria-pressed', String(b.dataset.f === accFilter));

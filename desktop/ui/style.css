@@ -1085,3 +1085,24 @@ body.lock { display: grid; place-items: center; min-height: 100%; padding: 16px;
 .lk.leaving { animation: fade-out 160ms var(--hv-ease-exit) both; }
 @media (max-height: 480px) { .lk { padding: 20px 28px; } .lk img { width: 44px; height: 44px; margin-bottom: 4px; } }
 @media (prefers-reduced-motion: reduce) { .lk, .lk.leaving, .hv-pass-box.shake, .lk-dialog, .lk-dialog::backdrop { animation: none !important; } }
+
+/* «Группы аккаунтов» (groups.js): the folder on the rail takes the colour of the group shown, with a dot while the
+   accounts it leaves out have unread messages; in the settings each group is a block of its own */
+.grp-tile.picked .ava svg { color: var(--c); }
+.grp-tile.picked .lbl { color: var(--fg); }
+.grp-tile.rest .ava { position: relative; }
+.grp-tile.rest .ava::after { content: ""; position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--badge); border: 2px solid var(--tile-bg); box-sizing: content-box; translate: 2px -2px; }
+.gr { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.gr-head { display: flex; align-items: center; gap: 4px; }
+.gr-dot { position: relative; flex: none; width: 24px; height: 24px; margin-right: 6px; border-radius: 50%; background: var(--c); cursor: pointer; overflow: hidden; }
+.gr-dot input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.gr-dot:focus-within { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.gr-name { flex: 1; min-width: 0; padding: 6px 0; border: 0; border-bottom: 1px solid transparent; background: none; color: var(--fg); font: 700 15px var(--font); outline: none; text-overflow: ellipsis; }
+.gr-name:hover { border-bottom-color: var(--line); }
+.gr-name:focus { outline: none; border-bottom-color: var(--accent); }
+.gr-rm { max-width: none; margin-left: 8px; }
+.gr-rm.confirm { color: var(--danger-text); }
+.gr .chip { max-width: 100%; }
+.gr .chip.else { opacity: .6; }
+.gr .set-row { padding: 6px 0; border-top: 0; }
+.gr-times { padding-bottom: 4px; }
