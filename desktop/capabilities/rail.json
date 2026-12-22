@@ -57,6 +57,8 @@
     "allow-ai-models",
     "allow-repeat-get",
     "allow-repeat-set",
+    "allow-auto-log",
+    "allow-auto-act",
     "allow-lock-now",
     "allow-lock-set",
     "allow-lock-off",

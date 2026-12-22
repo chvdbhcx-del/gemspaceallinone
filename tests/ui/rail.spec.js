@@ -144,30 +144,47 @@ async function main() {
     assert.deepStrictEqual(cfg, { everyDays: 14, sameCountry: true });
   });
 
-  await step('settings: «Автоответ в нерабочее время» on for every account', async () => {
-    await p.click('#gear');
-    await p.waitForSelector('#overlay:not([hidden]) #s-night', { state: 'attached' });
-    assert.ok(!(await p.locator('#s-night-box').evaluate((b) => b.classList.contains('open'))), 'closed while off');
-    await p.locator('#s-night').evaluate((el) => el.closest('label').click());
-    assert.ok(await p.locator('#s-night-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
-    await p.locator('#s-night-away [data-v="30"]').evaluate((b) => b.click());
+  await step('«Автоответы»: the ready text on for every account, by the clock and round the clock', async () => {
+    await p.click('#autoreply');
+    await p.waitForSelector('#s-night', { state: 'attached' });
+    assert.strictEqual(await p.textContent('#ov-title'), 'Автоответы');
+    assert.deepStrictEqual(await p.$$eval('#mod-tabs button', (b) => b.map((x) => x.firstChild.textContent)), ['Настройки', 'Чаты', 'Журнал']);
+    assert.ok(await p.isVisible('#s-night-text'), 'the options show while it is off');
+    await p.click('#s-night + .switch');
+    await p.selectOption('#s-night-away', '30');
     await p.fill('#s-night-text', 'Добрый вечер! Ответим после {до}.');
+    await p.fill('#s-night-to', '8');
+    await p.press('#s-night-to', 'Tab');
+    assert.strictEqual(await p.inputValue('#s-night-to'), '08:00');
+    assert.strictEqual(await p.textContent('#s-night-preview'), 'Добрый вечер! Ответим после 08:00.');
     assert.match(await p.textContent('#s-night-sum'), /19:00/);
-    await p.locator('#s-night').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
     if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-night.png') });
-    await p.click('#ov-close'); // settings save as they change; × keeps them
+    await p.click('.mod-own');
+    await p.fill('.mod-own-text textarea', 'Свой ответ');
+    await p.click('#ov-close'); // saved as it changes; × keeps it
     await p.waitForSelector('#overlay', { state: 'hidden' });
+    assert.strictEqual(await p.$('#mod-tabs'), null, 'the tabs leave the title bar with the screen');
     const c = (await calls('night_set')).pop().config;
-    assert.deepStrictEqual([c.enabled, c.away_min, c.from, c.to, c.zone, c.text], [true, 30, '19:00', '09:00', 'kyiv', 'Добрый вечер! Ответим после {до}.']);
+    assert.deepStrictEqual([c.enabled, c.away_min, c.from, c.to, c.zone, c.text], [true, 30, '19:00', '08:00', 'kyiv', 'Добрый вечер! Ответим после {до}.']);
     assert.ok(c.accounts.length > 0, 'every account is in by default');
+    assert.deepStrictEqual(Object.values(c.texts), ['Свой ответ']);
+    await p.click('#autoreply');
+    await p.click('#s-night-when [data-v="always"]');
+    assert.ok(await p.isHidden('#s-night-hours'), 'no hours round the clock');
+    await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    const d = (await calls('night_set')).pop().config;
+    assert.strictEqual(d.from, d.to);
+    assert.ok(!/\{/.test(d.text), d.text);
   });
 
-  await step('settings: «Ответы ИИ» with a key, every account by default', async () => {
+  await step('«Автоответы» → «ИИ» with a key, every account by default', async () => {
     await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'ai_get' ? Promise.resolve({ config: { enabled: false, provider: 'gemini', base_url: '', model: '', persona: '', knowledge: '', handoff_text: 'Сейчас подключу специалиста', pause_s: 5, daily_limit: 100, away_min: 2, accounts: [] }, has_key: false, providers: [{ id: 'gemini', title: 'Google Gemini', keyless: false, own_base: false, base: '', default_model: 'gemini-2.5-flash', key_hint: 'Ключ Google AI Studio' }, { id: 'ollama', title: 'Ollama', keyless: true, own_base: true, base: 'http://localhost:11434/v1', default_model: 'llama3.2', key_hint: '' }], pauses: [2, 5, 10, 20, 30], away: [0, 2, 5, 10, 30] }) : null); });
-    await p.click('#gear');
-    await p.waitForSelector('#overlay:not([hidden]) #s-ai', { state: 'attached' });
-    await p.locator('#s-ai').evaluate((el) => el.closest('label').click());
-    assert.ok(await p.locator('#s-ai-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+    await p.click('#autoreply');
+    await p.click('#s-auto-kind [data-v="ai"]');
+    assert.ok(await p.isHidden('#s-night-text'), 'one kind on the screen');
+    await p.click('#s-ai + .switch');
+    assert.match(await p.textContent('#s-ai-sum'), /нет ключа/);
     assert.strictEqual(await p.inputValue('#s-ai-model'), 'gemini-2.5-flash');
     assert.ok(await p.locator('#s-ai-base').isHidden(), 'no server address for Gemini');
     await p.selectOption('#s-ai-provider', 'ollama');
@@ -175,35 +192,64 @@ async function main() {
     await p.selectOption('#s-ai-provider', 'gemini');
     await p.fill('#s-ai-key', 'AIza-test');
     await p.fill('#s-ai-knowledge', 'Доставка по городу 300 ₽');
-    await p.locator('#s-ai').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
+    await p.fill('#s-ai-limit', '40');
     if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-ai.png') });
-    await p.click('#ov-close'); // settings save as they change; × keeps them
+    await p.click('#ov-close');
     await p.waitForSelector('#overlay', { state: 'hidden' });
     const sets = await calls('ai_set');
     assert.ok(sets.some((x) => x.key === 'AIza-test'), 'the key is saved');
     const a = sets.pop();
-    assert.deepStrictEqual([a.config.enabled, a.config.provider, a.config.model, a.config.knowledge], [true, 'gemini', 'gemini-2.5-flash', 'Доставка по городу 300 ₽']);
+    assert.deepStrictEqual([a.config.enabled, a.config.provider, a.config.model, a.config.knowledge, a.config.daily_limit], [true, 'gemini', 'gemini-2.5-flash', 'Доставка по городу 300 ₽', 40]);
     assert.ok(a.config.accounts.length > 0, 'every account is in by default');
     await p.evaluate(() => { window.__answer = null; });
   });
 
-  await step('settings: «Автоповтор» after 48 h with a reminder', async () => {
-    await p.click('#gear');
-    await p.waitForSelector('#overlay:not([hidden]) #s-rp', { state: 'attached' });
-    await p.locator('#s-rp').evaluate((el) => el.closest('label').click());
-    assert.ok(await p.locator('#s-rp-box').evaluate((b) => b.classList.contains('open')), 'opens with the switch');
+  await step('«Автоответы»: «Чаты» gives a chat back to the bot, «Журнал» shows what went out', async () => {
+    await p.evaluate(() => {
+      const a = state.accounts[0].id, now = Date.now();
+      window.__answer = (cmd) => (cmd === 'auto_log' ? Promise.resolve({ auto: [{ at: now - 60000, what: 'ai', account: a, chat: 'Ирина', text: 'Да, есть <b>' }, { at: now - 9e7, what: 'ai', account: a, chat: 'Старый', text: '' }], repeat: [],
+        quiet: [{ account: a, chat: 'Олег', text: '', until: now + 3600000, at: 0 }], waiting: [], ai_sent: {}, repeat_sent: {} }) : null);
+    });
+    await p.click('#autoreply');
+    await p.waitForFunction(() => (document.querySelector('#mod-t-chats i') || {}).textContent === '1');
+    await p.click('#mod-t-chats');
+    assert.deepStrictEqual(await p.$$eval('#mod-answering .mod-chat b', (b) => b.map((x) => x.textContent)), ['Ирина'], 'the last 24 hours only');
+    await p.click('#mod-quiet [data-act="resume"]');
+    await p.waitForFunction(() => window.__calls.some((c) => c[0] === 'auto_act' && c[1].action === 'resume' && c[1].chat === 'Олег'));
+    await p.click('#mod-t-log');
+    assert.match(await p.textContent('#mod-journal'), /Да, есть <b>/);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+    await p.evaluate(() => { window.__answer = null; });
+  });
+
+  await step('«Автоповтор» after 48 h with a reminder', async () => {
+    await p.click('#repeat');
+    await p.waitForSelector('#s-rp', { state: 'attached' });
+    assert.ok(await p.$eval('#repeat', (b) => b.classList.contains('active')), '#repeat is not active');
+    await p.click('#s-rp + .switch');
     assert.ok(await p.locator('#s-rp-text').isHidden(), 'the same message: no text to write');
-    await p.locator('#s-rp-after [data-v="48"]').evaluate((b) => b.click());
-    await p.locator('#s-rp-what [data-v="own"]').evaluate((b) => b.click());
+    await p.selectOption('#s-rp-after', '48');
+    await p.click('label:has(#s-rp-own)');
     assert.ok(await p.locator('#s-rp-text').isVisible(), 'a reminder: its text');
     await p.fill('#s-rp-text', 'Напомню о скидке');
-    await p.locator('#s-rp').evaluate((el) => el.closest('label').scrollIntoView({ block: 'start' }));
     if (process.env.SHOT_DIR) await p.waitForTimeout(800), await p.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-repeat.png') });
     await p.click('#ov-close');
     await p.waitForSelector('#overlay', { state: 'hidden' });
     const c = (await calls('repeat_set')).pop().config;
     assert.deepStrictEqual([c.enabled, c.after_h, c.what, c.text, c.night], [true, 48, 'own', 'Напомню о скидке', true]);
     assert.ok(c.accounts.length > 0, 'every account is in by default');
+  });
+
+  await step('settings: «Аккаунты» first, with the buttons of an account', async () => {
+    await p.click('#gear');
+    await p.waitForSelector('#s-accounts .acc-row');
+    assert.strictEqual(await p.$eval('#set-nav button', (b) => b.textContent.trim()), 'Аккаунты');
+    assert.strictEqual(await p.$$eval('#s-accounts .acc-row', (r) => r.length), await p.evaluate(() => state.accounts.length));
+    await p.click('[data-module-open="repeat"]');
+    await p.waitForSelector('#s-rp', { state: 'attached' });
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
   });
 
   await step('«Все чаты» opens with rows and closes', async () => {
@@ -215,7 +261,7 @@ async function main() {
     await p.waitForSelector('#panel', { state: 'hidden' });
   });
 
-  await step('«Входящие» opens the column on «Входящие», «Все чаты» switches it back; «Автоответы» opens that settings section', async () => {
+  await step('«Входящие» opens the column on «Входящие», «Все чаты» switches it back; «Автоответы» closes on a second click', async () => {
     await p.click('#inbox');
     await p.waitForSelector('#panel:not([hidden])');
     assert.ok(await p.$eval('#p-tabs [data-t="new"]', (b) => b.classList.contains('on')), '«Входящие» is not the open tab');
@@ -225,24 +271,23 @@ async function main() {
     await p.click('#feed');
     await p.waitForSelector('#panel', { state: 'hidden' });
     await p.click('#autoreply');
-    await p.waitForSelector('#set-nav:not([hidden])');
-    await p.waitForFunction(() => { const l = document.querySelector('#set-auto'); return l && Math.abs(l.getBoundingClientRect().top - document.querySelector('#overlay').getBoundingClientRect().top) < 160; }, null, { timeout: 3000 });
-    assert.deepStrictEqual(await p.$$eval('#set-nav button', (b) => b.map((x) => x.textContent.trim()).filter((t) => /Авто/.test(t))), ['Автоответы', 'Автоповтор']);
-    await p.keyboard.press('Escape');
+    await p.waitForSelector('#s-auto-kind');
+    assert.ok(await p.$eval('#set-nav', (n) => n.hidden).catch(() => true), 'no section list beside a module');
+    await p.click('#autoreply');
     await p.waitForSelector('#overlay', { state: 'hidden' });
   });
 
   await step('each rail button leaves the rail by its own switch, and opens from the settings while hidden', async () => {
     await p.click('#gear');
     await p.waitForSelector('#overlay:not([hidden]) [data-rail="rail_bcast"]');
-    for (const k of ['rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']) assert.ok(await p.$eval(`[data-rail="${k}"]`, (x) => x.checked), k + ' is on by default');
+    for (const k of ['rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply', 'rail_repeat']) assert.ok(await p.$eval(`[data-rail="${k}"]`, (x) => x.checked), k + ' is on by default');
     assert.ok(await p.$eval('[data-open="bcast"]', (x) => x.hidden), '«Открыть» is shown only without the button');
     await p.click('[data-rail="rail_bcast"] + .switch');
     await p.waitForFunction(() => document.querySelector('#bcast').hidden && !document.querySelector('#autoreply').hidden && !document.querySelector('#inbox').hidden);
     assert.ok((await calls('set_settings')).some((a) => a.settings.rail_bcast === false && a.settings.rail_autoreply === true), 'rail_bcast:false not saved alone');
     assert.ok(!(await p.$eval('[data-open="bcast"]', (x) => x.hidden)), '«Открыть» is not shown');
     await p.click('[data-open="bcast"]');
-    await p.waitForFunction(() => /Рассылка/.test(document.querySelector('#ov-body').textContent) && !document.querySelector('#s-notif'));
+    await p.waitForFunction(() => document.querySelector('#ov-title').textContent === 'Рассылка' && document.querySelector('#bc-text') && !document.querySelector('#s-notif'));
     await p.keyboard.press('Escape');
     await p.waitForSelector('#overlay', { state: 'hidden' });
     assert.ok(await p.$eval('#bcast', (x) => x.hidden), 'the button stays hidden');
@@ -398,15 +443,15 @@ async function main() {
     assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '');
     // one tick, then «Отметить всех», then the other chip keeps them
     await p.click('#bc-list .bc-row:first-child input');
-    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 1');
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), 'выбрано 1');
     await p.click('#bc-allin');
-    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 2');
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), 'выбрано 2');
     assert.strictEqual(await p.$eval('#bc-allin', (e) => e.textContent), 'Снять отметки');
     await p.click('.bc-chips .chip[data-f="l:l1"]');
     assert.ok((await names()).includes('Денис Карпов'));
     await p.click('.bc-chips .chip[data-f="all"]');
     assert.strictEqual((await names()).length, all);
-    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), '· выбрано 2');
+    assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), 'выбрано 2');
     // a status no chat has gets no chip
     assert.ok(await p.$eval('.bc-chips', (b) => [...b.querySelectorAll('.chip')].every((c) => c.hidden || Number(c.querySelector('b').textContent) > 0)));
     // photos and files: picked by Rust (bc_pick), listed, taken off
@@ -485,11 +530,10 @@ async function main() {
     assert.strictEqual(res.text, 'Привет');
   });
 
-  await step('settings typed right before «Рассылка» is clicked are saved, sections keep clear of the title bar', async () => {
+  await step('a text typed right before «Рассылка» is clicked is saved, sections keep clear of the title bar', async () => {
     await p.evaluate(() => { window.__calls.length = 0; });
-    await p.click('#gear');
-    await p.waitForSelector('#s-night');
-    if (!(await p.isChecked('#s-night'))) await p.evaluate(() => document.querySelector('#s-night').click());
+    await p.click('#autoreply');
+    await p.waitForSelector('#s-night-text');
     await p.fill('#s-night-text', 'Ответим утром');
     await p.click('#bcast');
     await p.waitForSelector('#bc-text');
@@ -499,7 +543,7 @@ async function main() {
     assert.ok(await p.isVisible('#bc-text'), 'the broadcast form stays open');
     await p.click('#gear');
     await p.waitForSelector('#set-nav button');
-    for (const name of ['Пул VPN', 'Обновления']) {
+    for (const name of ['Пул VPN и прокси', 'Обновления']) {
       await p.evaluate((n) => [...document.querySelectorAll('#set-nav button')].find((x) => x.textContent.trim() === n).click(), name);
       await p.waitForTimeout(1500); // the smooth scroll
       const at = await p.evaluate((n) => ({ on: document.querySelector('#set-nav .on').textContent.trim(), top: [...document.querySelectorAll('.set-label')].find((x) => x.textContent.trim() === n).getBoundingClientRect().top }), name);

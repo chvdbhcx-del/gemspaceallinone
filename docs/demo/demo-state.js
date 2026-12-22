@@ -93,6 +93,26 @@
     try { localStorage.setItem('gs-feed-tab', tab[1] === 'feed' ? 'new' : 'all'); } catch (e) {}
     addEventListener('load', () => setTimeout(() => document.querySelector('#feed') && document.querySelector('#feed').click(), 50));
   }
+  // «Чаты», «Ждут повтора» and «Журнал» of «Автоответы» and «Автоповтор»
+  var ago = function (min) { return Date.now() - min * 60000; };
+  var autoLog = {
+    auto: [
+      { at: ago(12), what: 'ai', account: 'a1', chat: 'Ирина Морозова', text: 'Доставка по городу 300 ₽, от 5000 ₽ бесплатно. Оформить заказ?' },
+      { at: ago(34), what: 'hand', account: 'a2', chat: 'Денис Карпов', text: 'Передал ваш вопрос менеджеру, он ответит в рабочее время.' },
+      { at: ago(660), what: 'plain', account: 'a2', chat: 'Светлана', text: 'Здравствуйте! Спасибо за сообщение. Менеджер ответит вам после 09:00.' },
+      { at: ago(700), what: 'plain', account: 'a4', chat: 'Ольга', text: 'Здравствуйте! Спасибо за сообщение. Менеджер ответит вам после 09:00.' },
+    ],
+    repeat: [
+      { at: ago(95), what: 'repeat', account: 'a1', chat: 'Лиза', text: 'Здравствуйте! Напомню о своём сообщении выше 🙂' },
+      { at: ago(240), what: 'repeat_off', account: 'a2', chat: 'Светлана', text: 'Клиент ответил' },
+    ],
+    quiet: [{ account: 'a2', chat: 'Денис Карпов', text: '', until: Date.now() + 41400000, at: 0 }],
+    waiting: [
+      { account: 'a2', chat: 'Павел', text: 'Здравствуйте, Павел! Поступила новая партия, прислать прайс?', at: ago(1300), until: Date.now() + 140 * 60000 },
+      { account: 'a4', chat: 'Ольга', text: 'Здравствуйте, Ольга! Поступила новая партия, прислать прайс?', at: ago(400), until: Date.now() + 1040 * 60000 },
+    ],
+    ai_sent: { a1: 6, a2: 3 }, repeat_sent: { a1: 1 },
+  };
   var listeners = [];
   window.__TAURI__ = {
     core: {
@@ -102,6 +122,9 @@
         if (cmd === 'check_proxy' && /[?&]noserver/.test(location.search)) return new Promise(function (ok, no) { setTimeout(function () { no('Прокси открывает страницу Gem Space, но не пускает к его серверу gemim.gemspace.com: вход будет, а после входа страница останется пустой. Нужен другой прокси'); }, 300); });
         // the demo's broadcast "sends" after a moment; a chat named Павел fails, to show an error row
         if (cmd === 'broadcast_send') return new Promise(function (ok, no) { setTimeout(function () { args.name === 'Павел' ? no('В поле уже есть черновик, чат пропущен') : ok(1); }, 600); });
+        if (cmd === 'ai_get') return Promise.resolve({ has_key: true, away: [0, 2, 5, 10, 30], pauses: [2, 5, 10, 20, 30],
+          providers: [{ id: 'gemini', title: 'Google Gemini', default_model: 'gemini-2.5-flash', key_hint: 'Ключ бесплатный: aistudio.google.com' }] });
+        if (cmd === 'auto_log') return Promise.resolve(autoLog);
         return Promise.resolve(null);
       },
     },

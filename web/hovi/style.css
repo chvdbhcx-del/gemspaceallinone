@@ -234,7 +234,7 @@ svg.mini { width: 14px; height: 14px; fill: var(--acc); margin-left: 5px; vertic
 .pk { display: flex; align-items: center; gap: 10px; padding: 8px 14px; min-height: 52px; box-sizing: border-box; cursor: pointer; }
 .pk + .pk { border-top: 1px solid var(--line); }
 .pk input, .ck input { position: absolute; opacity: 0; pointer-events: none; }
-.box { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; display: grid; place-items: center; flex: none; transition: background .15s, border-color .15s; }
+.box { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--muted); box-sizing: border-box; display: grid; place-items: center; flex: none; transition: background .15s, border-color .15s; }
 .box svg { width: 16px; height: 16px; fill: #fff; opacity: 0; }
 input:checked + .box { background: var(--acc-fill); border-color: var(--acc-fill); }
 input:checked + .box svg { opacity: 1; }
@@ -518,3 +518,52 @@ body.locked #pages iframe.on{visibility:hidden}
 .grc .chips.flat { padding-bottom: 6px; }
 .grc .chips button.else { opacity: .55; }
 .grc .hmrow { padding: 0 0 12px; }
+
+/* ---- pages of the capsule («Рассылка», «Автоответы», «Автоповтор», «Настройки»): the whole screen, the title and the
+   tabs stay on top, the capsule stays below, as in Hivo WA and Hivo Max for iPhone ---- */
+.sheet.page { background: var(--page); animation: none; }
+.sheet.page > .pane { height: 100%; max-height: none; border-radius: 0; background: var(--page); padding: 0 12px calc(var(--dock) + 16px); animation: hvm-page-in .3s cubic-bezier(.22,1,.36,1); }
+.sheet.page.out { background: none; }
+.sheet.page.out > .pane { animation: hvm-page-out .2s cubic-bezier(.4,0,1,1) forwards; }
+@keyframes hvm-page-in { from { opacity: 0; transform: translate3d(0, 24px, 0); } }
+@keyframes hvm-page-out { to { opacity: 0; transform: translate3d(0, 24px, 0); } }
+body.paged .dock { z-index: 21; }
+body.paged.in-chat .dock { transform: none; opacity: 1; pointer-events: auto; }
+body.paged .fmenu { z-index: 22; }
+.sh-top { position: sticky; top: 0; z-index: 3; margin: 0 -12px 12px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.sh-top .sh-head { padding: 0; }
+.sh-top .sh-head h1 { font-size: 26px; }
+.ptabs { margin: 10px 0 0; }
+.sheet.page .seg3 { background: var(--group); border-color: transparent; }
+.sheet.page .seg3 button.on { background: color-mix(in srgb, var(--fg) 14%, var(--group)); color: var(--fg); }
+.sheet.page .inp, .sheet.page .num, .sheet.page .stp { background: var(--page); }
+.sheet.page .scard.pad > .srow { padding: 0 0 12px; }
+.sheet.page .scard.pad > .hintx:first-child, .hintx:empty { display: none; }
+.sheet.page .scard .seg3 { margin: 0; background: var(--page); }
+.sheet.page .hintx.top { margin: 0 4px 8px; }
+.sheet.page .inp.area { min-height: 96px; }
+.sheet.page .pbtn.sticky { bottom: 0; box-shadow: none; }
+.sheet.page [hidden] { display: none; }
+.fld.gap { padding-top: 16px; }
+.hintx.bad { color: var(--acc-text); font-weight: 600; }
+.ison { font-style: normal; font-weight: 700; font-size: 12px; color: #2e9d5b; }
+@media (prefers-color-scheme: dark) { .ison, .jt.ok { color: #4cc38a !important; } }
+#nhours { padding: 14px 0 2px; }
+.rsel { max-width: 46%; border: 0; background: none; color: var(--muted); font: 600 15px "Nunito", system-ui; text-align: right; text-align-last: right; padding: 8px 0; }
+.ava32 { flex: none !important; width: 36px; height: 36px; padding: 0 !important; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; background-size: cover; background-position: center; }
+.macc { flex-wrap: wrap; } .macc .st { flex: 1 1 0; min-width: 0; } .macc .ownt { flex: 1 0 100%; }
+.macc .own { margin-left: -6px; }
+.mst { display: flex !important; align-items: center; gap: 6px; }
+.mst i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #2fb171; }
+.mst.off i { background: none; box-shadow: inset 0 0 0 1.5px var(--off); }
+.mst.bad { color: var(--acc-text) !important; } .mst.bad i { background: var(--acc); }
+.jr .st { min-width: 0; overflow-wrap: anywhere; } .jr b { display: flex; gap: 10px; justify-content: space-between; }
+.jr b em { flex: none; font-style: normal; font-weight: 500; font-size: 13px; color: var(--muted); }
+.jr .lnk { padding-left: 0; } .jr small { margin-top: 2px; }
+.jt.ok { color: #2e9d5b !important; } .jt.hand, .jt.bad { color: var(--acc-text) !important; }
+.mi > svg.chev { width: 20px; height: 20px; order: 9; opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .sheet.page > .pane, .sheet.page.out > .pane { animation: none; } }
+/* on a card the page's line is the card's own colour in the dark: the rows need one that shows */
+.picks, .scard, .mgroup { --line: color-mix(in srgb, var(--fg) 11%, var(--group)); }
+.sheet.page .scard > .srow + .srow { border-top: 1px solid var(--line); }
+.sheet.page .scard.pad > .srow + .srow { border-top: 0; }

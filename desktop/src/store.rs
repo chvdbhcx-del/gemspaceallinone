@@ -127,6 +127,8 @@ pub struct Settings {
     pub rail_feed: bool,
     pub rail_bcast: bool,
     pub rail_autoreply: bool,
+    /// «Автоповтор» (since 22.12.2026)
+    pub rail_repeat: bool,
     /// width of the rail in the grid view, in rail pixels (dragged by its right edge); avatars grow with it
     pub grid_width: u32,
     /// «Сортировка чатов» of «Все чаты», as in Hivogram and Hivo WA: off = by the time of the last message
@@ -301,6 +303,7 @@ impl Default for Settings {
             rail_feed: true,
             rail_bcast: true,
             rail_autoreply: true,
+            rail_repeat: true,
             grid_width: GRID_WIDTH.0,
             chat_sort: ChatSort::default(),
         }
@@ -349,6 +352,8 @@ pub struct Store {
     /// «Автоповтор» of broadcast messages (repeat.rs)
     pub repeat: crate::repeat::Config,
     pub repeat_book: crate::repeat::Book,
+    /// what the two did (journal.rs); not in the backup file
+    pub journal: crate::journal::Journal,
     /// «Пул VPN»: the exits and which account has which (pool.rs); not in the backup file (keys of VPN services)
     pub pool: crate::pool::Pool,
     /// the broadcast the rail runs (broadcast.js), as it was after its last message: a broadcast cut short by a
@@ -385,6 +390,7 @@ impl Default for Store {
             ai_book: Default::default(),
             repeat: Default::default(),
             repeat_book: Default::default(),
+            journal: Default::default(),
             pool: Default::default(),
             broadcast: None,
             load_failed: false,

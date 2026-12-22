@@ -90,44 +90,41 @@ function bcForm(body) {
   const known = new Set(chats.map((c) => bcKey(c.account, c.name)));
   // a pick whose account has not listed its chats yet (just after a start) is kept until it has
   bcDraft.picked = new Set([...bcDraft.picked].filter((k) => known.has(k) || !((state.chats || {})[bcSplit(k).account] || []).length));
-  $('#ov-title').textContent = '';
+  $('#ov-title').textContent = 'Рассылка'; // the family's title bar, as in Hivo WA and Hivo Max
   const today = state.sent_today || {};
   const r = bcDraft.range || { min: s.bc_pause_min, max: s.bc_pause_max, limit: s.bc_limit }; // kept when "Назад" leaves the warning
   const used = state.accounts.filter((a) => today[a.id]).map((a) => `${esc(a.name)} ${today[a.id]} из ${s.bc_limit}`).join(', ');
-  body.innerHTML = `<div class="acc-form bc-form">
-    <div class="af-hero"><span class="af-ava set-ava">${icon(MEGA_PATH)}</span><h1>Рассылка</h1>
-      <p>Текст уйдёт в выбранные чаты по очереди, с паузой между сообщениями.<span class="bc-lead-more"> Только в чаты, которые уже есть в ваших аккаунтах.</span></p></div>
-    <div class="af-card">
-      <label class="af-field"><span class="bc-to">Текст<button type="button" class="btn ghost small bc-tpl" id="bc-tpl" aria-haspopup="menu">Шаблоны ▾</button></span><textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea></label>
-      <div class="hint bad" id="bc-text-err" role="alert"></div>
-      <div class="hint">{имя} заменится на&nbsp;имя из&nbsp;чата, например «Ирина».</div>
-      <div class="bc-files" id="bc-files"></div>
-      <button type="button" class="btn small bc-attach" id="bc-attach">Добавить фото или файл</button>
-      <div class="hint" id="bc-files-hint"></div>
-      <div class="hint bad" id="bc-files-err" role="alert"></div>
-    </div>
-    <div class="af-card">
-      <div class="af-field"><span class="bc-to">Кому <b id="bc-n" class="bc-n"></b><button type="button" class="btn ghost small bc-none" id="bc-none" hidden>Снять все</button></span>
+  body.innerHTML = `<div class="acc-form settings-form mod-form bc-form bc-page">
+    ${mCard('', '', '<p class="set-note bc-lead">Одно сообщение уйдёт в выбранные чаты по очереди, с паузой между ними. Только в чаты, которые уже есть в ваших аккаунтах.</p>')}
+    <div class="bc-cols"><div class="bc-col">
+    ${mCard('<span class="bc-step">1</span>Кому отправить<b id="bc-n" class="bc-n"></b>', '', `
         <div class="chips bc-chips" role="tablist" aria-label="Показать чаты">
           <button type="button" class="chip" data-f="all">Все чаты <b></b></button>
           ${(state.statuses || []).map((x) => `<button type="button" class="chip" data-f="s:${esc(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)} <b></b></button>`).join('')}
           ${(state.labels || []).map((l) => `<button type="button" class="chip" data-f="l:${esc(l.id)}"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)} <b></b></button>`).join('')}
         </div>
-        <div class="bc-sel"><span class="hint" id="bc-shown"></span><button type="button" class="btn ghost small" id="bc-allin"></button></div>
         <label class="bc-search">${icon(SEARCH_PATH)}<input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
+        <div class="bc-sel"><span class="hint" id="bc-shown"></span><button type="button" class="link-btn" id="bc-allin"></button><button type="button" class="link-btn" id="bc-none" hidden>Снять все</button></div>
         <div class="bc-list" id="bc-list"></div>
-        <div class="hint bad" id="bc-list-err" role="alert"></div>
-      </div>
-    </div>
-    <div class="af-card set-card">
-      <div class="set-row"><span class="af-ic">${icon(CLOCK_PATH)}</span><span class="af-txt"><b>Пауза</b><small>Случайная, от 20 с. Советуем от 30</small></span>
+        <div class="hint bad" id="bc-list-err" role="alert"></div>`)}
+    </div><div class="bc-col">
+    ${mCard('<span class="bc-step">2</span>Текст сообщения<button type="button" class="link-btn bc-tpl" id="bc-tpl" aria-haspopup="menu">Шаблоны</button>', '', `
+      <textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-label="Текст сообщения" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea>
+      <div class="hint bad" id="bc-text-err" role="alert"></div>
+      <small class="mod-help"><b>{имя}</b> заменится на имя из чата, например «Ирина».</small>`)}
+    ${mCard(`<span class="bc-step">3</span>Фото и документы<small class="bc-n" id="bc-files-n"></small>`, '', `
+      <div class="bc-files" id="bc-files"></div>
+      <button type="button" class="btn small bc-attach" id="bc-attach">Добавить фото или файл</button>
+      <div class="hint" id="bc-files-hint"></div>
+      <div class="hint bad" id="bc-files-err" role="alert"></div>`)}
+    ${mCard('<span class="bc-step">4</span>Пауза и лимит', '', `
+      <div class="set-row"><span class="af-txt"><b>Пауза между сообщениями</b><small>Случайная, от 20 с. Советуем от 30</small></span>
         <span class="bc-range"><input type="number" id="bc-min" min="20" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="20" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">с</i></span></div>
-      <div class="set-row"><span class="af-ic">${icon(LAYERS_PATH)}</span><span class="af-txt"><b>Не больше в день</b><small>С одного аккаунта, и не больше ${BC_HOUR} в час${used ? `. Сегодня: ${used}` : ''}</small></span>
-        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
-    </div>
+      <div class="set-row"><span class="af-txt"><b>Сообщений в сутки на аккаунт</b><small>И не больше ${BC_HOUR} в час${used ? `. Сегодня: ${used}` : ''}</small></span>
+        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в сутки на аккаунт"></span></div>`)}
+    </div></div>
     <div class="err"></div>
-    <button class="btn primary big wide" id="f-ok" disabled>Выберите чаты</button>
-    <button class="btn ghost wide" id="f-cancel">Отмена</button>
+    <div class="bc-go"><button class="btn primary big" id="f-ok" disabled>Выберите чаты</button></div>
   </div>`;
 
   const list = $('#bc-list');
@@ -154,7 +151,7 @@ function bcForm(body) {
   };
   const count = () => {
     const n = bcDraft.picked.size;
-    $('#bc-n').textContent = n ? `· выбрано ${n}` : '';
+    $('#bc-n').textContent = n ? `выбрано ${n}` : '';
     $('#bc-none').hidden = !n;
     $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Выберите чаты';
     $('#f-ok').disabled = !n;
@@ -194,6 +191,7 @@ function bcForm(body) {
       <button type="button" class="btn ghost small" data-drop="${i}" aria-label="Убрать «${esc(x.name)}»">Убрать</button></div>`).join('');
     $('#bc-files').querySelectorAll('[data-drop]').forEach((b) => { b.onclick = () => { fs.splice(+b.dataset.drop, 1); $('#bc-files-err').textContent = ''; drawFiles(); $('#bc-attach').focus(); }; });
     const n = fs.length;
+    $('#bc-files-n').textContent = `${n} из ${BC_FILES}`;
     $('#bc-files-hint').textContent = !n ? '' : n === 1 ? 'Текст уйдёт подписью к файлу.'
       : `Сначала уйдёт текст, потом ${n} ${bcWord(n, 'файл', 'файла', 'файлов')}. В лимитах это ${n + 1} ${bcWord(n + 1, 'сообщение', 'сообщения', 'сообщений')} на чат.`;
     $('#bc-attach').disabled = n >= BC_FILES;
@@ -216,7 +214,6 @@ function bcForm(body) {
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
   const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
   $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); };
-  $('#f-cancel').onclick = () => closeOverlay();
   draw();
 
   $('#f-ok').onclick = async () => {

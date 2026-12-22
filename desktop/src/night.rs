@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_TEXT: &str =
     "Здравствуйте! Спасибо за сообщение. Сейчас нерабочее время — менеджер ответит вам после {до}.";
+/// The same round the clock («с» = «до»): no time in it.
+pub const DAY_TEXT: &str = "Здравствуйте! Спасибо за сообщение. Менеджер скоро ответит вам.";
 /// The choices of «менеджер не в сети», minutes (0 = always in these hours).
 pub const AWAY: [u32; 6] = [0, 5, 10, 15, 30, 60];
 pub const TEXT_MAX: usize = 1000;
@@ -149,7 +151,7 @@ impl Config {
         self.to = hm(to);
         self.text = cut(&self.text, TEXT_MAX);
         if self.text.is_empty() {
-            self.text = DEFAULT_TEXT.into();
+            self.text = if from == to { DAY_TEXT } else { DEFAULT_TEXT }.into();
         }
         if !AWAY.contains(&self.away_min) {
             self.away_min = 10;
@@ -339,6 +341,9 @@ mod tests {
         .unwrap();
         assert_eq!((c.from.as_str(), c.to.as_str()), ("07:05", "21:30"));
         assert_eq!(c.text, DEFAULT_TEXT);
+        let day = Config { from: "00:00".into(), to: "00:00".into(), text: String::new(), ..c.clone() }.clean().unwrap();
+        assert_eq!(day.text, DAY_TEXT);
+        assert!(day.key_at(0).is_some());
         assert_eq!(c.away_min, 10);
         assert_eq!(c.texts.len(), 1);
         assert_eq!(c.text_for("a"), "свой");

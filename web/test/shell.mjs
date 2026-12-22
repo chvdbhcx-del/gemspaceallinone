@@ -37,7 +37,7 @@ const srv = http.createServer((q, r) => {
   r.setHeader('content-type', TYPES[extname(f)] || 'text/plain');
   let b = readFileSync(f);
   // the waits a person would take are too long for a test
-  if (u === '/hovi/app.js') b = b.toString().replace('AI_PAUSE = 6000', 'AI_PAUSE = 200').replace('setInterval(rpTick, 60000)', 'window.__rpTick = rpTick');
+  if (u === '/hovi/app.js') b = b.toString().replace('AI_PAUSE = 0', 'AI_PAUSE = 200').replace('setInterval(rpTick, 60000)', 'window.__rpTick = rpTick');
   r.end(b);
 }).listen(0);
 const base = 'http://localhost:' + srv.address().port + '/hovi/';
@@ -113,12 +113,34 @@ try {
   same(await p.st((S) => [S.meta.statuses.map((x) => x.id), S.meta.chat_status, S.meta.templates.map((x) => x.id)]),
     [['s-wait', 's-done'], {}, ['t-hello', 't-thanks']], 'a status and a template deleted in the page are gone');
 
-  // «Для каких аккаунтов»: an account can be left out, the last one cannot
+  // «Автоответы» is a page of its own: tabs, both kinds, the accounts
   await p.click('[data-act="feats"]');
   await p.click('#fmenu >> text=Автоответы');
-  await p.click('[data-off="ai"] [data-id="a1"]');
-  await p.click('[data-off="ai"] [data-id="a2"]');
-  same(await p.st((S) => [S.ai.off, S.night.off]), [['a1'], []], 'the AI is off for one account, never for all');
+  await p.click('#akind [data-v="ai"]');
+  await p.click('#aacc [data-id="a1"] .sw');
+  same(await p.st((S) => [S.ai.off, S.night.off]), [['a1'], []], 'the AI is off for one account, the ready answer is not touched');
+  await p.click('#aacc [data-id="a2"] .sw');
+  same(await p.textContent('#asum'), 'Включены, но не выбран ни один аккаунт', 'the page says when no account is left');
+  await p.click('#aon'); await p.click('#aon');
+  same(await p.st((S) => [S.ai.enabled, S.ai.off]), [true, []], 'switched on again with no accounts: all of them');
+  await p.click('#aacc [data-id="a1"] .sw');
+  await p.click('#akind [data-v="night"]');
+  await p.click('#nacc [data-id="a2"] .sw');
+  same(await p.st((S) => [S.night.enabled, S.night.off]), [true, ['a1']], 'an account switched on while the answer is off: only that one');
+  await p.click('#nwhen [data-v="always"]');
+  same([await p.st((S) => [S.night.from, S.night.to]), await p.textContent('#nsum')], [['00:00', '00:00'], 'Круглосуточно, когда вас нет 10 мин'], 'round the clock');
+  await p.click('#nwhen [data-v="hours"]');
+  same(await p.st((S) => [S.night.from, S.night.to]), ['19:00', '09:00'], 'and back to the same hours');
+  await p.click('[data-pt="chats"]');
+  await p.click('#cans [data-do="stop"]');
+  const stopped = await p.locator('#cquiet .jr').count();
+  await p.click('#cquiet [data-do="resume"]');
+  same([stopped, await p.st((S) => S.ai.handoff)], [1, {}], 'the bot is stopped in a chat and given it back');
+  await p.click('[data-pt="log"]');
+  same(await p.locator('#mlog .jr').count() > 0, true, 'the journal keeps the answers');
+  await p.click('#mclear'); await p.click('#mclear');
+  same(await p.st((S) => S.journal.length), 0, 'and is cleared at the second tap');
+  await p.st((S) => { S.night.enabled = false; S.night.off = []; });
   await p.click('#sheet [data-act="close"]');
   await p.waitForTimeout(400);
   await p.say('a1', { ...msg, nid: 9, body: 'Вы тут?' });
@@ -147,7 +169,7 @@ try {
   await p.click('#sheet [data-act="close"]');
   await p.waitForTimeout(400);
   await p.click('[data-act="feats"]');
-  same(await p.$$eval('#fmenu b', (x) => x.map((e) => e.textContent)), ['Входящие', 'Автоответы'], 'a hidden item is not in «Функции»');
+  same(await p.$$eval('#fmenu b', (x) => x.map((e) => e.textContent)), ['Входящие', 'Автоответы', 'Автоповтор'], 'a hidden item is not in «Функции»');
   await p.mouse.click(200, 200);
   await p.waitForTimeout(300);
 
@@ -183,12 +205,12 @@ try {
   await p.st((S) => { S.meta.chat_status = S.keep[0]; S.chatLabels = S.keep[1]; delete S.keep; });
 
   // deleting an account takes its answers' books with it
-  await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; });
+  await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; S.ai.off = ['a1']; S.journal = [{ at: 1, what: 'ai', account: 'a1', chat: 'X', text: 't' }]; });
   await p.evaluate(() => window.__hoviShell.menu('a1'));
   await p.click('#sheet >> text=Удалить аккаунт');
   await p.click('.hv-dlg [data-v="1"]');
   await p.waitForTimeout(400);
-  same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.ai.log.length, S.ai.off]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0, []], 'nothing of a deleted account stays');
+  same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.journal.length, S.ai.off]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0, []], 'nothing of a deleted account stays');
   await p.context().close();
 
   // repeats: one account at its limit does not hold back the other; a refused one waits again
@@ -201,6 +223,10 @@ try {
   await tick(); // «Отказ» refuses
   await tick(); // Y goes
   same(await p.sent('a2'), [['Y', 'привет']], 'repeat: the other account goes on');
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  await p.click('#dock [data-act="feats"]'); await p.click('#fmenu >> text=Автоповтор');
+  same([await p.textContent('[data-pt="wait"]'), await p.st((S) => S.journal.map((e) => [e.what, e.chat]))], ['Ждут · 2', [['repeat', 'Y'], ['repeat_error', 'Отказ']]], '«Автоповтор» is a page of its own with a journal');
+  await p.click('#sheet [data-act="close"]'); await p.waitForTimeout(400);
   same(await p.st((S) => [Object.keys(S.rp.waiting), S.rp.waiting['a2|Отказ'].hold > Date.now(), S.rp.done]), [['a1|X', 'a2|Отказ'], true, ['a2|Y']], 'repeat: a refused one waits, only the sent one is done');
   await p.context().close();
 
