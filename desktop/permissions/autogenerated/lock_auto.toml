@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lock-auto"
+description = "Enables the lock_auto command without any pre-configured scope."
+commands.allow = ["lock_auto"]
+
+[[permission]]
+identifier = "deny-lock-auto"
+description = "Denies the lock_auto command without any pre-configured scope."
+commands.deny = ["lock_auto"]

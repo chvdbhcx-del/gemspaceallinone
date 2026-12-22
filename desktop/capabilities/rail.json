@@ -52,6 +52,10 @@
     "allow-ai-set",
     "allow-ai-models",
     "allow-repeat-get",
-    "allow-repeat-set"
+    "allow-repeat-set",
+    "allow-lock-now",
+    "allow-lock-set",
+    "allow-lock-off",
+    "allow-lock-auto"
   ]
 }

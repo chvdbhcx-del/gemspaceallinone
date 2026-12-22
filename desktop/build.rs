@@ -59,6 +59,11 @@ fn main() {
         "ai_models",
         "repeat_get",
         "repeat_set",
+        "lock_open",
+        "lock_now",
+        "lock_set",
+        "lock_off",
+        "lock_auto",
     ])))
     .expect("failed to run tauri-build");
 }
