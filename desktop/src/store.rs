@@ -98,6 +98,8 @@ pub struct Settings {
     /// show the message text in notifications
     pub notify_preview: bool,
     pub close_to_tray: bool,
+    /// «Запускать вместе с Windows» (lib.rs set_autostart)
+    pub autostart: bool,
     /// interface size in percent, for the rail and the Gem Space pages (80..=150)
     pub ui_scale: u32,
     /// broadcasts (рассылка): messages one account may send in a day
@@ -283,6 +285,7 @@ impl Default for Settings {
             quiet_to: "08:00".into(),
             notify_preview: true,
             close_to_tray: true,
+            autostart: false,
             ui_scale: 100,
             bc_limit: 50,
             bc_pause_min: 25,
@@ -821,7 +824,8 @@ impl Store {
         }
         if b.platform == "windows" {
             if let Ok(s) = serde_json::from_value::<Settings>(b.settings) {
-                self.settings = s;
+                // the start with Windows is this computer's own (the registry), not the file's
+                self.settings = Settings { autostart: self.settings.autostart, ..s };
                 self.settings.clamp();
             }
         } else if let Some(mut sort) = b.settings.get("chat_sort").and_then(|v| serde_json::from_value::<ChatSort>(v.clone()).ok()) {
