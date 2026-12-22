@@ -210,7 +210,8 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 4px; border
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 16px; border: 1px solid var(--line); background: var(--card);
   font-size: 13px; font-weight: 700; color: var(--muted); transition: background var(--fast) var(--hv-ease-standard), color var(--fast) var(--hv-ease-standard), border-color var(--fast) var(--hv-ease-standard); }
-.chip i { width: 8px; height: 8px; border-radius: 50%; }
+/* the dots before a name stand level with the middle of its capital letters, a little above the middle of the line */
+.chip i { width: 8px; height: 8px; border-radius: 50%; transform: translateY(-.6px); }
 .chip b { font-weight: 800; color: var(--fg); font-variant-numeric: tabular-nums; }
 .chip:hover { color: var(--fg); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
@@ -452,9 +453,8 @@ div.set-row { cursor: default; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .tool.upd::after, .w-logo img { animation: none !important; }
 }
-#panel .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; padding-inline-end: 8px; }
+#panel .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-inline-end: 8px; }
 #panel .chips.more-r { mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
-#panel .chip { scroll-snap-align: start; }
 #panel .feed-bar { align-items: center; }
 /* «Очистить» in the feed: a quiet text button, not a second kind of pill next to the chips */
 .link-btn { flex: none; max-width: 40%; border: 0; background: none; padding: 4px 2px; color: var(--muted); font: 700 13px var(--font);
@@ -515,7 +515,7 @@ div.set-row { cursor: default; }
 .bc-row + .bc-row { border-top: 1px solid var(--line); }
 .bc-row:hover { background: var(--hover); }
 .bc-row input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0; }
-.bc-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.bc-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; transform: translateY(-.75px); }
 .bc-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .bc-acc { flex: 0 2 auto; min-width: 48px; max-width: 35%; overflow: hidden; text-overflow: ellipsis; margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; padding-left: 8px; }
 .bc-empty { padding: 14px; text-align: center; }
@@ -559,7 +559,7 @@ div.set-row { cursor: default; }
 /* notes, statuses, reminders and templates (crm.js) */
 .st { --c: var(--accent); display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: var(--fs-xs); font-weight: 800; line-height: 16px; padding: 0 7px 0 6px;
   border-radius: 999px; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--c) 60%, #fff); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); }
-.st i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; }
+.st i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; transform: translateY(-.2px); }
 /* light page: darker text (4.5:1 on a selected row too) and a faint fill so the pill keeps its shape */
 @media (prefers-color-scheme: light) { .st { color: color-mix(in srgb, var(--c) 50%, #000); border-color: color-mix(in srgb, var(--c) 70%, transparent);
   background: color-mix(in srgb, var(--c) 10%, transparent); } }
