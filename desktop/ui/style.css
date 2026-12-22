@@ -130,14 +130,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   transition: color var(--fast) var(--hv-ease-standard), border-color var(--fast) var(--hv-ease-standard), transform var(--fast) var(--ease), background var(--fast) var(--hv-ease-standard); }
 .tool:hover { color: var(--fg); border-color: var(--muted); background: var(--hover); }
 .tool:active { transform: scale(.97); }
-#add svg, #gear svg { width: 22px; height: 22px; fill: currentColor; }
+#add svg, #gear svg, #lock svg { width: 22px; height: 22px; fill: currentColor; }
 /* Hivo family: every rail button is signed, as in Hivogram, Hivo WA and Hivo Max */
 .tool { position: relative; }
-body:not([data-view="list"]) #add::after, body:not([data-view="list"]) #gear::after { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%);
+body:not([data-view="list"]) :is(#add, #gear, #lock)::after { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%);
   font: 600 12px/1.2 var(--font); letter-spacing: -.01em; color: var(--muted); white-space: nowrap; pointer-events: none; }
 body:not([data-view="list"]) #add::after { content: "Добавить"; }
 body:not([data-view="list"]) #gear::after { content: "Настройки"; }
-#gear { border-style: solid; margin-bottom: 18px; }
+body:not([data-view="list"]) #lock::after { content: "Замок"; }
+#gear, #lock { border-style: solid; margin-bottom: 18px; }
 /* a newer version is out: a filled accent button over the gear */
 .tool.upd { border: 0; background: var(--accent); color: #fff; margin-bottom: 8px; position: relative; animation: pop 300ms var(--ease) both; }
 .tool.upd:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
@@ -149,6 +150,7 @@ body:not([data-view="list"]) #gear::after { content: "Настройки"; }
 .notes { white-space: pre-line; font-size: 13px; color: var(--muted); max-height: 220px; overflow-y: auto; }
 .acc-form .progress { margin: 4px 0 0; }
 .btn:disabled { opacity: .6; cursor: default; }
+#lock svg { width: 20px; height: 20px; }
 #gear svg { width: 20px; height: 20px; fill: currentColor; transition: transform 300ms var(--ease); }
 #gear:hover svg { transform: rotate(60deg); }
 .spacer { flex: 1; }
@@ -759,9 +761,10 @@ body[data-view="list"] .tool { width: auto; height: 40px; margin: 2px 0; border-
 body[data-view="list"] .tool::before { content: none; }
 body[data-view="list"] #add::after { content: "Добавить аккаунт"; }
 body[data-view="list"] #gear::after { content: "Настройки"; }
+body[data-view="list"] #lock::after { content: "Заблокировать"; }
 body[data-view="list"] #upd::after { content: "Обновить"; }
 body[data-view="list"] .tool.upd::after { position: static; inset: auto; border: 0; animation: none; }
-body[data-view="list"] #gear { margin-bottom: 0; }
+body[data-view="list"] :is(#gear, #lock) { margin-bottom: 0; }
 
 /* the grid view's rail is resized by its right edge */
 #grip { display: none; }
@@ -828,7 +831,9 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   body[data-view="list"] .tool::after { content: none !important; }
   body[data-view="list"] #add { left: 8px; }
   body[data-view="list"] #gear { right: 8px; }
+  body[data-view="list"] #lock { right: 56px; }
   body[data-view="list"] #upd { right: 56px; }
+  body[data-view="list"] #upd:has(~ #lock:not([hidden])) { right: 104px; }
 }
 @media (max-height: 560px) {
   /* the smallest window: the sections and the tools are closer together, so several accounts fit */
@@ -838,6 +843,8 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   body[data-view="classic"] .feed-tile .due-mark { top: 14px; }
   body[data-view="classic"] #add { width: 28px; height: 28px; margin: 2px 18px 20px; }
   body[data-view="classic"] #add svg { width: 18px; height: 18px; }
+  body[data-view="classic"] #lock { height: 28px; width: 28px; margin: 2px 18px 20px; }
+  body[data-view="classic"] #lock svg { width: 16px; height: 16px; }
   body[data-view="classic"] #gear { height: 46px; margin-bottom: 4px; padding-top: 2px; gap: 0; }
   body[data-view="classic"] #gear svg { width: 24px; height: 24px; }
   body[data-view="classic"] #gear::after { margin-top: 1px; }
@@ -1045,3 +1052,36 @@ body:not([data-view="grid"]):not([data-view="list"]) #gear.active, body:not([dat
 .set-note { margin: 0; padding: 12px 0 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .rail-row .rail-open { margin-right: 6px; color: var(--accent); }
 .rail-row .rail-open[hidden] { display: none; }
+
+/* ---------- «Блокировка»: the password field (passfield.js), its dialogs over the settings (lockset.js) and the
+   page over the whole locked window (lock.html), as in Hivo WA and Hivo Max ---------- */
+.hv-pass { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--muted); text-align: left; }
+.hv-pass-box { position: relative; display: flex; }
+.hv-pass-box.shake { animation: shake 300ms var(--hv-ease-standard); }
+.hv-pass input { width: 100%; height: 44px; padding: 0 46px 0 14px; border-radius: 12px; border: 1px solid var(--switch-off); background: var(--bg); color: var(--fg);
+  font: 600 15px var(--font); transition: border-color var(--fast) var(--hv-ease-standard), box-shadow var(--fast) var(--hv-ease-standard); }
+.hv-pass input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.hv-pass input[aria-invalid="true"] { border-color: var(--danger-text); }
+.hv-pass input::-ms-reveal { display: none; } /* Edge draws an eye of its own */
+.hv-pass button { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.hv-pass button:hover { color: var(--fg); background: var(--hover); }
+.hv-pass svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.hv-pass-note { min-height: 20px; margin: 0; font-size: var(--fs-sm); line-height: 20px; color: var(--muted); }
+.hv-pass-note.bad { color: var(--danger-text); font-weight: 600; }
+.lk-dialog { width: min(416px, calc(100% - 32px)); margin: auto; border: 0; user-select: none; }
+.lk-dialog[open] { display: block; animation: hv-m-modal-in 200ms var(--hv-ease-standard); }
+.lk-dialog::backdrop { background: rgba(0, 0, 0, .55); animation: fade 200ms var(--hv-ease-standard); }
+.lk-dialog.leaving { animation: hv-m-modal-out 150ms var(--hv-ease-exit) forwards; }
+.lk-dialog.leaving::backdrop { animation: fade-out 150ms var(--hv-ease-exit) forwards; }
+.lk-dialog form { display: flex; flex-direction: column; gap: 8px; }
+.ls-f { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+body.lock { display: grid; place-items: center; min-height: 100%; padding: 16px; overflow: auto; background: var(--bg); }
+.lk { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: min(352px, 100%); padding: 32px 28px 28px; text-align: center;
+  border-radius: var(--hv-radius-xl); background: var(--card); box-shadow: var(--hv-elev-2); animation: hv-m-pop-in 300ms var(--hv-ease-slide); }
+.lk img { width: 64px; height: 64px; margin: 0 auto 8px; }
+.lk h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; }
+.lk > p:not(.hv-pass-note) { margin: 0 0 12px; font-size: var(--fs-m); color: var(--muted); }
+.lk .btn { min-height: 44px; }
+.lk.leaving { animation: fade-out 160ms var(--hv-ease-exit) both; }
+@media (max-height: 480px) { .lk { padding: 20px 28px; } .lk img { width: 44px; height: 44px; margin-bottom: 4px; } }
+@media (prefers-reduced-motion: reduce) { .lk, .lk.leaving, .hv-pass-box.shake, .lk-dialog, .lk-dialog::backdrop { animation: none !important; } }

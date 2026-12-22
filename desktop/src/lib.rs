@@ -4,6 +4,7 @@
 
 mod crm;
 mod feed;
+mod lock;
 mod night;
 mod ai;
 mod aireply;
@@ -376,6 +377,8 @@ pub(crate) struct AppState {
     pub(crate) live: Mutex<Live>,
     /// see lifecycle()
     lifecycle: Mutex<()>,
+    /// «Блокировка» (lock.rs)
+    lock: lock::Engine,
 }
 
 #[derive(Serialize, Clone)]
@@ -417,6 +420,8 @@ struct StateView {
     pool: pool::View,
     /// what stopped «Ответы ИИ», "" while they work or are off
     ai_problem: String,
+    /// «Блокировка»: a password is set, and after how many minutes the app locks itself
+    lock: lock::View,
     update: Option<update::UpdateView>,
     version: String,
     /// every chat picture by key: only in get_state's answer (a rail that just loaded has none)
@@ -473,6 +478,7 @@ fn snapshot(app: &AppHandle) -> StateView {
         sent_today: if store.sent_day == chrono_day() { store.sent.clone() } else { BTreeMap::new() },
         pool: store.pool.view(),
         ai_problem: if store.ai.enabled { live.ai_problem.clone() } else { String::new() },
+        lock: lock::view(app),
         update: live.update.clone(),
         version: app.package_info().version.to_string(),
         avatars: None,
@@ -529,7 +535,8 @@ fn save(app: &AppHandle) {
     }
 }
 
-/// Places the rail and the account webviews; only the active account is visible.
+/// Places the rail and the account webviews; only the active account is visible, and nothing but the lock page
+/// while Hivo Space is locked.
 fn layout(app: &AppHandle) {
     let Some(window) = main_window(app) else { return };
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
@@ -537,6 +544,7 @@ fn layout(app: &AppHandle) {
     let st = app.state::<AppState>();
     let active = st.store.lock().unwrap().active.clone();
     let (overlay, search) = { let l = st.live.lock().unwrap(); (l.overlay, l.search) };
+    let locked = lock::is_locked(app);
     let rail_w = rail_width(app);
     let content_w = (size.width - rail_w).max(1.0);
     for wv in window.webviews() {
@@ -545,11 +553,15 @@ fn layout(app: &AppHandle) {
             let w = if overlay || search { size.width } else { rail_w };
             let _ = wv.set_position(LogicalPosition::new(0.0, 0.0));
             let _ = wv.set_size(LogicalSize::new(w, size.height));
+            let _ = if locked { wv.hide() } else { wv.show() };
+        } else if label == lock::LABEL {
+            let _ = wv.set_position(LogicalPosition::new(0.0, 0.0));
+            let _ = wv.set_size(size);
         } else if let Some(id) = id_of(&label) {
             let _ = wv.set_position(LogicalPosition::new(rail_w, 0.0));
             let _ = wv.set_size(LogicalSize::new(content_w, size.height));
             let is_active = active.as_deref() == Some(id);
-            let visible = !overlay && !search && is_active;
+            let visible = !locked && !overlay && !search && is_active;
             if visible {
                 let _ = wv.show();
             } else {
@@ -558,7 +570,7 @@ fn layout(app: &AppHandle) {
             // a hidden account keeps running (messages, notifications) but gives back what memory it can.
             // Behind the search window or a sheet of the rail the open account keeps its memory: trimming it
             // and paging it back in when the window closes is what froze the app for a moment.
-            let normal = visible || ((search || overlay) && is_active);
+            let normal = visible || ((search || overlay || locked) && is_active);
             let changed = {
                 let mut live = st.live.lock().unwrap();
                 if normal { live.low_mem.remove(id) } else { live.low_mem.insert(id.to_string()) }
@@ -1106,7 +1118,8 @@ fn patrol(app: &AppHandle) {
             st.live.lock().unwrap().attention.insert(id.clone());
             if settings.notifies_at(local_minute()) {
                 let n = after - before;
-                let _ = app.notification().builder().title(name).body(format!("Новых чатов с сообщениями: {n}")).show();
+                let title = if lock::is_locked(app) { "Hivo Space".into() } else { name };
+                let _ = app.notification().builder().title(title).body(format!("Новых чатов с сообщениями: {n}")).show();
             }
         }
         publish(app);
@@ -1570,7 +1583,7 @@ fn switch_to(app: &AppHandle, id: &str) -> Result<(), String> {
         return Ok(());
     }
     layout(app);
-    if let Some(wv) = app.get_webview(&label_of(id)) {
+    if let Some(wv) = app.get_webview(&label_of(id)).filter(|_| !lock::is_locked(app)) {
         let _ = wv.set_focus();
         if animate {
             let _ = wv.eval("window.__hvEnter && window.__hvEnter()");
@@ -1606,12 +1619,25 @@ fn by_index(app: &AppHandle, idx: usize) {
     }
 }
 
+/// The user looks at the open account: its mark of new messages goes (not while the lock page covers it).
+pub(crate) fn seen(app: &AppHandle) {
+    if lock::is_locked(app) {
+        return;
+    }
+    let st = app.state::<AppState>();
+    let active = st.store.lock().unwrap().active.clone();
+    if active.is_some_and(|id| st.live.lock().unwrap().attention.remove(&id)) {
+        publish(app);
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
     }
+    lock::refocus(app);
 }
 
 // ---------- commands of the rail (local UI) ----------
@@ -2709,7 +2735,10 @@ fn remind_due(app: &AppHandle) {
     if shown.is_empty() {
         return;
     }
+    let locked = lock::is_locked(app);
     for (title, body) in shown {
+        // locked: neither the account, nor the chat, nor the note
+        let (title, body) = if locked { ("Напоминание".into(), "Откройте Hivo Space".into()) } else { (title, body) };
         let _ = app.notification().builder().title(title).body(body).show();
     }
     if let Some(w) = main_window(app) {
@@ -2852,6 +2881,9 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
 async fn set_overlay(app: AppHandle, open: bool) {
     app.state::<AppState>().live.lock().unwrap().overlay = open;
     layout(&app);
+    if lock::is_locked(&app) {
+        return;
+    }
     // the rail's sheets and its account search take the keyboard (Ctrl+K from a page left the focus there)
     if open {
         if let Some(rail) = app.get_webview(RAIL) {
@@ -2908,6 +2940,9 @@ async fn set_search(app: AppHandle, open: bool) {
     if let Some(rail) = &rail {
         let w = if open || overlay { size.width } else { rail_width(&app) };
         let _ = rail.set_size(LogicalSize::new(w, size.height));
+    }
+    if lock::is_locked(&app) {
+        return;
     }
     if let Some(wv) = &account {
         if open || overlay {
@@ -3057,11 +3092,12 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
         ai_reply(&app, &id, &title, &body, kind.as_deref().unwrap_or(""));
     }
     let focused = main_window(&app).and_then(|w| w.is_focused().ok()).unwrap_or(false);
-    if active.as_deref() != Some(id.as_str()) {
+    if active.as_deref() != Some(id.as_str()) || lock::is_locked(&app) {
         app.state::<AppState>().live.lock().unwrap().attention.insert(id.clone());
     }
     publish(&app);
-    if focused && active.as_deref() == Some(id.as_str()) {
+    let locked = lock::is_locked(&app);
+    if focused && !locked && active.as_deref() == Some(id.as_str()) {
         return; // the user is looking at this account
     }
     if !settings.notifies_at(local_minute()) {
@@ -3070,6 +3106,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     let title = title.chars().take(120).collect::<String>();
     let body = if settings.notify_preview { body.chars().take(300).collect::<String>() } else { "Новое сообщение".into() };
     let heading = if title.is_empty() { account.name.clone() } else { format!("{} · {}", account.name, title) };
+    let (heading, body) = if locked { ("Hivo Space".into(), "Новое сообщение".into()) } else { (heading, body) };
     let _ = app.notification().builder().title(heading).body(body).show();
     if !focused {
         if let Some(w) = main_window(&app) {
@@ -3093,7 +3130,7 @@ fn present_now(app: &AppHandle) -> bool {
 
 /// Notes the moment someone works in Hivo Space (every 5 s, with the patrol).
 fn mark_present(app: &AppHandle) {
-    let here = present_now(app);
+    let here = present_now(app) && !lock::is_locked(app);
     let st = app.state::<AppState>();
     let mut live = st.live.lock().unwrap();
     if here || live.present.is_none() {
@@ -3797,6 +3834,11 @@ pub fn run() {
             template_insert,
             chat_leave,
             chats_read,
+            lock::lock_open,
+            lock::lock_now,
+            lock::lock_set,
+            lock::lock_off,
+            lock::lock_auto,
             restart_app
         ])
         .setup(|app| {
@@ -3806,11 +3848,12 @@ pub fn run() {
             }
             let store = Store::load(&handle);
             let load_failed = store.load_failed;
-            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()) });
+            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()), lock: lock::Engine::default() });
             if load_failed {
                 diag(&handle, "app", "the state file could not be read: nothing is saved until the next start");
             }
             store::purge_deleted(&handle);
+            lock::load(&handle); // with a password Hivo Space starts locked
             // what an account's proxy could not open goes to the sign-in report (a page that stays black)
             let app_relay = handle.clone();
             relay::set_reporter(move |id, host, why| {
@@ -3867,6 +3910,7 @@ pub fn run() {
                 safe::round("patrol", || patrol(&app_patrol));
                 safe::round("watchdog", || watchdog(&app_patrol));
                 safe::round("presence", || mark_present(&app_patrol));
+                safe::round("lock", || lock::tick(&app_patrol));
             });
 
             let window = WindowBuilder::new(app, MAIN)
@@ -3886,6 +3930,10 @@ pub fn run() {
             let z = ui_scale(&handle);
             if (z - 1.0).abs() > f64::EPSILON {
                 let _ = rail.set_zoom(z);
+            }
+            if lock::is_locked(&handle) {
+                let _ = rail.hide();
+                lock::cover(&handle);
             }
 
             let show = MenuItem::with_id(app, "show", "Открыть Hivo Space", true, None::<&str>)?;
@@ -3922,15 +3970,7 @@ pub fn run() {
                             app.exit(0);
                         }
                     }
-                    WindowEvent::Focused(true) => {
-                        let st = app.state::<AppState>();
-                        let active = st.store.lock().unwrap().active.clone();
-                        if let Some(id) = active {
-                            if st.live.lock().unwrap().attention.remove(&id) {
-                                publish(&app);
-                            }
-                        }
-                    }
+                    WindowEvent::Focused(true) => seen(&app),
                     _ => {}
                 }
             });
@@ -4115,8 +4155,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
         let lib = read(&root.join("src/lib.rs"));
+        let lock = read(&root.join("src/lock.rs"));
         let mut commands = BTreeSet::new();
-        let mut lines = lib.lines().map(str::trim);
+        let mut lines = lib.lines().chain(lock.lines()).map(str::trim);
         while let Some(line) = lines.next() {
             if line == "#[tauri::command]" {
                 let f = lines.next().unwrap_or_default();
@@ -4127,7 +4168,7 @@ mod tests {
         }
         let start = lib.find("generate_handler![").unwrap() + "generate_handler![".len();
         let handler: BTreeSet<String> =
-            lib[start..][..lib[start..].find(']').unwrap()].split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+            lib[start..][..lib[start..].find(']').unwrap()].split(',').map(|c| c.trim().trim_start_matches("lock::").to_string()).filter(|c| !c.is_empty()).collect();
         let build = read(&root.join("build.rs"));
         let start = build.find(".commands(&[").unwrap();
         let built: BTreeSet<String> = build[start..][..build[start..].find("])").unwrap()].split('"').skip(1).step_by(2).map(String::from).collect();
@@ -4139,8 +4180,11 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&read(&root.join("capabilities").join(file))).unwrap();
             v["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()?.strip_prefix("allow-")).map(|c| c.replace('-', "_")).collect()
         };
-        let (rail, accounts) = (allowed("rail.json"), allowed("accounts.json"));
-        assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "rail.json + accounts.json");
+        let (mut rail, accounts, lock) = (allowed("rail.json"), allowed("accounts.json"), allowed("lock.json"));
+        assert_eq!(lock.iter().collect::<Vec<_>>(), ["lock_open"], "the lock page only opens the lock");
+        assert!(!rail.contains("lock_open"), "only the lock page takes the password");
+        rail.extend(lock);
+        assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "rail.json + accounts.json + lock.json");
         assert!(accounts.iter().all(|c| c.starts_with("acc_")), "the Gem Space pages get only acc_* commands: {accounts:?}");
 
         // invoke('name' / invoke("name" in a script

@@ -353,6 +353,7 @@ function renderRail(prev) {
   $('#add').hidden = none;
   renderFeedButton();
   renderUpdateButton();
+  paintLock();
   moveIndicator(); // after renderFeedButton, which marks the feed tile active
 }
 
@@ -1599,6 +1600,7 @@ async function openOverlay(kind, a) {
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
           <div class="seg" id="s-view" role="radiogroup" aria-label="Вид панели аккаунтов">${VIEWS.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === railView() ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
       </div>
+      ${lockCard()}
       <div class="set-label" id="set-rail">Кнопки на полосе</div>
       <div class="af-card set-card">
         <p class="set-note">Что показывать сверху панели аккаунтов. Скрытое открывается здесь, кнопкой «Открыть». Скрыть можно и правым кликом по кнопке.</p>
@@ -1728,7 +1730,7 @@ async function openOverlay(kind, a) {
       <div class="err"></div>
       <div class="set-footer" hidden><button class="btn primary big" id="f-ok">Сохранить</button><button class="btn ghost" id="f-cancel">Отмена</button></div>
     </div>`;
-    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away'), $('#s-rp-after'), $('#s-rp-what'), $('#s-pool-days')].forEach((seg) => {
+    [$('#s-scale'), $('#s-view'), $('#s-pace'), $('#s-night-zone'), $('#s-night-away'), $('#s-ai-away'), $('#s-rp-after'), $('#s-rp-what'), $('#s-pool-days'), $('#s-lock-auto')].forEach((seg) => {
       const movePill = () => segPill(seg);
       const segSync = () => seg.querySelectorAll('button').forEach((x) => { const on = x.classList.contains('on'); x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
       seg.querySelectorAll('button').forEach((btn) => {
@@ -2015,6 +2017,7 @@ async function openOverlay(kind, a) {
       if (!list.trim()) return;
       invoke('pool_add', { files: [], list }).then((r) => { poolAdded(r); pasteText.value = ''; pasteBox.hidden = true; }).catch(alertErr);
     };
+    bindLockCard();
     const poolCfg = () => invoke('pool_config', { everyDays: Number(($('#s-pool-days .on') || {}).dataset?.v ?? 7), sameCountry: $('#s-pool-country').checked }).catch(alertErr);
     $('#s-pool-days').addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(poolCfg, 0); });
     $('#s-pool-country').addEventListener('change', poolCfg);
@@ -2183,6 +2186,7 @@ $('#rail').addEventListener('click', (e) => {
   else if (overlayKind === 'broadcast' && !e.target.closest('#bcast, #gear, #autoreply, #add')) dismissOverlay();
 }, true);
 $('#bcast').onclick = () => openOverlay('broadcast');
+$('#lock').onclick = () => invoke('lock_now').catch(alertErr);
 $('#upd').onclick = () => openOverlay('update');
 // «Все чаты» and «Входящие» are the two tabs of one column: a tile opens it on its tab, or closes it when that tab is open
 function openFeedTab(t) {

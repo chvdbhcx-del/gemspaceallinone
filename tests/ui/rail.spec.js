@@ -476,6 +476,77 @@ async function main() {
     assert.deepStrictEqual(r, { a: { ok: true, more: 'Готово', text: 'Шаблон сохранён' }, free: true, c: { ok: false, more: 'Ошибка', text: 'Ответы ИИ не работают: ключ не подходит' }, again: false });
   });
 
+  await step('«Блокировка»: the password is set, changed and removed in the settings, the padlock locks', async () => {
+    assert.ok(await p.locator('#lock').isHidden(), 'no padlock without a password');
+    await p.click('#gear');
+    await p.waitForSelector('#s-lock');
+    await p.click('#s-lock-set');
+    const field = (n) => p.locator('.lk-dialog input').nth(n);
+    await field(0).fill('123');
+    await field(1).fill('123');
+    await p.click('.lk-dialog .ls-ok');
+    assert.strictEqual(await p.locator('.lk-dialog .hv-pass-note').textContent(), 'Не короче 4 символов');
+    await field(0).fill('1234');
+    await p.click('.lk-dialog .ls-ok');
+    assert.strictEqual(await p.locator('.lk-dialog .hv-pass-note').textContent(), 'Пароли не совпадают');
+    await field(1).fill('1234');
+    await field(1).press('Enter');
+    await p.waitForSelector('.lk-dialog', { state: 'detached' });
+    assert.deepStrictEqual(await calls('lock_set'), [{ password: '1234', current: '' }]);
+    assert.ok(await p.locator('#lock').isVisible() && await p.locator('#s-lock-on').isVisible(), 'the padlock and the rest of the card');
+    await p.click('#s-lock-auto button[data-v="5"]');
+    assert.deepStrictEqual(await calls('lock_auto'), [{ minutes: 5 }]);
+    assert.ok(await p.evaluate(() => document.querySelector('#s-lock-auto .seg-pill').offsetWidth > 20), 'the pill is under the choice');
+    // a wrong password: the dialog stays and says why; Esc closes only the dialog
+    await p.evaluate(() => { window.__answer = (c) => (c === 'lock_off' ? Promise.reject('wait:30') : null); });
+    await p.click('#s-lock-off');
+    await field(0).fill('nope');
+    await p.click('.lk-dialog .ls-ok');
+    await p.waitForFunction(() => /подождите 30 с/.test(document.querySelector('.lk-dialog .hv-pass-note').textContent));
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.lk-dialog', { state: 'detached' });
+    assert.ok(await p.locator('#s-lock').isVisible(), 'the settings stay open');
+    await p.evaluate(() => { window.__answer = null; });
+    await p.click('#lock');
+    await p.waitForSelector('#overlay', { state: 'hidden' }); // a click on the rail closes the settings
+    assert.strictEqual((await calls('lock_now')).length, 1);
+    await p.click('#gear');
+    await p.waitForSelector('#s-lock');
+    await p.click('#s-lock-off');
+    await field(0).fill('1234');
+    await p.click('.lk-dialog .ls-ok');
+    await p.waitForSelector('.lk-dialog', { state: 'detached' });
+    assert.ok(await p.locator('#lock').isHidden() && await p.locator('#s-lock-set').isVisible(), 'off again');
+    if (await p.locator('#overlay').isVisible()) await p.click('#ov-close');
+    await p.waitForSelector('#overlay', { state: 'hidden' });
+  });
+
+  await step('the lock page: a wrong password, the wait, the right one', async () => {
+    const l = await ctx.newPage();
+    l.on('pageerror', (e) => errors.push('lock pageerror: ' + e.message));
+    await l.goto(RAIL.replace('index.html', 'lock.html'));
+    const say = () => l.locator('#lkNote').textContent();
+    let answer = 'Неверный пароль';
+    await l.exposeFunction('nextAnswer', () => answer);
+    await l.evaluate(() => { window.__answer = async (c) => { const a = await window.nextAnswer(); if (a) throw a; return null; }; });
+    assert.ok(await l.evaluate(() => document.activeElement.type === 'password'), 'the field has the focus');
+    await l.keyboard.type('1111');
+    await l.keyboard.press('Enter');
+    await l.waitForFunction(() => document.querySelector('#lkNote').classList.contains('bad'));
+    assert.strictEqual(await say(), 'Неверный пароль');
+    answer = 'wait:2';
+    await l.keyboard.type('2222');
+    await l.keyboard.press('Enter');
+    await l.waitForFunction(() => /подождите/.test(document.querySelector('#lkNote').textContent) && document.querySelector('#lkGo').disabled);
+    await l.waitForFunction(() => !document.querySelector('#lkGo').disabled);
+    answer = null;
+    await l.keyboard.type('3333');
+    await l.keyboard.press('Enter');
+    await l.waitForSelector('.lk.leaving', { state: 'attached' });
+    assert.deepStrictEqual(await l.evaluate(() => window.__calls.filter((c) => c[0] === 'lock_open').map((c) => c[1].password)), ['1111', '2222', '3333']);
+    await l.close();
+  });
+
   const all = await p.evaluate(() => window.__calls.map((x) => x[0]));
   const denied = [...new Set(all)].filter((c) => !ALLOWED.has(perm(c)));
   await browser.close();

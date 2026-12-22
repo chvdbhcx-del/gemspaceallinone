@@ -31,7 +31,9 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
   var css = function (s) { return String(s || '').replace(/['"()\\]/g, ''); };
+  var LOCK = window.__hvLock;
   var I = {
+    lock: 'M12 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm6-9h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9zm9 14H6V10h12z',
     chats: 'M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z',
     grid: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
     gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
@@ -506,9 +508,10 @@
         var took = nightReply(id, String(o.title || ''), o.kind);
         rpAnswered(id, String(o.title || ''));
         if (!took) aiOnMessage(id, String(o.title || ''), String(o.body || ''), o.kind);
-        if (id !== S.active) ac.attention = true;
+        var closed = LOCK.locked(); // «Блокировка»: the user sees no account now, and no banner either
+        if (id !== S.active || closed) ac.attention = true;
         save(); renderStrip(); renderList();
-        if (id === S.active && !document.hidden) return;
+        if (closed || (id === S.active && !document.hidden)) return;
         if (quietNow()) return;
         banner(ac, o, function () { show(id); var w = win(id); if (!(w && w.__gemspaceOpen && w.__gemspaceOpen(o.nid))) openChat(id, o.title); });
       }
@@ -560,6 +563,7 @@
       ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'в выбранные чаты', 0, function () { broadcastSheet(); }, 'bc'],
       ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }, 'auto'],
     ].filter(function (it) { return S.feats[it[5]]; });
+    if (LOCK.on()) items.push(['lock', 'Заблокировать', 'вход по паролю', 0, function () { LOCK.lock(); }, 'lock']);
     var m = document.createElement('div');
     m.id = 'fmenu'; m.className = 'fmenu'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map(function (it, i) {
@@ -584,7 +588,7 @@
     if (fmenu && !e.target.closest('#fmenu') && !e.target.closest('#dock [data-act="feats"]')) closeFmenu();
   }, true);
   function renderStrip() {
-    document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '');
+    document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (LOCK.locked() ? ' locked' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '');
     var t = total();
     // Hivo family order: Входящие, Все чаты, Рассылка, Автоответы, the accounts, Добавить, Настройки
     var fn = S.feed.length, h = '';
@@ -1994,6 +1998,8 @@
       tap(); save(); renderList();
     });
   }
+  // «Блокировка» (lock.js, loaded first): once open again, the account on the screen has been seen
+  LOCK.onchange(function () { var a = !document.hidden && acc(S.active); if (a && a.attention) { a.attention = false; save(); } renderStrip(); });
   function settings() {
     var LAY = [['top', 'Полоса сверху'], ['bottom', 'Полоса снизу'], ['list', 'Список']];
     var box = sheet('<div class="sh-head"><h1 class="hv-titled">Настройки</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div>' +
@@ -2024,6 +2030,7 @@
       '<div class="hmrow" id="quieth" style="padding:0 0 12px"' + (S.quiet.on ? '' : ' hidden') + '><span>с</span><input class="inp" type="time" data-q="from" aria-label="Начало тихих часов" value="' + esc(S.quiet.from) + '"><span>до</span><input class="inp" type="time" data-q="to" aria-label="Конец тихих часов" value="' + esc(S.quiet.to) + '"></div>' +
       '<div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
       'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Входящими» и баннером сверху.</small></div></div></div>' +
+      '<div class="slbl">Блокировка</div><div class="mgroup"><button class="mi" data-go="lock">' + ico('lock') + '<span>Вход по паролю</span><small>' + (LOCK.on() ? 'Вкл' : 'Выкл') + '</small></button></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
       '<p class="ver">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p>', { tall: true });
     box.addEventListener('click', function (e) {
@@ -2035,7 +2042,7 @@
         return;
       }
       var g = e.target.closest('[data-go]');
-      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'sort') sortSheet(); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
+      if (g) { tap(); var v = g.dataset.go; if (v === 'tpl') templatesSheet(); if (v === 'sort') sortSheet(); if (v === 'lock') LOCK.sheet({ sheet: sheet, close: closeSheet, done: note }); if (v === 'labels') labelsEditor(); if (v === 'bc') broadcastSheet(); if (v === 'auto') autoSheet(); if (v === 'save') exportBackup(); if (v === 'proxy') proxySheet(null); if (v === 'report') shareReport(); if (v === 'report-clear') { localStorage.removeItem(LOGKEY); closeSheet(); note('Отчёт очищен'); } return; }
       var ft = e.target.closest('[data-feat]');
       if (ft) {
         tap(); var k = ft.dataset.feat, on = !S.feats[k];

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "lock",
+  "description": "The page with the password field over the locked window (local UI): it opens the lock, nothing else.",
+  "webviews": ["lock"],
+  "permissions": ["core:event:default", "allow-lock-open"]
+}

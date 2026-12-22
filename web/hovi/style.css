@@ -466,3 +466,32 @@ input[type="time"]::-webkit-calendar-picker-indicator, input[type="datetime-loca
   .gr { gap: 10px; padding: 8px 12px; }
   .big h1, .sh-head h1 { font-size: 24px; }
 }
+
+/* ---------- «Блокировка» (lock.js) ---------- */
+body.locked>*:not(#lock):not(script){visibility:hidden!important;pointer-events:none!important}
+body.locked #pages iframe.on{visibility:hidden}
+#lock{position:fixed;inset:0;z-index:200;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 14vh) 28px calc(env(safe-area-inset-bottom) + 24px);background:var(--bar);text-align:center}
+#lock>*{box-sizing:border-box;flex:none;width:100%;max-width:340px}
+#lock img{width:76px;height:76px;border-radius:18px}
+#lock h1{margin:16px 0 4px;font-size:21px;font-weight:700;line-height:1.3}
+#lock>p{margin:0;color:var(--muted);font-size:15px}
+#lock .lk-f{margin-top:24px}
+#lock .lk-note{min-height:22px;margin-top:8px}
+#lock .pbtn{margin-top:8px}
+#lock .pbtn:disabled,.lk-form .pbtn:disabled{opacity:.6}
+.lk-f{display:block;text-align:left;font-size:13px;color:var(--muted);margin-top:12px}
+.lk-box{position:relative;display:block;margin-top:4px}
+.lk-box input{box-sizing:border-box;margin:0!important;height:50px;padding:0 52px 0 14px!important;background:var(--card)!important;color:var(--fg);border:1px solid var(--line);border-radius:12px;font-size:17px!important;width:100%}
+.lk-form .lk-box input{background:var(--bar)!important}
+.lk-box input:focus{outline:0;border-color:var(--acc)}
+.lk-box input.bad{border-color:var(--acc-text)}
+.lk-eye{position:absolute;right:3px;top:3px;width:44px;height:44px;border:0;background:none;color:var(--muted);display:flex;align-items:center;justify-content:center}
+.lk-eye svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lk-note{margin:8px 0 0;min-height:20px;font-size:14px;line-height:1.4;color:var(--muted)}
+#lock .lk-note.bad,.lk-note.bad{color:var(--acc-text)}
+.lk-form{padding-bottom:12px}
+.lk-form .pbtn{margin-top:8px}
+.lk-form .gbtn{margin-top:4px}
+#sheet .lk-hint{margin:12px 4px 4px;text-align:left}
+.lk-auto{flex:none;border:0;border-radius:10px;padding:8px 10px;background:var(--sheet);color:var(--fg);font:600 15px "Nunito",system-ui;-webkit-appearance:none;appearance:none;text-align:center}
+.sheet .mgroup .mi[data-lk]{padding-left:16px}
