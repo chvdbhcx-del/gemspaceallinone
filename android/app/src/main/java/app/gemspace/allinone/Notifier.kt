@@ -57,6 +57,7 @@ object Notifier {
 
     /** One notification per account; a new message replaces the previous one of that account. */
     fun message(ctx: Context, account: Account, title: String, body: String) {
+        if (Lock.of(ctx).locked) return locked(ctx, CH_MESSAGES, "Новое сообщение", idFor(account.id), openIntent(ctx, account.id))
         val heading = if (title.isEmpty()) account.name else "${account.name} · $title"
         val n = NotificationCompat.Builder(ctx, CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat)
@@ -87,6 +88,8 @@ object Notifier {
         val i = Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ACCOUNT, account.id).putExtra(EXTRA_CHAT, chat)
+        val open = PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if (Lock.of(ctx).locked) return locked(ctx, CH_REMINDERS, title.substringBefore(':'), code, open)
         val n = NotificationCompat.Builder(ctx, CH_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat)
             .setColor(account.color)
@@ -96,7 +99,7 @@ object Notifier {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(open)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(hidden(ctx, CH_REMINDERS, title))
             .build()
@@ -108,6 +111,22 @@ object Notifier {
 
     fun cancel(ctx: Context, accountId: String) {
         NotificationManagerCompat.from(ctx).cancel(idFor(accountId))
+    }
+
+    /** «Блокировка» is on: neither the account, nor the chat, nor the text, on any screen. */
+    private fun locked(ctx: Context, channel: String, text: String, id: Int, open: PendingIntent) {
+        val n = NotificationCompat.Builder(ctx, channel)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("Hivo Space")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open)
+            .build()
+        try {
+            NotificationManagerCompat.from(ctx).notify(id, n)
+        } catch (e: SecurityException) {
+        }
     }
 
     /** The lock-screen stand-in of a private notification: the app's name and [text] only. */

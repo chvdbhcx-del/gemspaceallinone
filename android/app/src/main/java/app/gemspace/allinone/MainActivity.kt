@@ -144,6 +144,9 @@ class MainActivity : AppCompatActivity() {
     private var shownInbox = 0
     private var shownBcLive = false
     private var resumed = false
+    /** «Блокировка» (Lock.kt) and its screen while it is shown */
+    private val lock by lazy { Lock.of(this) }
+    private var lockScreen: LockScreen? = null
     /** the app crashed again and again just before this start (CrashGuard): only the open account wakes, and the
      *  after-hours text, the AI replies, «Автоповтор» and the patrol wait until the next start */
     private var safeMode = false
@@ -276,7 +279,7 @@ class MainActivity : AppCompatActivity() {
         // "Не усыплять" accounts load too, hidden and one after another, so they get messages from the start
         if (!demo && !safeMode) store.accounts.filter { it.pinned && it.id != start }.forEachIndexed { k, a -> bcHandler.postDelayed({ wakeHidden(a.id) }, 1500L * (k + 1)) }
         // cloud updates: a newer release is offered once (Updater.kt)
-        if (!demo) bcHandler.postDelayed({ if (!isFinishing) Updater.checkQuietly(this) }, 15_000)
+        if (!demo) bcHandler.postDelayed({ if (!isFinishing && !lock.locked) Updater.checkQuietly(this) }, 15_000)
         if (demo) bcHandler.postDelayed({ if (!isFinishing) demoScreen(intent.getStringExtra("screen").orEmpty()) }, 900)
         shownConfig = configKey(resources.configuration)
         updateKeepAlive()
@@ -320,16 +323,70 @@ class MainActivity : AppCompatActivity() {
     /** a newer chat to open from a notification cancels the wait of the one before */
     private var chatOpenGen = 0
 
+    override fun onStart() {
+        super.onStart()
+        lock.screen(true)
+        syncLock()
+    }
+
+    override fun onStop() {
+        lock.screen(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
         watchFrom = android.os.SystemClock.elapsedRealtime()
-        store.active?.let { attention.remove(it); Notifier.cancel(this, it) }
+        if (Build.VERSION.SDK_INT < 33) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        seen()
+    }
+
+    /** The user looks at the open account: its new messages are seen (not while the password screen covers it). */
+    private fun seen() {
+        if (!lock.locked) store.active?.let { attention.remove(it); Notifier.cancel(this, it) }
         render()
+    }
+
+    // ---------- «Блокировка» (Lock.kt) ----------
+
+    /** Shows or takes away the password screen. Under it the page is transparent, not hidden: the accounts go on. */
+    private fun syncLock() {
+        val locked = lock.locked
+        appRoot.alpha = if (locked) 0f else 1f
+        dockPopup?.contentView?.alpha = if (locked) 0f else 1f
+        lockChanged()
+        if (!locked) {
+            lockScreen?.dismiss()
+            lockScreen = null
+        } else if (lockScreen == null) {
+            closeFmenu(now = true)
+            val screen = LockScreen(this, lock::open) {
+                lockScreen = null
+                syncLock()
+                seen()
+            }
+            lockScreen = screen
+            // after the capsule's window (buildUi posts it), so that this one is on top
+            appRoot.post { if (lockScreen === screen && !isDestroyed && !isFinishing) screen.show() }
+        }
+    }
+
+    private fun lockNow() {
+        lock.lockNow()
+        syncLock()
+    }
+
+    /** With a password set, the list of recent apps does not show what was on the screen. */
+    private fun lockChanged() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock.on)
     }
 
     override fun onPause() {
         super.onPause()
+        // before Android 13 only a secure window stays out of the recent apps' pictures; on the screen it is an
+        // ordinary one again, so the user's own screenshots work
+        if (Build.VERSION.SDK_INT < 33 && lock.on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         resumed = false
         pausedAt = System.currentTimeMillis()
     }
@@ -573,9 +630,15 @@ class MainActivity : AppCompatActivity() {
         listSearch.setText(listQuery)
         if (wasOpen) { listPanel.visibility = View.VISIBLE; fillList() }
         render()
+        // the password screen too, in the new colours and over the new capsule
+        lockScreen?.dismiss()
+        lockScreen = null
+        syncLock()
     }
 
     override fun onDestroy() {
+        lockScreen?.dismiss()
+        lockScreen = null
         closeFmenu(now = true)
         try { dockPopup?.dismiss() } catch (_: Exception) {}
         dockPopup = null
@@ -611,6 +674,9 @@ class MainActivity : AppCompatActivity() {
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
             "remove" -> confirmRemove(b)
             "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
+            "lock" -> LockScreen(this, { "Неверный пароль" }, {}).show()
+            "lockset" -> openSettings("lock")
+            "lockpass" -> { openSettings("lock"); passwordDialog("Пароль на Hivo Space", "Сохранить", fresh = true, { _, _ -> null }) {} }
             "quiet" -> { store.settings.quiet = true; openSettings() }
             "sort" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList(); openSettings("sort") }
             "sorted" -> { store.settings.chatSort.enabled = true; feedTab = "all"; openList() }
@@ -1075,6 +1141,7 @@ class MainActivity : AppCompatActivity() {
         "inbox".takeIf { store.settings.showInbox },
         "bcast".takeIf { store.settings.showBcast },
         "auto".takeIf { store.settings.showAuto },
+        "lock".takeIf { lock.on },
     )
 
     private fun autoOn() = store.night.enabled || store.ai.enabled || store.repeat.enabled
@@ -1343,6 +1410,7 @@ class MainActivity : AppCompatActivity() {
                 if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
                 broadcastDialog()
             }
+            "lock" -> item(R.drawable.ic_lock, "Заблокировать", "вход по паролю", 0) { lockNow() }
             else -> item(R.drawable.ic_bot, "Автоответы", if (autoOn()) "включены" else "выключены", 0) { openSettings("auto") }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         d.setContentView(list)
@@ -3655,6 +3723,88 @@ class MainActivity : AppCompatActivity() {
         on.setOnCheckedChangeListener { _, v -> cfg.enabled = v; saved(); setShown(box, v) }
     }
 
+    /** The settings' «Блокировка»: sets, changes and removes the password, and how soon the app locks itself. */
+    private fun lockCard(sheet: Sheet) {
+        val card = sheet.card()
+        fun paint() {
+            card.removeAllViews()
+            val about = "Экран с паролем при запуске, по кнопке в «Функциях» и когда вас долго нет. Аккаунты при этом работают, а уведомления приходят без имён и текста. Данные Gem Space в телефоне блокировка не шифрует"
+            if (!lock.on) {
+                sheet.row(card, R.drawable.ic_lock, "Пароль на Hivo Space", about, sheet.smallButton("Задать") {
+                    passwordDialog("Пароль на Hivo Space", "Сохранить", fresh = true, { new, _ -> lock.set(new, "") }) { paint(); render(); lockChanged() }
+                })
+                return
+            }
+            sheet.row(card, R.drawable.ic_lock, "Пароль на Hivo Space", about, null)
+            sheet.row(card, R.drawable.ic_clock, "Автоблокировка", "Через сколько времени без Hivo Space на экране", null)
+            card.addView(pickField("Автоблокировка", LOCK_AUTO, Lock.AUTO_MINUTES.indexOf(lock.auto)) { lock.auto = Lock.AUTO_MINUTES[it] },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(48); bottomMargin = dp(14) })
+            sheet.row(card, R.drawable.ic_edit, "Сменить пароль", null, sheet.smallButton("Сменить") {
+                passwordDialog("Сменить пароль", "Сохранить", fresh = true, { new, cur -> lock.set(new, cur) }) { toast("Пароль изменён") }
+            })
+            sheet.row(card, R.drawable.ic_close, "Выключить блокировку", null, sheet.smallButton("Выключить") {
+                passwordDialog("Выключить блокировку?", "Выключить", fresh = false, { _, cur -> lock.off(cur) }) { paint(); render(); lockChanged() }
+            })
+            sheet.row(card, R.drawable.ic_shield, "Заблокировать сейчас", null, sheet.smallButton("Закрыть") { lockNow() })
+        }
+        paint()
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    /** Asks for the current password (when one is set) and, with [fresh], for a new one twice. [send] gets (new,
+     *  current) off the main thread (the hash takes a moment) and says what is wrong; the dialog stays open then. */
+    private fun passwordDialog(title: String, ok: String, fresh: Boolean, send: (String, String) -> String?, done: () -> Unit) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
+        fun field(name: String) = styleField(EditText(this).apply {
+            hint = name
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            typeface = fontBold
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+        }).also { box.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { bottomMargin = dp(10) }) }
+        val current = if (lock.on) field("Текущий пароль") else null
+        val new = if (fresh) field(if (current != null) "Новый пароль" else "Пароль") else null
+        val again = if (fresh) field("Повторите пароль") else null
+        val note = TextView(this).apply {
+            textSize = 13f
+            minHeight = dp(20)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        fun say(text: String, bad: Boolean) {
+            note.text = text
+            note.setTextColor(ContextCompat.getColor(this, if (bad) R.color.danger else R.color.muted))
+        }
+        say(if (fresh) "Забытый пароль не восстановить: придётся удалить Hivo Space с телефона и установить заново." else "", false)
+        box.addView(note)
+        val d = HvDialog(this).setTitle(title).setView(box).setPositiveButton(ok, null).setNegativeButton("Отмена", null).show()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        val button = d.getButton(AlertDialog.BUTTON_POSITIVE)
+        button.setOnClickListener {
+            val cur = current?.text?.toString().orEmpty()
+            val pass = new?.text?.toString().orEmpty()
+            when {
+                current != null && cur.isEmpty() -> { say("Введите текущий пароль", true); current.requestFocus() }
+                new != null && pass.codePointCount(0, pass.length) < Lock.MIN_LENGTH -> { say("Не короче ${Lock.MIN_LENGTH} символов", true); new.requestFocus() }
+                again != null && again.text.toString() != pass -> { say("Пароли не совпадают", true); again.requestFocus() }
+                else -> {
+                    button.isEnabled = false
+                    say("Проверяем…", false)
+                    Thread {
+                        val error = send(pass, cur)
+                        runOnUiThread {
+                            if (isDestroyed) return@runOnUiThread
+                            button.isEnabled = true
+                            if (error != null) say(Lock.words(error), true) else { d.dismiss(); done() }
+                        }
+                    }.start()
+                }
+            }
+        }
+        (current ?: new)?.requestFocus()
+    }
+
     private fun openSettings(jump: String? = null) {
         val s = store.settings
         val sheet = Sheet()
@@ -3723,6 +3873,8 @@ class MainActivity : AppCompatActivity() {
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одним списком", s.showInbox) { s.showInbox = it }
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
         barToggle(R.drawable.ic_bot, "Автоответы", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
+        val lockSection = sheet.section("Блокировка")
+        lockCard(sheet)
         // «Спящий режим» right after «Общие»: the family order of settings sections
         sheet.section("Спящий режим")
         val c2 = sheet.card()
@@ -4024,7 +4176,7 @@ class MainActivity : AppCompatActivity() {
             updateKeepAlive()
             render()
         }
-        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; else -> null })
+        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; else -> null })
     }
 
     /** A full-screen sheet in the welcome screen's look: hero on top, cards of rows, big buttons. Children rise one after another. */
@@ -4499,8 +4651,8 @@ class MainActivity : AppCompatActivity() {
         // an answer: no repeat for this chat
         if (store.repeatBook.waiting.containsKey(repeatKey(id, o.optString("title")))) { store.repeatBook.answered(id, o.optString("title")); store.save() }
         if (!nightReply(id, o.optString("title"), o.optString("kind"))) aiReply(id, o.optString("title"), o.optString("kind"), o.optString("body"))
-        val visible = resumed && store.active == id
-        if (store.active != id) attention += id
+        val visible = resumed && !lock.locked && store.active == id
+        if (store.active != id || lock.locked) attention += id
         render()
         refreshList()
         if (visible) return
@@ -4897,6 +5049,8 @@ class MainActivity : AppCompatActivity() {
 private val EASE_STANDARD = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 private val EASE_SLIDE = PathInterpolator(0.25f, 1f, 0.5f, 1f)
 private val EASE_EXIT = PathInterpolator(0.4f, 0f, 1f, 1f)
+/** the names of Lock.AUTO_MINUTES */
+private val LOCK_AUTO = listOf("Никогда", "1 мин", "5 мин", "15 мин", "1 ч", "4 ч")
 private val EASE_SPATIAL = PathInterpolator(0.34f, 1.32f, 0.64f, 1f)
 
 /**
