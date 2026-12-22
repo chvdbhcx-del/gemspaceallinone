@@ -8,12 +8,13 @@ import android.graphics.Color
  * Nothing here is used by the release APK.
  */
 object Demo {
-    fun fill(store: Store, chats: MutableMap<String, List<ChatRow>>, feed: Feed, unread: MutableMap<String, Int>, attention: MutableSet<String>, empty: Boolean) {
+    fun fill(store: Store, chats: MutableMap<String, List<ChatRow>>, feed: Feed, unread: MutableMap<String, Int>, attention: MutableSet<String>, kind: String) {
         store.accounts.clear(); store.labels.clear(); store.chatLabels.clear()
         store.meta.notes.clear(); store.meta.chatStatus.clear(); store.meta.reminders.clear(); store.meta.templates.clear()
         if (store.meta.statuses.isEmpty()) store.meta.statuses += ChatMeta.defaultStatuses()
         store.active = null
-        if (empty) return
+        if (kind == "empty") return
+        if (kind == "many" || kind == "nochats") { many(store, chats, feed, unread, kind == "nochats"); return }
         fun acc(id: String, name: String, c: String, pinned: Boolean = false) = Account(id, name, Color.parseColor(c), pinned)
         store.accounts += listOf(
             acc("a1", "Продажи", "#3aa0ff", true), acc("a2", "Поддержка", "#26a69a"), acc("a3", "Опт", "#7e57c2"),
@@ -80,5 +81,27 @@ object Demo {
             Template("t3", "Возврат оформлен", "Возврат оформили, деньги придут на карту за 3–5 рабочих дней."),
             Template("t4", "Спасибо за заказ", "Спасибо за заказ, {имя}! Как только отправим, пришлю номер для отслеживания."),
         )
+    }
+
+    /** 30 accounts with long names and long chats (or with no chats at all): what breaks a layout first. */
+    private fun many(store: Store, chats: MutableMap<String, List<ChatRow>>, feed: Feed, unread: MutableMap<String, Int>, noChats: Boolean) {
+        val colors = listOf("#3aa0ff", "#26a69a", "#ffa726", "#ef5350")
+        repeat(30) { i ->
+            store.accounts += Account("m$i", if (i % 4 == 1) "Оптовый отдел продаж по Северо-Западному региону" else "Аккаунт ${i + 1}", Color.parseColor(colors[i % 4]), i == 2)
+        }
+        store.active = "m1"
+        if (noChats) return
+        val long = "Константинопольский Александр Владимирович, закупки"
+        val text = "Очень длинное сообщение без остановки ".repeat(4).trim()
+        repeat(6) { i ->
+            unread["m$i"] = if (i == 1) 1240 else 3
+            chats["m$i"] = listOf(ChatRow(long, "12:41", text, if (i == 1) 1240 else 3), ChatRow("Рабочий чат $i", "Вчера", "Ок", 0))
+        }
+        feed.push("m1", long, text, "", System.currentTimeMillis())
+        store.labels += Label("l1", "Очень длинная метка для клиента", Color.parseColor("#ffa726"))
+        store.chatLabels["m0|$long"] = mutableListOf("l1")
+        store.meta.chatStatus["m0|$long"] = store.meta.statuses[1].id
+        store.meta.notes["m0|$long"] = "Очень длинная заметка о том, когда звонить и какая у клиента скидка"
+        store.meta.reminders["m0|$long"] = System.currentTimeMillis() + 20 * 3_600_000L
     }
 }

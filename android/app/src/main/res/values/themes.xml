@@ -45,6 +45,13 @@
         <item name="android:textColorSecondary">@color/muted</item>
         <item name="android:textColorAlertDialogListItem">@color/fg</item>
         <item name="textColorAlertDialogListItem">@color/fg</item>
+        <item name="alertDialogStyle">@style/Gemspace.AlertDialog</item>
+    </style>
+
+    <!-- lists with a radio button or a tick: the same 16sp text as the plain lists, 12dp from its mark -->
+    <style name="Gemspace.AlertDialog" parent="AlertDialog.AppCompat">
+        <item name="singleChoiceItemLayout">@layout/dialog_single</item>
+        <item name="multiChoiceItemLayout">@layout/dialog_multi</item>
     </style>
 
     <!-- the font is set on the style itself: the theme's android:fontFamily (Nunito) is applied to the

@@ -244,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
         safeMode = !demo && CrashGuard.inLoop(this)
-        if (demo) Demo.fill(store, chats, feed, unread, attention, intent.getStringExtra("demo") == "empty")
+        if (demo) Demo.fill(store, chats, feed, unread, attention, intent.getStringExtra("demo").orEmpty())
         Notifier.ensureChannels(this)
         buildUi()
 
@@ -610,6 +610,16 @@ class MainActivity : AppCompatActivity() {
             "edit" -> editAccount(b)
             "menu" -> strip.getChildAt(1)?.let { accountMenu(it, b) }
             "remove" -> confirmRemove(b)
+            "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
+            "clear" -> { feedTab = "new"; openList(); listChips.getChildAt(0)?.performClick() }
+            "search" -> { feedTab = "all"; openList(); listSearch.setText("ъъъ") }
+            "bcrun" -> {
+                bc = Bc(chats.flatMap { (id, l) -> l.map { BcItem(id, it.name) } }, "Здравствуйте!").apply {
+                    items.take(3).forEach { it.status = "ok" }; items[3].status = "err"; items[3].error = "В поле уже есть черновик, чат пропущен"
+                    i = 4; sent = 3; nextAt = System.currentTimeMillis() + 60_000
+                }
+                feedTab = "all"; openList()
+            }
             "templates" -> templatesDialog()
             "template" -> editTemplate(meta.templates.firstOrNull())
             "pick" -> pickTemplate(a.id, "Ирина Морозова")
@@ -736,7 +746,7 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(context).apply { text = "Для каких аккаунтов"; textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)) })
-            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            addView(chipScroll(row))
         }
     }
 
@@ -1325,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
             "inbox" -> item(R.drawable.ic_bell, "Входящие", if (f > 0) "новых: $f" else "новых нет", f) {
                 if (listOpen) { feedTab = "new"; listShown.clear(); listScroll.scrollTo(0, 0); fillList(); render() } else { feedTab = "new"; openList() }
             }
-            "bcast" -> item(R.drawable.ic_megaphone, "Рассылка", if (bc?.done == false) "идёт" else "одно сообщение в выбранные чаты", 0) {
+            "bcast" -> item(R.drawable.ic_megaphone, "Рассылка", if (bc?.done == false) "идёт" else "в выбранные чаты", 0) {
                 // the run's progress card lives over «Все чаты», so the list opens under the sheet
                 if (!listOpen || feedTab != "all") { feedTab = "all"; if (listOpen) { listShown.clear(); fillList(); render() } else openList() }
                 broadcastDialog()
@@ -1513,10 +1523,7 @@ class MainActivity : AppCompatActivity() {
             setMargins(dp(12), 0, dp(12), dp(8))
         })
         listChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
-        listPanel.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(listChips)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        listPanel.addView(chipScroll(listChips), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), 0, dp(4), dp(12 + DOCK_ROOM)) }
         // a hairline under the fixed chips while rows scroll under them, as over the sheets' sticky footer;
         // INVISIBLE (not GONE) keeps the rows from jumping by 1dp
@@ -1584,6 +1591,7 @@ class MainActivity : AppCompatActivity() {
         }
         this.text = sb
         textSize = 13f; typeface = fontHeavy; setTextColor(if (on) fg else muted)
+        maxLines = 1; maxWidth = dp(240); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE // a long name keeps its counter in view
         gravity = Gravity.CENTER_VERTICAL
         // a 32dp pill drawn inside a 48dp touch target; the padding goes after it, an inset background resets padding
         background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
@@ -1596,13 +1604,34 @@ class MainActivity : AppCompatActivity() {
         pressable(this, R_PILL, dp(8))
     }
 
+    /** An empty list, as in the whole family: an icon, a bold line and a grey line under it. */
+    private fun emptyBox(icon: Int, title: String, text: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(32), dp(48), dp(32), dp(24))
+        addView(ImageView(context).apply { setImageResource(icon); setColorFilter(ContextCompat.getColor(context, R.color.muted)); alpha = 0.6f }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        addView(TextView(context).apply {
+            this.text = title; textSize = 17f; typeface = fontHeavy; gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.fg)); setPadding(0, dp(8), 0, dp(4))
+        })
+        addView(TextView(context).apply {
+            this.text = text; textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.muted))
+        })
+    }
+
+    /** Chips in one line that scrolls sideways: one cut by the edge fades out instead of ending abruptly. */
+    private fun chipScroll(row: View) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(24))
+        addView(row)
+    }
+
     private fun addChip(v: View) = listChips.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
 
     private fun fillList() {
         val tabs = listOf("all", "new")
         listTabs.removeAllViews()
         val feedN = feed.size
-        listTabs.addView(segmented(listOf("Все чаты", if (feedN > 0) "Лента · $feedN ${plural(feedN, "новое", "новых", "новых")}" else "Лента"), tabs.indexOf(feedTab)) { i ->
+        listTabs.addView(segmented(listOf("Все чаты", if (feedN > 0) "Входящие · $feedN" else "Входящие"), tabs.indexOf(feedTab)) { i ->
             if (tabs[i] != feedTab) bcHandler.postDelayed({ if (!isDestroyed) { feedTab = tabs[i]; listShown.clear(); listScroll.scrollTo(0, 0); fillList() } }, 180)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setShown(listSearchRow, feedTab == "all")
@@ -1699,17 +1728,15 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         })
         if (rows.isEmpty()) {
-            listRows.addView(TextView(this).apply {
-                text = when {
-                    all.isEmpty() -> "Список чатов ещё не загрузился. Он появится, когда откроются страницы аккаунтов."
-                    q.isNotEmpty() -> "Ничего не найдено"
-                    chatFilter == UNREAD -> "Непрочитанных нет"
-                    chatFilter?.startsWith(LABEL) == true -> "С этой меткой чатов нет. Метка ставится долгим нажатием на чат."
-                    chatFilter == REMIND -> "Напоминаний нет. Напоминание ставится долгим нажатием на чат."
-                    chatFilter?.startsWith(STATUS) == true -> "С этим статусом чатов нет. Статус ставится долгим нажатием на чат."
-                    else -> "У этого аккаунта пока нет чатов в списке"
-                }
-                setTextColor(muted); setPadding(dp(16), dp(20), dp(16), dp(12)); gravity = Gravity.CENTER
+            val hold = "долгим нажатием на чат"
+            listRows.addView(when {
+                all.isEmpty() -> emptyBox(R.drawable.ic_chats, "Чатов пока нет", "Список появится, когда откроются страницы аккаунтов")
+                q.isNotEmpty() -> emptyBox(R.drawable.ic_search, "Ничего не найдено", "Попробуйте другое имя или слово")
+                chatFilter == UNREAD -> emptyBox(R.drawable.ic_check, "Непрочитанных нет", "Все сообщения прочитаны")
+                chatFilter?.startsWith(LABEL) == true -> emptyBox(R.drawable.ic_chats, "С этой меткой чатов нет", "Метка ставится $hold")
+                chatFilter == REMIND -> emptyBox(R.drawable.ic_bell, "Напоминаний нет", "Напоминание ставится $hold")
+                chatFilter?.startsWith(STATUS) == true -> emptyBox(R.drawable.ic_chats, "С этим статусом чатов нет", "Статус ставится $hold")
+                else -> emptyBox(R.drawable.ic_chats, "Чатов пока нет", "У этого аккаунта в списке пусто")
             })
         }
         // the first hundred; the next ones once the list is scrolled near its end (moreRows)
@@ -1856,7 +1883,7 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    /** The contact's picture (or initials on a colour from the name) with the account's dot, in "Все чаты" and "Лента" alike. */
+    /** The contact's picture (or initials on a colour from the name) with the account's dot, in "Все чаты" and "Входящие" alike. */
     private fun chatAvatar(a: Account, name: String, avatar: String): FrameLayout {
         val ava = FrameLayout(this)
         ava.addView(TextView(this).apply {
@@ -1944,14 +1971,14 @@ class MainActivity : AppCompatActivity() {
         if (items.isNotEmpty()) {
             // a text button in the accent (not a muted header-like line); it empties the whole feed, so it asks first
             addChip(TextView(this).apply {
-                text = "Очистить ленту"; textSize = 14f; typeface = fontHeavy
+                text = "Очистить"; textSize = 14f; typeface = fontHeavy
                 setTextColor(ContextCompat.getColor(context, R.color.accentText))
                 // the text starts at the avatars' edge (chips' 12dp + 2dp = the rows' 4dp + 10dp)
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), 0, dp(12), 0)
                 setOnClickListener {
                     HvDialog(this@MainActivity)
-                        .setTitle("Очистить ленту?")
-                        .setMessage("Сообщения уйдут из ленты. В чатах Gem Space они останутся.")
+                        .setTitle("Очистить «Входящие»?")
+                        .setMessage("Пропадёт только этот список. В чатах Gem Space сообщения останутся.")
                         .setPositiveButton("Очистить") { _, _ -> feed.clear(null); render(); fillList() }
                         .setNegativeButton("Отмена", null)
                         .show()
@@ -1959,10 +1986,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         if (items.isEmpty()) {
-            listRows.addView(TextView(this).apply {
-                text = "Новых сообщений нет. Здесь появятся сообщения всех аккаунтов, как только придут"
-                setTextColor(muted); setPadding(dp(16), dp(20), dp(16), dp(12)); gravity = Gravity.CENTER
-            })
+            listRows.addView(emptyBox(R.drawable.ic_bell, "Новых сообщений нет", "Здесь появятся сообщения всех аккаунтов, как только придут"))
         }
         for (item in items) {
             val a = store.find(item.account) ?: continue
@@ -2002,7 +2026,7 @@ class MainActivity : AppCompatActivity() {
             listRows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         listRows.addView(TextView(this).apply {
-            text = "Лента собирается из уведомлений, пока Hivo Space работает. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты."
+            text = "Список собирается из уведомлений, пока Hivo Space работает. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят отсюда."
             textSize = 12f; setTextColor(muted); setPadding(dp(12), dp(12), dp(12), 0)
         })
     }
@@ -2200,7 +2224,7 @@ class MainActivity : AppCompatActivity() {
         val day = { ms: Long -> java.util.Calendar.getInstance().apply { timeInMillis = ms; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis }
         val diff = Math.round((day(at) - day(System.currentTimeMillis())) / 86_400_000.0).toInt()
         val ru = java.util.Locale.forLanguageTag("ru")
-        val hm = java.text.SimpleDateFormat("H:mm", ru).format(java.util.Date(at))
+        val hm = java.text.SimpleDateFormat("HH:mm", ru).format(java.util.Date(at))
         return when (diff) {
             0 -> "сегодня в $hm"
             1 -> "завтра в $hm"
@@ -2402,7 +2426,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0)
             addView(input)
             addView(TextView(context).apply {
-                text = "Видна только вам — в списке «Все чаты»."; textSize = 12f
+                text = "Видна только вам, в списке «Все чаты»."; textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, dp(6), 0, 0)
             })
         }
@@ -2683,7 +2707,7 @@ class MainActivity : AppCompatActivity() {
         val who = sheet.section("Кому")
         val c2 = sheet.card()
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        c2.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(quick) },
+        c2.addView(chipScroll(quick),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         val checks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         c2.addView(checks)
@@ -2740,7 +2764,7 @@ class MainActivity : AppCompatActivity() {
                 meta.status(key)?.let { st ->
                     val f0 = sb.length
                     sb.append("● ${st.name}  ")
-                    sb.setSpan(android.text.style.ForegroundColorSpan(st.color), f0, sb.length - 2, 0)
+                    sb.setSpan(android.text.style.ForegroundColorSpan(labelInk(st.color)), f0, sb.length - 2, 0)
                     sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), f0, sb.length, 0)
                 }
                 val from = sb.length
@@ -3544,14 +3568,8 @@ class MainActivity : AppCompatActivity() {
         if (a == null) name.requestFocus()
     }
 
-    private fun confirmRemove(a: Account) {
-        val sheet = Sheet()
-        sheet.hero(sheet.avatar(a.color, tileInitials(a.name), round = true), "Удалить аккаунт «${a.name}»?",
-            "Аккаунт исчезнет из Hivo Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.")
-        sheet.primary("Удалить", danger = true) { remove(a); sheet.dismiss() }
-        sheet.ghost("Отмена") { sheet.dismiss() }
-        sheet.show()
-    }
+    private fun confirmRemove(a: Account) = confirmDelete("Удалить аккаунт «${a.name}»?",
+        "Аккаунт исчезнет из Hivo Space, его данные на телефоне будут стёрты. Сам аккаунт Gem Space останется, войти в него можно снова.") { remove(a) }
 
     private fun openSettings(jump: String? = null) {
         val s = store.settings
@@ -3597,7 +3615,7 @@ class MainActivity : AppCompatActivity() {
         sheet.row(cb, R.drawable.ic_grid, "Меню «Функции»", "Какие кнопки в нём показывать", null)
         fun barToggle(icon: Int, title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
             sheet.toggle(cb, icon, title, sub, on).setOnCheckedChangeListener { _, v -> set(v); store.save(); render() }
-        barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одной лентой", s.showInbox) { s.showInbox = it }
+        barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одним списком", s.showInbox) { s.showInbox = it }
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
         barToggle(R.drawable.ic_bot, "Автоответы", "Открывает настройки на разделе «Автоответы»", s.showAuto) { s.showAuto = it }
         // «Спящий режим» right after «Общие»: the family order of settings sections
@@ -3878,7 +3896,7 @@ class MainActivity : AppCompatActivity() {
         sheet.section("Резервная копия")
         val c5 = sheet.card()
         sheet.row(c5, R.drawable.ic_save, "Аккаунты, настройки и метки",
-            "Названия, цвета и порядок аккаунтов. Входы в файл не попадают: на новом телефоне в аккаунты нужно войти заново", null)
+            "Аккаунты, метки, статусы, заметки, напоминания, шаблоны, Автоответы и Автоповтор. Входы и ключ ИИ в файл не попадают: на новом телефоне их нужно ввести заново", null)
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(14)) }
         btns.addView(sheet.smallButton("Сохранить в файл") { backupSave.launch("Hivo Space ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())}.json") }.apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })

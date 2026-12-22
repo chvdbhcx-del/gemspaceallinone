@@ -366,7 +366,7 @@ function renderFeedButton() {
   const b = $('#feed');
   // unread messages, the same unit as the account badges below it (the per-chat count is on the «Непрочитанные» chip)
   const n = state.total_unread || state.accounts.reduce((s, a) => s + (a.unread || 0), 0);
-  // «Входящие» is the same column on its «Лента» tab (Hivo family rail: Входящие, Все чаты, Рассылка, Автоответы)
+  // «Входящие» is the same column on its own tab (Hivo family rail: Входящие, Все чаты, Рассылка, Автоответы)
   b.classList.toggle('active', panelOpen && feedTab === 'all');
   $('#inbox').classList.toggle('active', panelOpen && feedTab === 'new');
   b.querySelectorAll('.badge').forEach((x) => x.remove());
@@ -624,9 +624,9 @@ function renderChats() {
   rows.sort((a, b) => (remindOnly ? (rems[a.key] || 0) - (rems[b.key] || 0) : 0) || ruled(a, b) || (b.at - a.at) || (a.account === b.account ? a.i - b.i : 0));
   if (!rows.length) {
     const others = labelFilter || statusFilter || remindOnly || feedFilter;
-    const html = q ? '<div class="feed-empty"><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" data-act="q-reset">Сбросить поиск</button></div>'
+    const html = q ? '<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + FIND_PATH + '"/></svg><b>Ничего не найдено</b><span>Ищем по именам, последним сообщениям и заметкам</span><button type="button" class="btn small" data-act="q-reset">Сбросить поиск</button></div>'
       : chatUnreadOnly || others
-        ? `<div class="feed-empty"><b>${chatUnreadOnly ? (others ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : labelFilter ? 'С этой меткой чатов нет' : 'В этом аккаунте чатов нет'}</b>`
+        ? `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${remindOnly ? BELL_PATH : CHATS_PATH}"/></svg><b>${chatUnreadOnly ? (others ? 'Среди них непрочитанных нет' : 'Непрочитанных нет') : remindOnly ? 'Напоминаний нет' : statusFilter ? 'С этим статусом чатов нет' : labelFilter ? 'С этой меткой чатов нет' : 'В этом аккаунте чатов нет'}</b>`
           + `${chatUnreadOnly ? '<span>Все сообщения прочитаны.</span>' : remindOnly ? '<span>Напоминание ставится правым кликом по чату.</span>' : statusFilter ? '<span>Статус ставится правым кликом по чату.</span>' : labelFilter ? '<span>Метка ставится правым кликом по чату.</span>' : ''}`
           + '<button type="button" class="btn small" data-act="show-all">Показать все</button></div>'
         : `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
@@ -668,8 +668,8 @@ function renderChats() {
     const dk = `${c.time}\u0001${c.preview}\u0001${c.unread}\u0001${cl[key] || ''}\u0001${cs[key] || ''}\u0001${notes[key] || ''}\u0001${at}\u0001${at && at <= now}`;
     if (w.ep !== ep || w.dk !== dk) {
       const a = accounts.get(c.account);
-      const main = `<span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span>${tagsHtml(c.account, c.name)}<span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
-      <span class="gs-bottom">${metaHtml(key)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span></span>`;
+      const main = `<span class="gs-main"><span class="gs-top"><span class="gs-name">${hl(c.name, q)}</span><span class="gs-end">${marksHtml(key)}<span class="gs-time">${esc(c.time)}</span></span></span>
+      <span class="gs-bottom">${statusHtml(key)}${tagsHtml(c.account, c.name)}<span class="gs-prev">${c.preview ? hl(c.preview, q) : esc(c.unread ? 'Новое сообщение' : '')}</span>${c.unread ? `<span class="cnt">${c.unread > 999 ? '999+' : c.unread}</span>` : ''}</span>${noteLine(key)}</span>`;
       if (w.main !== main) { el.lastElementChild.outerHTML = main; w.main = main; }
       el.title = `${c.name} · ${a.name}${metaTitle(key)}`;
       w.dk = dk;
@@ -810,7 +810,7 @@ function renderFeedNow() {
   const note = $('#feed-note');
   note.hidden = false;
   note._html = null;
-  note.textContent = nb('Лента собирается из уведомлений, пока Hivo Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
+  note.textContent = nb('Список собирается из уведомлений, пока Hivo Space запущен. Спящие аккаунты сюда не пишут, важные отметьте «Не усыплять». Когда в аккаунте всё прочитано, его сообщения уходят из ленты.');
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
   const items = (state.feed || []).filter((i) => accounts.has(i.account));
   if (feedFilter && !items.some((i) => i.account === feedFilter)) feedFilter = null;
@@ -822,8 +822,8 @@ function renderFeedNow() {
   const rows = items.filter((i) => !feedFilter || i.account === feedFilter);
   $('#feed-clear').hidden = !items.length;
   const fa = feedFilter && accounts.get(feedFilter);
-  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить ленту';
-  $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» из ленты. В чатах они останутся` : 'Убрать все сообщения из ленты. В чатах они останутся';
+  $('#feed-clear').textContent = fa ? `Очистить «${fa.name}»` : 'Очистить';
+  $('#feed-clear').title = fa ? `Убрать сообщения аккаунта «${fa.name}» отсюда. В чатах они останутся` : 'Убрать все сообщения отсюда. В чатах они останутся';
   if (!rows.length) {
     box.innerHTML = `<div class="feed-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 12h-4a3 3 0 0 1-6 0H5V5h14z"/></svg>
       <b>Новых сообщений нет</b><span>Здесь появятся сообщения всех аккаунтов, как только придут.</span></div>`;
@@ -847,6 +847,8 @@ function renderFeedNow() {
 
 function moveIndicator() {
   const ind = $('#indicator');
+  // the grid and list views mark the current account by its ring and row alone (style.css)
+  if (['grid', 'list'].includes(document.body.dataset.view)) return;
   // a page open over everything (Рассылка, Автоответы, the settings) is the current section, before the list under it
   const active = $('#bcast.active, #autoreply.active, #gear.active') || $('#inbox.active, #feed.active, #find.active, #tiles .tile.active');
   // hidden also by a style (the search button in a short window)
@@ -857,18 +859,11 @@ function moveIndicator() {
   const list = $('#tiles').getBoundingClientRect();
   const mid = r.top + r.height / 2;
   if (active.closest('#tiles') && (mid < list.top || mid > list.bottom)) { ind.style.opacity = '0'; return; }
-  // classic view: the indicator is the pill under the current tile and slides from tile to tile (Hivo family rail);
-  // grid / list views: the honey bar beside it
-  const pill = !document.body.dataset.view || !['grid', 'list'].includes(document.body.dataset.view);
+  // the pill under the current tile slides from tile to tile (Hivo family rail)
   const first = ind.style.opacity !== '1';
   if (first) ind.style.transition = 'none'; // appearing: in place, only the fade
-  if (pill) {
-    ind.style.width = r.width + 'px'; ind.style.height = r.height + 'px';
-    ind.style.transform = `translate(${r.left - rail.left}px, ${r.top - rail.top + $('#rail').scrollTop}px)`;
-  } else {
-    ind.style.width = ''; ind.style.height = '';
-    ind.style.transform = `translateY(${r.top - rail.top + $('#rail').scrollTop + (r.height - 28) / 2}px)`;
-  }
+  ind.style.width = r.width + 'px'; ind.style.height = r.height + 'px';
+  ind.style.transform = `translate(${r.left - rail.left}px, ${r.top - rail.top + $('#rail').scrollTop}px)`;
   if (first) { void ind.offsetWidth; ind.style.transition = ''; }
   ind.style.opacity = '1';
 }
@@ -1570,7 +1565,7 @@ async function openOverlay(kind, a) {
         <p class="set-note">Что показывать сверху панели аккаунтов. Скрытое открывается здесь, кнопкой «Открыть». Скрыть можно и правым кликом по кнопке.</p>
         ${railRow(BELL_PATH, 'rail_inbox', 'Входящие', 'Новые сообщения всех аккаунтов', 'inbox')}
         ${railRow(CHATS_PATH, 'rail_feed', 'Все чаты', 'Чаты всех аккаунтов одним списком', 'feed')}
-        ${railRow(MEGA_PATH, 'rail_bcast', 'Рассылка', 'Рассылка по базе', 'bcast')}
+        ${railRow(MEGA_PATH, 'rail_bcast', 'Рассылка', 'Одно сообщение в выбранные чаты', 'bcast')}
         ${railRow(ROBOT_PATH, 'rail_autoreply', 'Автоответы', 'В нерабочее время и ответы ИИ', 'autoreply')}
         ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Поиск', 'Без кнопки поиск аккаунтов открывается по Ctrl+K')}
       </div>
@@ -1589,6 +1584,11 @@ async function openOverlay(kind, a) {
           </div>
           <div class="pace-sum" id="s-pace-sum"></div>
         </div>
+      </div>
+      <div class="set-label">Шаблоны</div>
+      <div class="af-card set-card">
+        <div class="set-row"><span class="af-ic">${icon(BOLT_PATH)}</span><span class="af-txt"><b>Готовые тексты</b><small>Для ответов и рассылки</small></span>
+          <button class="btn small" id="s-tpl">Открыть</button></div>
       </div>
       <div class="set-label">Сортировка чатов</div>
       <div class="af-card set-card">
@@ -1652,7 +1652,7 @@ async function openOverlay(kind, a) {
       <div class="af-card set-card" id="s-pool">
         <div class="set-row"><span class="af-ic">${icon(GLOBE)}</span><span class="af-txt"><b>Выходы VPN и прокси</b><small>${nb('Конфиги WireGuard (например, Surfshark) или список прокси. Каждый аккаунт из пула получает свой выход, ни с кем не общий, и через заданное число дней — другой. Аккаунт включается в пул из его меню (правый клик)')}</small></span></div>
         <div class="pool-list" id="s-pool-list"></div>
-        <div class="set-row set-btns"><button class="btn small" id="s-pool-files">Добавить конфиги…</button><button class="btn small" id="s-pool-paste">Вставить список прокси…</button><button class="btn small ghost" id="s-pool-clear">Убрать все</button></div>
+        <div class="set-row set-btns"><button class="btn small" id="s-pool-files">Добавить файлы…</button><button class="btn small" id="s-pool-paste">Вставить список…</button><button class="btn small ghost" id="s-pool-clear">Убрать все</button></div>
         <div class="set-row set-col pool-paste" id="s-pool-paste-box" hidden><textarea id="s-pool-text" rows="4" spellcheck="false" aria-label="Список прокси" placeholder="socks5://логин:пароль@хост:порт или хост:порт:логин:пароль — по одному в строке, страну можно дописать в конце: … DE"></textarea><div class="set-btns"><button class="btn small" id="s-pool-text-add">Добавить</button><button class="btn small ghost" id="s-pool-text-cancel">Отмена</button></div></div>
         <div class="set-row set-col"><div class="set-head"><span class="af-txt"><b>Менять выход раз в</b><small>«Никогда» — только из меню аккаунта</small></span></div>
           <div class="seg" id="s-pool-days" role="radiogroup" aria-label="Менять выход раз в">${[[0, 'Никогда'], [3, '3 дня'], [7, '7 дней'], [14, '14 дней'], [30, '30 дней']].map(([v, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === ((state.pool || {}).every_days ?? 7) ? 'on' : ''}">${t}</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1817,6 +1817,7 @@ async function openOverlay(kind, a) {
       await dismissOverlay();
       openFeedTab(b.dataset.open === 'inbox' ? 'new' : 'all');
     });
+    $('#s-tpl').onclick = () => openOverlay('templates');
     // «Как часто проверять»: the preset's values, or the user's own under «Свои», and what they cost
     const paceOwn = () => {
       const n = (id, lo, hi, d) => Math.max(lo, Math.min(hi, parseInt($(id).value, 10) || d));

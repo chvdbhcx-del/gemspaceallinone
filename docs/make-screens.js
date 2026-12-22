@@ -51,7 +51,7 @@ async function shot(browser, key, file, opts, page, before) {
   await shot(b, 'd5', 'desktop-settings', D, rail, async (p) => { await p.click('#gear'); await p.waitForTimeout(500); await p.evaluate(() => { const o = document.querySelector('#overlay'); o.scrollTop = 260; }); });
   await shot(b, 'd6', 'desktop-feed', D, 'docs/demo/desktop.html?feed', async (p) => {
     await p.waitForTimeout(500);
-    await p.frameLocator('#rail').locator('#inbox').click(); // «Входящие» = the list on its «Лента» tab
+    await p.frameLocator('#rail').locator('#inbox').click(); // «Входящие» = the list on its own tab
   });
   await shot(b, 'd8', 'desktop-chats', D, 'docs/demo/desktop.html?chats', async (p) => {
     await p.waitForTimeout(500);

@@ -268,6 +268,8 @@ kbd { font: 700 12px/1 var(--font); padding: 2px 6px; border-radius: 4px; border
 /* ---------- account form (add, edit, remove): centered like the first start ---------- */
 #overlay.form-mode { background: radial-gradient(ellipse 60% 45% at 50% 0%, rgba(var(--accent-rgb), .12), transparent 70%), var(--bg); }
 #overlay.form-mode .sheet { width: min(480px, 100%); padding: 36px 24px; margin: auto 0; position: relative; }
+/* Рассылка: wide enough for a chat's name, status, label and account in one row */
+#overlay.section-mode.form-mode .sheet { width: min(640px, 100%); }
 /* the close button stays in the window corner, whatever the height of the form and while it scrolls */
 #overlay.form-mode .sheet header { position: fixed; top: 12px; right: 20px; margin: 0; z-index: 3; }
 .acc-form { display: flex; flex-direction: column; gap: 10px; }
@@ -417,7 +419,7 @@ div.set-row { cursor: default; }
 .cav img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .acc-dot { position: absolute; right: -3px; bottom: -3px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bg);
   color: #fff; font: 800 12px/18px var(--font); font-style: normal; text-align: center; }
-.acc-dot.two { font-size: 12px; letter-spacing: -.03em; }
+.acc-dot.two { width: 26px; right: -6px; border-radius: 11px; letter-spacing: -.03em; }
 .gs-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .gs-top, .gs-bottom { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .gs-name { flex: 1; min-width: 0; font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -505,8 +507,9 @@ div.set-row { cursor: default; }
 .bc-sel .hint { margin: 0; }
 .bc-sel .btn { margin-left: auto; font-size: 12px; padding: 4px 10px; }
 .bc-row .st { margin-left: 2px; }
-.bc-row .bc-name { flex: 0 1 auto; min-width: 64px; max-width: 45%; }
-.bc-row .tags { min-width: 0; overflow: hidden; }
+.bc-row .bc-name { flex: 0 1 auto; min-width: 96px; }
+.bc-row .st, .bc-row .tags { flex: 0 1 auto; min-width: 32px; }
+.bc-row .tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bc-list { margin-top: 8px; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
 .bc-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; }
 .bc-row + .bc-row { border-top: 1px solid var(--line); }
@@ -514,7 +517,7 @@ div.set-row { cursor: default; }
 .bc-row input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0; }
 .bc-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .bc-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.bc-acc { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; padding-left: 8px; }
+.bc-acc { flex: 0 2 auto; min-width: 48px; max-width: 35%; overflow: hidden; text-overflow: ellipsis; margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; padding-left: 8px; }
 .bc-empty { padding: 14px; text-align: center; }
 .bc-range { display: flex; align-items: center; gap: 6px; flex: none; }
 .bc-range input[type=number] { width: 52px; text-align: center; padding: 8px 4px; background: var(--bg); border-radius: 12px; }
@@ -565,12 +568,16 @@ div.set-row { cursor: default; }
 .mk.bell { color: var(--warn); }
 .mk.bell.due { color: var(--danger); animation: ring-bell 1.2s var(--hv-ease-standard) 2; }
 .mk.wide { width: auto; display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-xs); font-weight: 800; line-height: 16px; white-space: nowrap; }
-.gs-note { flex: 0 1 auto; min-width: 0; max-width: 48%; display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: var(--fs-xs); font-weight: 700; font-style: italic; }
+.gs-note { min-width: 0; display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: var(--fs-xs); font-weight: 700; font-style: italic; }
 .gs-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-row:has(.gs-note) { padding-block: 10px; }
 .gs-note svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
 @keyframes ring-bell { 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: none; } }
-/* the name keeps its letters: the label only gets the room left after it, down to a 22px coloured stub */
-.gs-top .tags { flex: 1 1 0; min-width: 22px; max-width: 38%; }
+/* the status and the label share the second line with the message, which keeps some letters */
+.st > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gs-bottom .tags { flex: 0 1 auto; min-width: 0; max-width: 38%; }
+.gs-bottom .tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gs-bottom .gs-prev { min-width: 40px; }
 .gs-bottom .st { margin-right: -2px; }
 .due-mark { position: absolute; top: 31px; left: 6px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
   background: var(--danger); border: 2px solid var(--tile-bg, var(--rail)); color: #fff; animation: pop 300ms var(--ease); }
@@ -597,8 +604,9 @@ input[type=datetime-local] { width: 100%; padding: 12px 14px; border-radius: 12p
 .tpl-ord .x { width: 28px; height: 28px; }
 .tpl-ord .x svg { width: 18px; height: 18px; }
 .tpl-ord .x:disabled { opacity: .25; cursor: default; }
-.tpl-ord { opacity: 0; transition: opacity var(--fast) var(--hv-ease-standard); }
+.tpl-ord { position: absolute; right: 30px; opacity: 0; transition: opacity var(--fast) var(--hv-ease-standard); }
 .tpl-row:hover .tpl-ord, .tpl-row:focus-within .tpl-ord { opacity: 1; }
+.tpl-row:hover .tpl-txt, .tpl-row:focus-within .tpl-txt { padding-right: 60px; }
 .tpl-empty, .hint-card { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .tpl-empty span, .hint-card span { color: var(--muted); font-size: var(--fs-sm); text-wrap: pretty; }
 .tpl-empty .btn { margin-top: 8px; }
@@ -699,7 +707,8 @@ body[data-view="grid"] #tiles .tile .dot { top: calc(var(--g) * .146 - var(--ds)
 body[data-view="grid"] #tiles .tile .moon { top: auto; left: auto; bottom: calc(var(--g) * .146 - var(--ms) / 2); right: calc(var(--g) * .146 - var(--ms) / 2); width: var(--ms); height: var(--ms); border-color: var(--rail); }
 body[data-view="grid"] #tiles .tile .moon svg { width: calc(var(--ms) * .55); height: calc(var(--ms) * .55); }
 body[data-view="grid"] #tiles .tile .warn-mark { top: calc(var(--g) * .146 - var(--ms) / 2); left: calc(var(--g) * .146 - var(--ms) / 2); width: var(--ms); height: var(--ms); border-color: var(--rail); }
-body[data-view="grid"] #indicator { display: none; }
+/* no honey bar beside the current account in any view: the ring and the pill mark it */
+body[data-view="grid"] #indicator, body[data-view="list"] #indicator { display: none; }
 body[data-view="grid"] #tiles .tile.dragging { box-shadow: 0 6px 16px rgba(0, 0, 0, .4); }
 
 /* list: a wide column with names, a search field, filter chips and three groups */
@@ -819,6 +828,18 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
   body[data-view="list"] #add { left: 8px; }
   body[data-view="list"] #gear { right: 8px; }
   body[data-view="list"] #upd { right: 56px; }
+}
+@media (max-height: 560px) {
+  /* the smallest window: the sections and the tools are closer together, so several accounts fit */
+  body[data-view="classic"] .feed-tile { height: 46px; padding-top: 0; gap: 0; }
+  body[data-view="classic"] .feed-tile .ava { width: 28px; height: 28px; margin: 1px 0 0; }
+  body[data-view="classic"] .feed-tile .ava svg { width: 24px; height: 24px; }
+  body[data-view="classic"] .feed-tile .due-mark { top: 14px; }
+  body[data-view="classic"] #add { width: 28px; height: 28px; margin: 2px 18px 20px; }
+  body[data-view="classic"] #add svg { width: 18px; height: 18px; }
+  body[data-view="classic"] #gear { height: 46px; margin-bottom: 4px; padding-top: 2px; gap: 0; }
+  body[data-view="classic"] #gear svg { width: 24px; height: 24px; }
+  body[data-view="classic"] #gear::after { margin-top: 1px; }
 }
 @media (max-height: 700px) {
   /* the whole first-start screen fits without scrolling */
@@ -950,7 +971,8 @@ body.panel-open[data-view="grid"] #toast { left: calc(var(--rw) + 12px); }
 
 /* «Сортировка чатов»: the rules under the switch, numbered, each on or off and moved with ▲ ▼ */
 .sort-rules { display: flex; flex-direction: column; gap: 2px; padding: 0 12px 10px 52px; }
-.sort-rules.off { opacity: .5; }
+.sort-rules.off { opacity: .6; }
+.sort-rules.off small, .sort-rules.off .sort-n, .sort-rules.off .sort-mv { opacity: 1; }
 .sort-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .sort-n { width: 18px; text-align: center; font-weight: 800; opacity: .6; }
 .sort-sw { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; }

@@ -1,7 +1,7 @@
 // Hivo Space for iPhone: the shell of the home-screen web app. One frame per awake account with the unmodified
 // Gem Space page (served by the worker on this address; hovi/inject.js gives each frame its own storage and the
 // same bridge as the Android app), and around it what Hivo Space has on Windows and Android: the accounts in
-// three layouts, «Все чаты» with statuses, labels, notes and reminders, «Лента», templates, broadcasts with
+// three layouts, «Все чаты» with statuses, labels, notes and reminders, «Входящие», templates, broadcasts with
 // the shared anti-ban limits, «Только личные сообщения», sleep, a backup file. Statuses, notes, reminders and
 // templates are also inside Gem Space's own menus (shared/crm.js), «Переслать без имени» too (shared/forward.js).
 // Everything the shell keeps is in this phone's localStorage under "hovi-shell"; nothing leaves the phone.
@@ -38,6 +38,7 @@
     plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
     moon: 'M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z',
     pin: 'M16 3v2h-1v6l3 3v2h-5v5l-1 1-1-1v-5H6v-2l3-3V5H8V3z',
+    search: 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
     bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z',
     note: 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 9h12v2H6zm8 5H6v-2h8zm4-6H6V6h12z',
     bot: 'M20 9V7c0-1.1-.9-2-2-2h-3c0-1.66-1.34-3-3-3S9 3.34 9 5H6c-1.1 0-2 .9-2 2v2c-1.66 0-3 1.34-3 3s1.34 3 3 3v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4c1.66 0 3-1.34 3-3s-1.34-3-3-3zM7.5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S9.83 13 9 13s-1.5-.67-1.5-1.5zM16 17H8v-2h8v2zm-1-4c-.83 0-1.5-.67-1.5-1.5S14.17 10 15 10s1.5.67 1.5 1.5S15.83 13 15 13z',
@@ -189,6 +190,8 @@
   function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function sentToday(id) { var x = S.sent[id]; return x && x.day === today() ? x.n : 0; }
   function hm(t) { var d = new Date(t); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  /** a counter never grows wider than «999+» */
+  function cap(n) { return n > 999 ? '999+' : n; }
   function remindText(at) {
     var day = function (ms) { var d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
     var diff = Math.round((day(at) - day(Date.now())) / 864e5);
@@ -500,7 +503,7 @@
   }
   function renderDock(t, fn) {
     var d = $('dock'), fon = S.active === 'chats' && tab === 'feed', busy = (bc && !bc.done) || autoOn();
-    var cnt = function (n) { return n ? '<span class="badge">' + (n > 999 ? '999+' : n) + '</span>' : ''; };
+    var cnt = function (n) { return n ? '<span class="badge">' + cap(n) + '</span>' : ''; };
     d.innerHTML =
       '<button data-act="dchats" class="' + (S.active === 'chats' && !fon ? 'on' : '') + '"><span class="di">' + ico('chats') + cnt(t) + '</span>Чаты</button>' +
       '<button data-act="feats" class="' + (fon ? 'on' : '') + '"><span class="di">' + ico('grid') + (fn ? cnt(fn) : busy ? '<span class="badge dot honey"></span>' : '') + '</span>Функции</button>' +
@@ -514,7 +517,7 @@
     if (fmenu) return closeFmenu();
     var fn = S.feed.length, items = [
       ['bell', 'Входящие', fn ? 'новых: ' + fn : 'новых нет', fn, function () { openTab('feed'); }, 'feed'],
-      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'одно сообщение в выбранные чаты', 0, function () { broadcastSheet(); }, 'bc'],
+      ['mega', 'Рассылка', bc && !bc.done ? 'идёт' : 'в выбранные чаты', 0, function () { broadcastSheet(); }, 'bc'],
       ['bot', 'Автоответы', autoOn() ? 'включены' : 'выключены', 0, function () { autoSheet(); }, 'auto'],
     ].filter(function (it) { return S.feats[it[5]]; });
     var m = document.createElement('div');
@@ -552,7 +555,7 @@
       h += '<button class="tile' + (S.active === a.id ? ' on' : '') + (asleep ? ' sleep' : '') + '" data-id="' + a.id + '" data-hold="acc" aria-label="' + esc(a.name) + '"><span class="ring"></span>' +
         '<span class="ava" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span><span class="moon">' + ico('moon') + '</span>' +
         (a.pinned ? '<span class="pinm">' + ico('pin') + '</span>' : '') +
-        '<span class="lbl">' + esc(a.name) + '</span>' + (a.proxyDead && proxyOf(a) ? '<span class="badge warn">!</span>' : u ? '<span class="badge">' + (u > 999 ? '999+' : u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
+        '<span class="lbl">' + esc(a.name) + '</span>' + (a.proxyDead && proxyOf(a) ? '<span class="badge warn">!</span>' : u ? '<span class="badge">' + cap(u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
     });
     h += '<button class="tile" data-act="add" aria-label="Добавить аккаунт"><span class="ic">' + ico('plus') + '</span><span class="lbl">Добавить</span></button>';
     var strip = $('strip'), sl = strip.scrollLeft;
@@ -618,17 +621,17 @@
   function renderHome() {
     var q = $('hq').value.trim().toLowerCase(), t = total(), n = 0;
     var h = q ? '' : '<button class="hr' + (t ? ' u' : '') + '" data-open="chats"><span class="a feed">' + ico('chats') + '</span><span class="m"><span class="t"><span class="n">Все чаты</span></span>' +
-      '<span class="b"><span class="p">Чаты всех аккаунтов одним списком</span>' + (t ? '<b>' + t + '</b>' : '') + '</span></span></button>';
+      '<span class="b"><span class="p">Чаты всех аккаунтов одним списком</span>' + (t ? '<b>' + cap(t) + '</b>' : '') + '</span></span></button>';
     S.accounts.forEach(function (a) {
       if (q && a.name.toLowerCase().indexOf(q) < 0) return;
       n++;
       var l = live[a.id], asleep = !(l && l.frame) || l.patrol, lc = lastChat(a.id), u = unreadOf(a);
-      var p = lc ? esc(lc.name) + ': ' + esc(lc.preview) : (a.signed ? '' : 'Нажмите, чтобы войти');
+      var p = lc ? esc(lc.name) + ': ' + esc(lc.preview) : a.signed ? 'Чатов пока нет' : 'Нажмите, чтобы войти';
       h += '<button class="hr' + (u ? ' u' : '') + (asleep ? ' sleep' : '') + '" data-open="' + a.id + '" data-hold="acc"><span class="a" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span>' +
         '<span class="m"><span class="t"><span class="n">' + esc(a.name) + (a.pinned ? ico('pin', 'mini') : '') + '</span><span class="tm">' + (lc ? esc(lc.time) : '') + '</span></span>' +
-        '<span class="b"><span class="p">' + p + '</span>' + (u ? '<b>' + (u > 999 ? '999+' : u) + '</b>' : a.attention ? '<b class="dot"></b>' : asleep ? '<span class="z">' + ico('moon') + '</span>' : '') + '</span></span></button>';
+        '<span class="b"><span class="p">' + p + '</span>' + (u ? '<b>' + cap(u) + '</b>' : a.attention ? '<b class="dot"></b>' : asleep ? '<span class="z">' + ico('moon') + '</span>' : '') + '</span></span></button>';
     });
-    if (q && !n) h += '<p class="empty">Нет аккаунтов с таким названием</p>';
+    if (q && !n) h += emptyBox('search', 'Ничего не найдено', 'Нет аккаунтов с таким названием');
     h += '<button class="addrow" data-act="add">+ Добавить аккаунт</button>';
     $('hrows').innerHTML = h;
   }
@@ -639,7 +642,7 @@
     if ($('nav').hidden) return;
     var other = 0;
     S.accounts.forEach(function (a) { if (a.id !== S.active) other += unreadOf(a); });
-    $('navb').hidden = !other; $('navb').textContent = other;
+    $('navb').hidden = !other; $('navb').textContent = cap(other);
     var a = acc(S.active);
     $('navt').innerHTML = a ? '<i style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</i>' + esc(a.name) : 'Все чаты';
   }
@@ -658,9 +661,9 @@
     }, { passive: true });
   })();
 
-  // ---- «Все чаты» and «Лента» ----
+  // ---- «Все чаты» and «Входящие» ----
   var tab = 'chats', filter = 'all';
-  /** «Входящие» is the list on its «Лента» tab, «Все чаты» the same list on its own tab. */
+  /** «Входящие» and «Все чаты» are the two tabs of one list. */
   function openTab(t) {
     tab = t;
     Array.prototype.forEach.call($('list').querySelector('.seg').children, function (x) { x.classList.toggle('on', x.dataset.tab === t); });
@@ -678,9 +681,13 @@
   $('q').addEventListener('input', renderList);
   $('chips').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить ленту?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = []; save(); renderList(); renderStrip(); }, true); return; }
+    if (b.dataset.f === 'clear-feed') { tap(); confirmSheet('Очистить «Входящие»?', 'Сообщения останутся в чатах, пропадёт только этот список.', 'Очистить', function () { S.feed = []; save(); renderList(); renderStrip(); }, true); return; }
     filter = filter === b.dataset.f && b.dataset.f !== 'all' ? 'all' : b.dataset.f; tap(); renderList();
   });
+  /** An empty screen as in the whole family: an icon, a bold line, a grey line. */
+  function emptyBox(icon, title, text) {
+    return '<div class="empty">' + ico(icon) + '<b>' + title + '</b>' + (text ? '<p>' + text + '</p>' : '') + '</div>';
+  }
   function tv(t) {
     var m = /^(\d+):(\d+)$/.exec(t || '');
     if (m) return 1e6 + (+m[1]) * 60 + (+m[2]);
@@ -697,7 +704,7 @@
     if ($('list').hidden) return;
     var feed = tab === 'feed';
     $('srchrow').hidden = feed;
-    $('list').querySelector('[data-tab="feed"]').textContent = 'Лента' + (S.feed.length ? ' · ' + S.feed.length : '');
+    $('list').querySelector('[data-tab="feed"]').textContent = 'Входящие' + (S.feed.length ? ' · ' + cap(S.feed.length) : '');
     var rows = $('rows');
     renderBc();
     if (feed) {
@@ -706,14 +713,14 @@
         var a = acc(f.account); if (!a) return '';
         return '<button class="gr" data-feed="' + i + '"><span class="gw"><span class="c" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span></span>' +
           '<span class="gm"><span class="gt"><span class="fa" style="flex:1">' + esc(a.name) + '</span><small>' + hm(f.time) + '</small></span><span class="gn" style="display:block">' + esc(f.title) + '</span><span class="gp" style="display:block">' + esc(f.body) + '</span></span></button>';
-      }).join('') : '<p class="empty">Здесь появятся сообщения всех аккаунтов, пока Hivo Space открыт.</p>';
+      }).join('') : emptyBox('bell', 'Новых сообщений нет', 'Здесь появятся сообщения всех аккаунтов, пока Hivo Space открыт');
       return;
     }
     var q = $('q').value.trim().toLowerCase();
     var all = rowsAll(), now = Date.now();
     var unread = all.filter(function (r) { return r[1].unread; }).length;
     var rem = all.filter(function (r) { return M.reminders[metaKey(r[0].id, r[1].name)]; }).length;
-    var chip = function (f, label, n, dot) { return '<button data-f="' + esc(f) + '"' + (filter === f ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + esc(label) + (n ? ' <b>' + n + '</b>' : '') + '</button>'; };
+    var chip = function (f, label, n, dot) { return '<button data-f="' + esc(f) + '"' + (filter === f ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + '<span class="cn">' + esc(label) + '</span>' + (n ? '<b>' + n + '</b>' : '') + '</button>'; };
     $('chips').innerHTML = chip('all', 'Все') + chip('unread', 'Непрочитанные', unread) + (rem ? chip('remind', 'Напоминания', rem) : '') +
       M.statuses.map(function (s) { var n = all.filter(function (r) { return M.chat_status[metaKey(r[0].id, r[1].name)] === s.id; }).length; return n ? chip('s:' + s.id, s.name, n, s.color) : ''; }).join('') +
       S.labels.map(function (l) { var n = all.filter(function (r) { return (S.chatLabels[metaKey(r[0].id, r[1].name)] || []).indexOf(l.id) >= 0; }).length; return n ? chip('l:' + l.id, l.name, n, l.color) : ''; }).join('') +
@@ -733,7 +740,7 @@
     // account search: accounts whose name matches, above the chats
     var accs = q ? S.accounts.filter(function (a) { return a.name.toLowerCase().indexOf(q) >= 0; }) : [];
     var h = accs.length ? '<p class="sec">Аккаунты</p>' + accs.map(function (a) {
-      return '<button class="gr" data-open="' + a.id + '"><span class="gw"><span class="c" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span></span><span class="gm"><span class="gt"><span class="gn">' + esc(a.name) + '</span></span><span class="gb"><span class="gp">Открыть аккаунт</span>' + (unreadOf(a) ? '<b>' + unreadOf(a) + '</b>' : '') + '</span></span></button>';
+      return '<button class="gr" data-open="' + a.id + '"><span class="gw"><span class="c" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span></span><span class="gm"><span class="gt"><span class="gn">' + esc(a.name) + '</span></span><span class="gb"><span class="gp">Открыть аккаунт</span>' + (unreadOf(a) ? '<b>' + cap(unreadOf(a)) + '</b>' : '') + '</span></span></button>';
     }).join('') + (list.length ? '<p class="sec">Чаты</p>' : '') : '';
     h += list.slice(0, 400).map(function (r) {
       var a = r[0], c = r[1], key = metaKey(a.id, c.name), st = statusOf(key), at = M.reminders[key], ls = labelsOf(key);
@@ -746,9 +753,10 @@
       var muted = a.personalOnly && (c.kind === 'group' || c.kind === 'channel');
       return '<button class="gr' + (c.unread && !muted ? ' u' : '') + '" data-acc="' + a.id + '" data-chat="' + esc(c.name) + '" data-hold="chat"><span class="gw"><span class="c" style="' + av + '">' + (c.avatar ? '' : esc(initials(c.name))) + '</span>' +
         '<i style="background:' + a.color + '">' + esc((a.name[0] || '').toUpperCase()) + '</i></span><span class="gm"><span class="gt"><span class="gn">' + esc(c.name) + '</span>' + icons + '<small>' + esc(c.time) + '</small></span>' +
-        '<span class="gb">' + tags + '<span class="gp">' + esc(c.preview) + '</span>' + (c.unread ? '<b' + (muted ? ' class="mute"' : '') + '>' + c.unread + '</b>' : '') + '</span>' + noteLine + '</span></button>';
+        '<span class="gb">' + tags + '<span class="gp">' + esc(c.preview) + '</span>' + (c.unread ? '<b' + (muted ? ' class="mute"' : '') + '>' + cap(c.unread) + '</b>' : '') + '</span>' + noteLine + '</span></button>';
     }).join('');
-    if (!h) h = '<p class="empty">' + (q || filter !== 'all' ? 'Ничего не найдено' : S.accounts.length ? 'Чаты появятся, когда аккаунты загрузятся.' : 'Добавьте аккаунт.') + '</p>';
+    if (!h) h = q ? emptyBox('search', 'Ничего не найдено', 'Попробуйте другое имя или слово') : filter !== 'all' ? emptyBox('chats', 'Здесь пусто', 'Ни один чат не подходит под этот фильтр') :
+      emptyBox('chats', 'Чатов пока нет', 'Они появятся, когда аккаунты загрузятся');
     var loading = S.accounts.filter(function (a) { return !cache(a.id).chats.length && live[a.id] && live[a.id].frame; });
     if (!q && filter === 'all' && loading.length) h = '<p class="sec soft">' + ico('reload', 'mi spin') + 'Загружаются: ' + esc(loading.map(function (a) { return a.name; }).join(', ')) + '</p>' + h;
     rows.innerHTML = h;
@@ -1159,7 +1167,7 @@
     };
     var bchip = function (f, label, dot) {
       var n = all.filter(function (r) { return inF(f, r); }).length;
-      return n || f === 'all' ? '<button data-p="' + esc(f) + '"' + (f === 'all' ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + esc(label) + ' <b>' + n + '</b></button>' : '';
+      return n || f === 'all' ? '<button data-p="' + esc(f) + '"' + (f === 'all' ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + '<span class="cn">' + esc(label) + '</span><b>' + n + '</b></button>' : '';
     };
     var box = sheet('<h2>Рассылка</h2><p class="sub">Одно сообщение в выбранные чаты, по одному, с паузами</p>' +
       '<div class="scard pad"><div class="fld fldrow">Текст' + (M.templates.length ? '<button class="lnk" id="btpl">Шаблоны</button>' : '') + '</div>' +
@@ -1177,10 +1185,10 @@
       }).join('') + '</div>' +
       '<div class="slbl">Осторожность</div><div class="scard"><div class="srow"><div class="st"><b>Пауза между сообщениями</b><small>Случайная, в секундах, не меньше ' + PAUSE_FLOOR + '</small></div><input class="num" id="bmin" inputmode="numeric" value="' + S.bc.min + '"><span class="dash">–</span><input class="num" id="bmax" inputmode="numeric" value="' + S.bc.max + '"></div>' +
       '<div class="srow"><div class="st"><b>Не больше в день</b><small>С одного аккаунта, вместе с пересылками. И не больше ' + HOUR_MAX + ' в час</small></div><input class="num" id="blim" inputmode="numeric" value="' + S.bc.limit + '"></div></div>' +
-      '<button class="pbtn sticky" id="bgo">Начать рассылку</button><button class="gbtn" data-act="close">Отмена</button>', { tall: true });
+      '<button class="pbtn sticky" id="bgo" disabled>Выберите чаты</button><button class="gbtn" data-act="close">Отмена</button>', { tall: true });
     var shownIdx = function () { var out = []; all.forEach(function (r, i) { if (inF(bf, r)) out.push(i); }); return out; };
     var count = function () {
-      var n = Object.keys(picked).length; box.querySelector('#bn').textContent = n ? '· ' + n : ''; box.querySelector('#bgo').textContent = n ? 'Начать рассылку · ' + n : 'Начать рассылку';
+      var n = Object.keys(picked).length; box.querySelector('#bn').textContent = n ? '· ' + n : ''; var go = box.querySelector('#bgo'); go.disabled = !n; go.textContent = n ? 'Начать рассылку · ' + n : 'Выберите чаты';
       var sh = shownIdx(), sel = sh.filter(function (i) { return picked[i]; }).length, every = sh.length && sel === sh.length;
       box.querySelector('#bshown').textContent = 'Показано ' + sh.length + (sel ? ', отмечено ' + sel : '');
       var ba = box.querySelector('#ball'); ba.textContent = every ? 'Снять отметки' : 'Отметить всех (' + sh.length + ')'; ba.dataset.all = every ? '1' : ''; ba.hidden = !sh.length;
@@ -1917,7 +1925,7 @@
       '<button class="mi" data-go="report">' + ico('note') + '<span>Отчёт о входе<em>Попробуйте войти, затем отправьте файл. Только адреса запросов и ошибки, без переписки</em></span><small>' + readLog().length + '</small></button>' +
       (readLog().length ? '<button class="mi red" data-go="report-clear">' + ico('trash') + '<span>Очистить отчёт</span></button>' : '') + '</div>' +
       '<div class="slbl">Уведомления</div><div class="scard"><div class="srow"><div class="st"><small>iPhone замораживает веб-приложения в фоне, а у веб-версии Gem Space нет push-уведомлений. ' +
-      'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Лентой» и баннером сверху.</small></div></div></div>' +
+      'Поэтому о новых сообщениях Hivo Space сообщает, только пока открыт: счётчиками, «Входящими» и баннером сверху.</small></div></div></div>' +
       '<div class="slbl">Установка</div><div class="scard"><div class="srow"><div class="st"><small>' + installText() + '</small></div></div></div>' +
       '<p class="ver">Hivo Space ' + VERSION + ' для iPhone. Внутри обычная веб-версия Gem Space</p>', { tall: true });
     box.addEventListener('click', function (e) {

@@ -116,7 +116,7 @@ function bcForm(body) {
         <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в день с одного аккаунта"></span></div>
     </div>
     <div class="err"></div>
-    <button class="btn primary big wide" id="f-ok">Начать рассылку</button>
+    <button class="btn primary big wide" id="f-ok" disabled>Выберите чаты</button>
     <button class="btn ghost wide" id="f-cancel">Отмена</button>
   </div>`;
 
@@ -136,7 +136,7 @@ function bcForm(body) {
       const k = bcKey(c.account, c.name);
       const st = statusOf(k);
       return `<label class="bc-row"><input type="checkbox" data-k="${esc(k)}" ${bcDraft.picked.has(k) ? 'checked' : ''}>
-        <span class="bc-dot" style="background:${esc(a.color)}"></span><span class="bc-name">${esc(c.name)}</span>${st ? `<span class="st" style="--c:${esc(st.color)}"><i></i>${esc(st.name)}</span>` : ''}${tagsHtml(c.account, c.name)}<span class="bc-acc">${esc(a.name)}</span></label>`;
+        <span class="bc-dot" style="background:${esc(a.color)}"></span><span class="bc-name">${esc(c.name)}</span>${st ? `<span class="st" style="--c:${esc(st.color)}"><i></i><span>${esc(st.name)}</span></span>` : ''}${tagsHtml(c.account, c.name)}<span class="bc-acc">${esc(a.name)}</span></label>`;
     }).join('') : `<div class="hint bc-empty">${chats.length ? (bcDraft.f !== 'all' && !q ? 'Здесь чатов нет' : 'Ничего не найдено') : 'Список чатов ещё не загрузился. Откройте аккаунты и подождите немного.'}</div>`;
     list.querySelectorAll('input').forEach((cb) => { cb.onchange = () => { cb.checked ? bcDraft.picked.add(cb.dataset.k) : bcDraft.picked.delete(cb.dataset.k); count(); }; });
     chipEls.forEach((c) => { const on = c.dataset.f === bcDraft.f; c.classList.toggle('on', on); c.setAttribute('aria-selected', on); });
@@ -146,7 +146,8 @@ function bcForm(body) {
     const n = bcDraft.picked.size;
     $('#bc-n').textContent = n ? `· выбрано ${n}` : '';
     $('#bc-none').hidden = !n;
-    $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Начать рассылку';
+    $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Выберите чаты';
+    $('#f-ok').disabled = !n;
     if (n) $('#bc-list-err').textContent = '';
     const keys = shown.map((x) => bcKey(x.account, x.name));
     const all = keys.length > 0 && keys.every((k) => bcDraft.picked.has(k));
