@@ -91,9 +91,15 @@ pub struct Settings {
     pub patrol_slots: u32,
     pub patrol_visit: u32,
     pub notifications: bool,
+    /// «Тихие часы»: no notifications of new messages from `quiet_from` till `quiet_to` by the computer's clock
+    pub quiet: bool,
+    pub quiet_from: String,
+    pub quiet_to: String,
     /// show the message text in notifications
     pub notify_preview: bool,
     pub close_to_tray: bool,
+    /// «Запускать вместе с Windows» (lib.rs set_autostart)
+    pub autostart: bool,
     /// interface size in percent, for the rail and the Gem Space pages (80..=150)
     pub ui_scale: u32,
     /// broadcasts (рассылка): messages one account may send in a day
@@ -246,6 +252,20 @@ impl Settings {
             self.rail_view = RAIL_VIEWS[0].into();
         }
         self.chat_sort.clean();
+        if crate::night::parse_hm(&self.quiet_from).is_none() {
+            self.quiet_from = "22:00".into();
+        }
+        if crate::night::parse_hm(&self.quiet_to).is_none() {
+            self.quiet_to = "08:00".into();
+        }
+    }
+
+    /// A new message raises a notification at `minute` (since midnight): they are on and it is not «Тихие часы».
+    pub fn notifies_at(&self, minute: u32) -> bool {
+        use crate::night::{parse_hm, window_key};
+        self.notifications
+            && !(self.quiet
+                && parse_hm(&self.quiet_from).zip(parse_hm(&self.quiet_to)).is_some_and(|(from, to)| window_key(from, to, minute.into()).is_some()))
     }
 }
 
@@ -260,8 +280,12 @@ impl Default for Settings {
             patrol_slots: 2,
             patrol_visit: 30,
             notifications: true,
+            quiet: false,
+            quiet_from: "22:00".into(),
+            quiet_to: "08:00".into(),
             notify_preview: true,
             close_to_tray: true,
+            autostart: false,
             ui_scale: 100,
             bc_limit: 50,
             bc_pause_min: 25,
@@ -800,9 +824,14 @@ impl Store {
         }
         if b.platform == "windows" {
             if let Ok(s) = serde_json::from_value::<Settings>(b.settings) {
-                self.settings = s;
+                // the start with Windows is this computer's own (the registry), not the file's
+                self.settings = Settings { autostart: self.settings.autostart, ..s };
                 self.settings.clamp();
             }
+        } else if let Some(mut sort) = b.settings.get("chat_sort").and_then(|v| serde_json::from_value::<ChatSort>(v.clone()).ok()) {
+            // the sorting is the same everywhere: it comes from a file of any Hivo Space
+            sort.clean();
+            self.settings.chat_sort = sort;
         }
         if let Some(mut night) = b.night.and_then(|n| n.clean().ok()) {
             // accounts by the ids they have here
@@ -960,6 +989,17 @@ mod tests {
         assert!(check_net("[Interface]\nAddress = 10.0.0.2/32").is_err(), "an incomplete config is refused");
     }
     #[test]
+    fn quiet_hours_keep_notifications_back() {
+        let mut s = Settings { quiet: true, quiet_from: "x".into(), ..Settings::default() };
+        s.clamp();
+        assert_eq!([0, 7 * 60 + 59, 8 * 60, 12 * 60, 22 * 60].map(|m| s.notifies_at(m)), [false, false, true, true, false]);
+        s.quiet = false;
+        assert!(s.notifies_at(0));
+        s.notifications = false;
+        assert!(!s.notifies_at(12 * 60));
+    }
+
+    #[test]
     fn chat_sort_keeps_known_rules_once() {
         let mut c = ChatSort {
             enabled: true,
@@ -1062,7 +1102,7 @@ mod tests {
         let bad: Backup = serde_json::from_str(r#"{"app":"other","format":1,"platform":"windows"}"#).unwrap();
         assert!(s.restore(bad).is_err());
         let odd: Backup = serde_json::from_str(r##"{"app":"hovi-space","format":1,"platform":"android",
-            "settings":{"max_awake":2},
+            "settings":{"max_awake":2,"chat_sort":{"enabled":true,"rules":[{"id":"done","on":false}]}},
             "accounts":[{"id":"../x","name":"  ","color":"red","proxy":"ftp://h:1","pinned":true}],
             "labels":[{"id":"l1","name":"Оплата","color":"#00ff00"},{"id":"bad id","name":"x","color":"#000000"}],
             "chat_labels":{"../x|Чат":["l1","nope"],"nobar":["l1"]}}"##).unwrap();
@@ -1071,6 +1111,7 @@ mod tests {
         assert!(safe_id(&a.id) && a.id != "../x");
         assert_eq!((a.color.as_str(), a.proxy.is_none(), a.pinned), ("#3aa0ff", true, true));
         assert_eq!(s.settings.max_awake, Settings::default().max_awake); // an Android file keeps these settings
+        assert!(s.settings.chat_sort.enabled && s.settings.chat_sort.rules.len() == 4 && !s.settings.chat_sort.rules[0].on); // the sorting is common
         assert_eq!(s.labels.len(), 1);
         assert_eq!(s.chat_labels.get(&format!("{}|Чат", a.id)), Some(&vec!["l1".to_string()]));
         assert_eq!(s.chat_labels.len(), 1);

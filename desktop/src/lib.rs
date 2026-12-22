@@ -1104,7 +1104,7 @@ fn patrol(app: &AppHandle) {
         // would announce every old unread chat after a start)
         if let (Some(before), Some(name)) = (before.filter(|b| after > *b), name) {
             st.live.lock().unwrap().attention.insert(id.clone());
-            if settings.notifications {
+            if settings.notifies_at(local_minute()) {
                 let n = after - before;
                 let _ = app.notification().builder().title(name).body(format!("Новых чатов с сообщениями: {n}")).show();
             }
@@ -2932,6 +2932,26 @@ fn focus_js(on: bool) -> String {
     format!("window.__gemspaceFocus && window.__gemspaceFocus({on});")
 }
 
+/// «Запускать вместе с Windows», as in Hivo WA and Hivo Max: HKCU\\...\\Run, nothing else is touched.
+fn set_autostart(on: bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let mut cmd = std::process::Command::new("reg");
+        if on {
+            let Ok(exe) = std::env::current_exe() else { return };
+            cmd.args(["add", KEY, "/v", "Hivo Space", "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"]);
+        } else {
+            cmd.args(["delete", KEY, "/v", "Hivo Space", "/f"]);
+        }
+        let _ = cmd.creation_flags(CREATE_NO_WINDOW).status();
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
 #[tauri::command]
 async fn set_settings(app: AppHandle, mut settings: Settings) {
     settings.clamp();
@@ -2940,10 +2960,14 @@ async fn set_settings(app: AppHandle, mut settings: Settings) {
         let mut store = st.store.lock().unwrap();
         let rescale = store.settings.ui_scale != settings.ui_scale;
         let relayout = store.settings.rail_view != settings.rail_view;
+        let autostart = (store.settings.autostart != settings.autostart).then_some(settings.autostart);
         store.settings = settings;
-        (rescale, relayout)
+        (rescale, relayout, autostart)
     };
-    let (rescale, relayout) = rescale;
+    let (rescale, relayout, autostart) = rescale;
+    if let Some(on) = autostart {
+        set_autostart(on);
+    }
     if rescale {
         apply_scale(&app);
     } else if relayout {
@@ -3031,7 +3055,7 @@ async fn acc_notify(app: AppHandle, webview: Webview, title: String, body: Strin
     if focused && active.as_deref() == Some(id.as_str()) {
         return; // the user is looking at this account
     }
-    if !settings.notifications {
+    if !settings.notifies_at(local_minute()) {
         return;
     }
     let title = title.chars().take(120).collect::<String>();

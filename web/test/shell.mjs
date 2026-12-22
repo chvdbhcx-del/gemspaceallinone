@@ -109,6 +109,22 @@ try {
   await p.waitForTimeout(2200);
   same((await p.sent('a1')).length, 1, 'an account left out gets no answer of the AI');
 
+  // «Тихие часы»: all day (from = to) no banner of a new message, the feed still gets it
+  await p.st((S) => { S.quiet = { on: true, from: '00:00', to: '00:00' }; });
+  await p.evaluate(() => { document.querySelector('#toast').hidden = true; });
+  await p.say('a2', { ...msg, nid: 20, title: 'Клиент 2', kind: 'group', body: 'Ночью' });
+  same(await p.st((S) => [document.querySelector('#toast').hidden, S.feed[0].body]), [true, 'Ночью'], 'quiet hours: no banner, the feed goes on');
+  await p.st((S) => { S.quiet.on = false; });
+  await p.say('a2', { ...msg, nid: 21, title: 'Клиент 2', kind: 'group', body: 'Днём' });
+  same(await p.st(() => document.querySelector('#toast').hidden), false, 'and the banner is back after them');
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-s="quiet"]');
+  await p.fill('[data-q="from"]', '23:30');
+  same(await p.st((S) => S.quiet), { on: true, from: '23:30', to: '00:00' }, 'quiet hours are set in the settings');
+  await p.click('[data-s="quiet"]');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+
   // «Функции»: an item can be hidden
   await p.evaluate(() => window.__hoviShell.settings());
   await p.click('[data-feat="bc"]');
@@ -118,6 +134,23 @@ try {
   same(await p.$$eval('#fmenu b', (x) => x.map((e) => e.textContent)), ['Входящие', 'Автоответы'], 'a hidden item is not in «Функции»');
   await p.mouse.click(200, 200);
   await p.waitForTimeout(300);
+
+  // «Сортировка чатов»: by time while it is off, then by the rules in the user's order
+  await p.evaluate(() => window.__hoviShell.show('chats'));
+  await p.click('[data-tab="chats"]');
+  await p.st((S) => { S.keep = [S.meta.chat_status, S.chatLabels]; S.meta.chat_status = { 'a2|Клиент 1': 's-done', 'a2|Клиент 2': 's-wait' }; S.chatLabels = { 'a2|Клиент 3': ['l1'] }; });
+  const order = () => p.evaluate(() => { window.__hoviShell.renderList(); return [...document.querySelectorAll('#rows [data-acc="a2"]')].map((e) => e.dataset.chat); });
+  const byTime = await order();
+  await p.evaluate(() => window.__hoviShell.settings());
+  await p.click('[data-go="sort"]');
+  await p.click('#sorton');
+  same([byTime, await order()], [['Клиент 3', 'Клиент 2', 'Клиент 1', 'Клиент 0'], ['Клиент 0', 'Клиент 2', 'Клиент 3', 'Клиент 1']], 'sorting: off by time, on by the rules');
+  await p.click('#sortrules [data-rule="0"]');
+  await p.click('#sortrules [data-mv="3"][data-d="-1"]');
+  same([await order(), await p.st((S) => S.sort.rules.map((r) => r.id + (r.on ? '+' : '-')))], [['Клиент 2', 'Клиент 3', 'Клиент 0', 'Клиент 1'], ['unread-', 'status+', 'done+', 'labels+']], 'sorting: a rule off and a rule moved');
+  await p.click('#sheet [data-act="close"]');
+  await p.waitForTimeout(400);
+  await p.st((S) => { S.meta.chat_status = S.keep[0]; S.chatLabels = S.keep[1]; delete S.keep; });
 
   // deleting an account takes its answers' books with it
   await p.st((S) => { S.rp.waiting = { 'a1|X': { account: 'a1', chat: 'X', text: 't', at: 1 } }; S.night.done = { 'a1|X': 5, 'a2|Y': 5 }; S.ai.handoff = { 'a1|X': 1 }; });

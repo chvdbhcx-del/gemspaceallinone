@@ -1065,6 +1065,7 @@ function colorPicker(current) {
 }
 
 const GLOBE = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15.7 15.7 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4zm.8 2h3a15.7 15.7 0 0 0 1.4 3.6A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.4-3.6C8 5.6 7.6 6.8 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6c.6-1.1 1.1-2.3 1.4-3.6h3a8 8 0 0 1-4.4 3.6zm1.7-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4z';
+const POWER_PATH = 'M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.41-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z';
 const MOON_PATH = 'M20 15.3A8.5 8.5 0 0 1 8.7 4a8.5 8.5 0 1 0 11.3 11.3z';
 const BELL_PATH = 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z';
 const TEXT_PATH = 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 9h12v2H6zm8 5H6v-2h8zm4-6H6V6h12z';
@@ -1581,9 +1582,13 @@ async function openOverlay(kind, a) {
       <div class="set-label">Общие</div>
       <div class="af-card set-card">
         ${row(BELL_PATH, 's-notif', s.notifications, 'Уведомления', 'О новых сообщениях во всех аккаунтах')}
+        ${row(CLOCK_PATH, 's-quiet', s.quiet, 'Тихие часы', 'В это время нет уведомлений о новых сообщениях. Счётчики и «Входящие» работают, напоминания приходят')}
+        <div class="night-box quiet-box${s.quiet ? ' open' : ''}" id="s-quiet-box"><div class="night-times">
+          <label>С <input type="time" id="s-quiet-from" value="${esc(s.quiet_from || '22:00')}"></label><label>до <input type="time" id="s-quiet-to" value="${esc(s.quiet_to || '08:00')}"></label></div></div>
         ${row(TEXT_PATH, 's-preview', s.notify_preview, 'Текст сообщения', 'Показывать в уведомлении, а не только имя')}
         ${row(CHATS_PATH, 's-personal', state.accounts.length > 0 && state.accounts.every((x) => x.personal_only), 'Только личные сообщения', personalHint())}
         ${row(TRAY_PATH, 's-tray', s.close_to_tray, 'Сворачивать в трей', 'Кнопка закрытия сворачивает окно в трей, уведомления продолжают приходить')}
+        ${row(POWER_PATH, 's-auto', s.autostart, 'Запускать вместе с Windows', 'Hivo Space откроется после входа в систему')}
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(VIEW_PATH)}</span><span class="af-txt"><b>Вид панели аккаунтов</b><small id="s-view-hint">${esc(VIEWS.find(([v]) => v === railView())[2])}</small></span></div>
@@ -1925,6 +1930,9 @@ async function openOverlay(kind, a) {
     const formSettings = () => ({
       ...state.settings, // the broadcast settings live in the same struct: a missing field would reset them
       notifications: $('#s-notif').checked,
+      quiet: $('#s-quiet').checked,
+      quiet_from: $('#s-quiet-from').value || state.settings.quiet_from,
+      quiet_to: $('#s-quiet-to').value || state.settings.quiet_to,
       notify_preview: $('#s-preview').checked,
       sleep_enabled: $('#s-sleep').checked,
       max_awake: clampMax(),
@@ -1932,6 +1940,7 @@ async function openOverlay(kind, a) {
       patrol_pace: ($('#s-pace .on') || {}).dataset?.v === 'custom' ? 'custom' : 'auto',
       ...(() => { const own = paceOwn(); return { patrol_every: own.every, patrol_slots: own.slots, patrol_visit: own.visit }; })(),
       close_to_tray: $('#s-tray').checked,
+      autostart: $('#s-auto').checked,
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       find_on_rail: $('#s-find').checked,
@@ -1939,7 +1948,7 @@ async function openOverlay(kind, a) {
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'quiet', 'quiet_from', 'quiet_to', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'autostart', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply']
       .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'find_on_rail' ? state.settings[k] === true : k.startsWith('rail_') ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       const aiNow = formAi();
@@ -2019,6 +2028,7 @@ async function openOverlay(kind, a) {
       }).join('');
     }
     paintSort();
+    $('#s-quiet').addEventListener('change', (e) => $('#s-quiet-box').classList.toggle('open', e.target.checked));
     $('#s-sort-rules').addEventListener('change', (e) => { const i = e.target.dataset.sort; if (i != null) sortRules[Number(i)].on = e.target.checked; });
     $('#s-sort-rules').addEventListener('click', (e) => {
       const b = e.target.closest('[data-mv]'); if (!b) return;
