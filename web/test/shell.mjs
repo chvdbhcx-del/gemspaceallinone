@@ -199,6 +199,34 @@ try {
   same(await p.st(() => JSON.parse(localStorage.getItem('hovi-shell')).bcRun), null, 'broadcast: nothing is left to restore when it is over');
   await p.context().close();
 
+  // «Блокировка» (hovi/lock.js): the password, the closed screen, the menu, the wait after wrong passwords, the auto-lock
+  p = await shell({});
+  await p.evaluate(() => { document.querySelector('#dock [data-act="settings"]').click(); document.querySelector('[data-go="lock"]').click(); document.querySelector('[data-lk="set"]').click(); });
+  const tryOpen = async (t) => {
+    await p.fill('#lock input', t); await p.click('#lock .pbtn');
+    await p.waitForFunction(() => !document.querySelector('#lock') || (document.querySelector('#lock .lk-note.bad') && !document.querySelector('#lock input').value));
+    return p.evaluate(() => { const n = document.querySelector('#lock .lk-note'); return n ? n.textContent : 'открыто'; });
+  };
+  const formSays = async (a1, a2) => { await p.fill('[data-f="fresh"]', a1); await p.fill('[data-f="again"]', a2); await p.click('.lk-form .pbtn'); return p.textContent('.lk-form .lk-note'); };
+  same([await formSays('123', '123'), await formSays('1234', '12345')], ['Не короче 4 символов', 'Пароли не совпадают'], 'lock: a short or a mistyped password is not taken');
+  await formSays('верный', 'верный').catch(() => {});
+  await p.waitForSelector('[data-lk="now"]');
+  same(await p.evaluate(() => { const l = localStorage.getItem('hovi-lock'); return [l.includes('верный'), JSON.parse(l).hash.length]; }), [false, 44], 'lock: only the hash is kept');
+  await p.selectOption('.lk-auto', '5');
+  await p.evaluate(() => { document.querySelector('[data-act="close"]').click(); document.querySelector('#dock [data-act="feats"]').click(); [...document.querySelectorAll('#fmenu button')].find((x) => /Заблокировать/.test(x.textContent)).click(); });
+  same(await p.evaluate(() => [...document.querySelectorAll('body > *:not(#lock):not(script), #pages iframe')].every((x) => getComputedStyle(x).visibility === 'hidden')), true, 'lock: nothing of the app shows');
+  await p.say('a1', { t: 'notify', title: 'Клиент 1', body: 'секрет', nid: 'n1' });
+  same(await p.evaluate(() => [document.querySelector('#toast').hidden || getComputedStyle(document.querySelector('#toast')).visibility === 'hidden', __hoviShell.S.feed[0].body]), [true, 'секрет'], 'lock: no banner, the feed goes on');
+  same([await tryOpen('нет'), await tryOpen('верный')], ['Неверный пароль', 'открыто'], 'lock: only the right password opens');
+  const away = (min) => p.evaluate((m) => { const now = Date.now; const hide = (v) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }; hide(true); Date.now = () => now() + m * 60000; hide(false); Date.now = now; return !!document.querySelector('#lock'); }, min);
+  same([await away(4), await away(6)], [false, true], 'lock: closes by itself after the time in the background');
+  let last = '';
+  for (let i = 0; i < 5; i++) last = await tryOpen('нет');
+  same([/подождите (30|29) с/.test(last), await p.evaluate(() => document.querySelector('#lock .pbtn').disabled)], [true, true], 'lock: five wrong passwords make it wait');
+  await p.reload();
+  same(await p.evaluate(() => !!document.querySelector('#lock')), true, 'lock: closed after a new start');
+  await p.context().close();
+
   // big pictures never push the notes out of the storage; a full storage is said aloud
   p = await shell({});
   await p.say('a1', chats(200, { avatar: 'data:image/png;base64,' + 'A'.repeat(50000) }));
