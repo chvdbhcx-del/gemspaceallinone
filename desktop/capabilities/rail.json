@@ -34,6 +34,7 @@
     "allow-set-templates",
     "allow-template-insert",
     "allow-chat-leave",
+    "allow-chats-read",
     "allow-backup-export",
     "allow-backup-import",
     "allow-login-report",
