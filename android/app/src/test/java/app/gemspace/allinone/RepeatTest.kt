@@ -32,6 +32,19 @@ class RepeatTest {
         assertTrue(b.waiting.isEmpty())
     }
 
+    @Test fun aMessageTypedByHandWaitsUntilSomebodyWrites() {
+        val c = on(); val b = RepeatBook()
+        assertEquals(null, b.wrote(c, "a", "Ирина", "first", "Добрый день", 1990, 2000))
+        assertEquals("Добрый день", b.waiting["a|Ирина"]?.text)
+        assertEquals("an old message", null, b.wrote(c, "a", "Ирина", "client", "", 900, 3000))
+        assertEquals("Вы написали сами", b.wrote(c, "a", "Ирина", "me", "", 4000, 4000))
+        b.wrote(c, "a", "Ирина", "first", "Снова", 5000, 5000)
+        assertTrue(b.waiting.isEmpty())
+        b.wrote(c, "a", "Олег", "first", "Привет", 5000, 5000)
+        assertEquals("Клиент ответил", b.wrote(c, "a", "Олег", "client", "", 6000, 6000))
+        assertFalse(worthRetry("E_ANSWERED: В чате уже есть новое сообщение"))
+    }
+
     @Test fun lateChatsAreGivenUpAndTheDayIsLimited() {
         val c = on(); val b = RepeatBook()
         b.sentByUs(c, "a", "Иван", "x", 2000)

@@ -1628,7 +1628,7 @@ async function openOverlay(kind, a) {
         ${railRow(CHATS_PATH, 'rail_feed', 'Все чаты', 'Чаты всех аккаунтов одним списком', 'feed')}
         ${railRow(MEGA_PATH, 'rail_bcast', 'Рассылка', 'Одно сообщение в выбранные чаты', 'bcast')}
         ${railRow(ROBOT_PATH, 'rail_autoreply', 'Автоответы', 'В нерабочее время и ответы ИИ', 'autoreply')}
-        ${railRow(REPEAT_PATH, 'rail_repeat', 'Автоповтор', 'Повтор рассылки тем, кто не ответил', 'repeat')}
+        ${railRow(REPEAT_PATH, 'rail_repeat', 'Автоповтор', 'Ещё одно сообщение тем, кто не ответил', 'repeat')}
         ${row(FIND_PATH, 's-find', s.find_on_rail === true, 'Поиск', 'Без кнопки поиск аккаунтов открывается по Ctrl+K')}
       </div>
       <div class="set-label">Спящий режим</div>

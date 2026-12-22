@@ -113,6 +113,29 @@ pub fn still_ours(preview: &str, text: &str) -> bool {
 }
 
 impl Book {
+    /// Somebody wrote in a personal chat (shared/forward.js). "first": the user's only message there waits for an answer
+    /// like a broadcast's. "me" and "client": no repeat any more; returns why, for the journal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn wrote(&mut self, c: &Config, account: &str, chat: &str, who: &str, text: &str, at: u64, now_ms: u64) -> Option<&'static str> {
+        let why = match who {
+            "first" => {
+                if !text.is_empty() && text.chars().count() <= 4000 {
+                    self.sent_by_us(c, account, chat, text, now_ms);
+                }
+                return None;
+            }
+            "me" => "Вы написали сами",
+            "client" => "Клиент ответил",
+            _ => return None,
+        };
+        // a message from before ours comes with every chat that is opened
+        if self.waiting.get(&key(account, chat)).is_none_or(|t| at <= t.at) {
+            return None;
+        }
+        self.answered(account, chat);
+        Some(why)
+    }
+
     /// A broadcast message went: the chat waits for an answer (first message only, once per chat).
     pub fn sent_by_us(&mut self, c: &Config, account: &str, chat: &str, text: &str, now_ms: u64) {
         let k = key(account, chat);
@@ -232,6 +255,25 @@ mod tests {
         assert!(b.due(&c, 1000 + 25 * H, 12 * 60).is_empty());
         b.sent_by_us(&c, "a", "Ирина", "Снова", 1000 + 26 * H);
         assert!(b.waiting.is_empty(), "a chat gets one repeat at most");
+    }
+
+    #[test]
+    fn a_message_typed_by_hand_waits_until_somebody_writes() {
+        let c = on();
+        let mut b = Book::default();
+        assert_eq!(b.wrote(&c, "a", "Ирина", "first", "Добрый день", 990, 1000), None);
+        assert_eq!(b.waiting["a|Ирина"].text, "Добрый день");
+        assert_eq!(b.wrote(&c, "a", "Ирина", "client", "", 900, 2000), None, "an old message");
+        assert_eq!(b.waiting.len(), 1);
+        assert_eq!(b.wrote(&c, "a", "Ирина", "me", "", 3000, 3000), Some("Вы написали сами"));
+        assert!(b.waiting.is_empty());
+        b.wrote(&c, "a", "Ирина", "first", "Снова", 4000, 4000);
+        assert!(b.waiting.is_empty(), "never again in this chat");
+        b.wrote(&c, "a", "Олег", "first", "Привет", 4000, 4000);
+        assert_eq!(b.wrote(&c, "a", "Олег", "client", "", 5000, 5000), Some("Клиент ответил"));
+        b.wrote(&Config::default(), "a", "Лиза", "first", "Привет", 4000, 4000);
+        b.wrote(&c, "a", "Лиза", "first", &"я".repeat(4001), 4000, 4000);
+        assert!(b.waiting.is_empty(), "switched off, or too long to send again");
     }
 
     #[test]

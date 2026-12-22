@@ -216,6 +216,40 @@ async function main() {
   assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), from + 4, 'nothing goes out when a file did not upload');
   console.log('ok  photos and files: asked for once, uploaded once, sent with the text');
 
+  // ---- «Автоповтор»: messages typed by hand (shared/forward.js, `wrote`) ----
+  const wrote = await b.evaluate(async () => {
+    const st = window.__gsStores, gs = st.GroupsStore, now = Date.now();
+    st.UsersStore.Me = { id: 'me' };
+    let GD; window.webpackChunkgemspace.push([['t'], {}, (r) => { GD = r(101).default; }]);
+    const chat = (id, title, all, msgs, type) => gs.data.set(id, { id, title, type: type || 'group.private.single', canSendMessages: true, messagesStore: { isLoadedFirstMessages: all, messages: msgs || [] } });
+    const msg = (uuid, from, text, at) => ({ id: 'id' + uuid, clientUuid: uuid, senderId: from, serverTime: at || now, payload: { payloadType: 'RichText', text } });
+    // as Gem Space does: its own message is shown as being sent, then the server's one takes its place
+    const type = (id, uuid, text) => {
+      const l = gs.data.get(id).messagesStore.messages;
+      GD.messaging.updateOldOrFakeMessages({ groupId: id, messages: [{ clientUuid: uuid, isFake: true, senderId: 'me', payload: { payloadType: 'RichText', text } }] });
+      l.push(msg(uuid, 'me', text));
+      GD.messaging.updateOldOrFakeMessages({ groupId: id, messages: [msg(uuid, 'me', text)] });
+    };
+    const calls = () => window.__calls.filter((x) => x[0] === 'acc_meta' && x[1].edit.wrote).map((x) => x[1].edit);
+    chat('w1', 'Новый', true); chat('w2', 'Старый', true, [msg('o', 'client', 'Привет', 5)]); chat('w3', 'Не весь', false); chat('w4', 'Группа', true, [], 'group.private');
+    type('w1', 'u1', 'Добрый день'); type('w1', 'u2', 'Ещё одно'); type('w2', 'u3', 'Да'); type('w3', 'u4', 'Алло'); type('w4', 'u5', 'Всем');
+    GD.messaging.updateOldOrFakeMessages({ groupId: 'w1', messages: [msg('u6', 'client', 'Слушаю')] });
+    // history of an opened chat, and a message sent from the phone
+    GD.messaging.updateOldOrFakeMessages({ groupId: 'w2', messages: [msg('o', 'client', 'Привет', 5), msg('u7', 'me', 'С телефона')] });
+    return calls().map((e) => [e.wrote, e.chat, e.text || '', e.at === now]);
+  });
+  assert.deepStrictEqual(wrote, [['first', 'Новый', 'Добрый день', true], ['me', 'Новый', '', true], ['me', 'Старый', '', true], ['me', 'Не весь', '', true], ['client', 'Новый', '', true]], 'who wrote: ' + JSON.stringify(wrote));
+  const again = async (last, token) => {
+    await b.evaluate((l) => { window.__gsStores.GroupsStore.data.get('w1').lastMessage = l; }, last);
+    return b.evaluate(([t, s]) => window.__hoviSendBg('Новый', 'Напомню', t, [], s), [token, 1e12]).then(() => answer(b, token));
+  };
+  const pay = { payloadType: 'RichText', text: 'x' };
+  assert.match((await again({ senderId: 'client', serverTime: 1e12 + 5, payload: pay }, 'rp1')).error, /^E_ANSWERED/, 'the client wrote last');
+  assert.match((await again({ senderId: 'me', serverTime: 1e12 + 3.6e6, payload: pay }, 'rp2')).error, /^E_ANSWERED/, 'the user wrote later');
+  assert.ok((await again({ senderId: 'me', serverTime: 1e12 + 5, payload: pay }, 'rp3')).ok, 'nobody wrote since: the repeat goes');
+  await b.evaluate(() => ['w1', 'w2', 'w3', 'w4'].forEach((k) => window.__gsStores.GroupsStore.data.delete(k)));
+  console.log('ok  auto-repeat: the first message typed by hand, later ones, the client; no repeat after them');
+
   // ---- «Покинуть группу» / «Удалить чат» (shared/forward.js __hoviGone) and the kind of each chat ----
   await b.waitForFunction(() => window.__calls.filter((x) => x[0] === 'acc_chats').some((x) => x[1].chats.some((c) => c.kind)), null, { timeout: 15000 });
   const kinds = await b.evaluate(() => {
