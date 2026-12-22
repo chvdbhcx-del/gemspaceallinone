@@ -45,6 +45,7 @@
     "allow-send-wait",
     "allow-bc-save",
     "allow-bc-saved",
+    "allow-bc-pick",
     "allow-check-update",
     "allow-install-update",
     "allow-hotkey",

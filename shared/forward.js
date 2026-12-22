@@ -45,6 +45,7 @@
 
   var GD = null; // the app's services: messaging, app (popups)...
   var ROOT = null; // the stores: GroupsStore, UsersStore...
+  var UP = null; // the file uploader (uploadFileWithUrl), found when a broadcast first has files
   var tried = 0;
   function internals(force) {
     if (GD && ROOT) return hooked() || (hook(), hooked());
@@ -74,6 +75,25 @@
     }
     if (GD && ROOT) hook();
     return !!(GD && ROOT) && hooked();
+  }
+
+  function uploader() {
+    if (UP) return UP;
+    var req = null;
+    try {
+      var key = Object.keys(window).filter(function (k) { return /^webpackChunk/.test(k); })[0];
+      window[key].push([['hovi-upload-' + Date.now()], {}, function (r) { req = r; }]);
+    } catch (e) {}
+    if (!req || !req.m) return null;
+    for (var id in req.m) {
+      var src = '';
+      try { src = Function.prototype.toString.call(req.m[id]); } catch (e) { continue; }
+      if (!/uploadFileWithUrl:\(\)=>/.test(src)) continue;
+      var d = null;
+      try { d = req(id).default; } catch (e) {}
+      if (d && typeof d.uploadFileWithUrl === 'function') return (UP = d);
+    }
+    return null;
   }
 
   // what happens to the messages we send: Gem Space hands the server's answer to these two
@@ -981,8 +1001,96 @@
     })().catch(function (e) { answer(false, String((e && e.message) || e)); }).then(function () { goneBusy = false; });
   };
 
+  // ---------- photos and files of a broadcast ----------
+  // Hivo Space hands a file's bytes over once per page, in base64 parts (__hoviBcPart; on iPhone the file itself
+  // comes with the message). Each file is put on Gem Space's server once, with Gem Space's own uploader, and then
+  // goes to every chat by its address, the way a forwarded file does.
+  var FILE_WAIT = 60000, FILE_RATE = 50; // ms for each upload, plus a millisecond per 50 bytes (50 KB a second)
+  var bcFiles = {}; // file id -> { parts, size, up: promise of the payload }
+  window.__hoviBcPart = function (id, b64, first, last) {
+    try {
+      var f = first ? (bcFiles[id] = { parts: [], ready: false, up: null }) : bcFiles[id];
+      if (!f || f.ready) return;
+      var bin = atob(b64), a = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+      f.parts.push(a);
+      f.ready = !!last;
+    } catch (e) { delete bcFiles[id]; }
+  };
+  function limited(p, ms, what) {
+    return new Promise(function (ok, no) {
+      var t = setTimeout(function () { no(new Error(what)); }, ms);
+      p.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); no(e); });
+    });
+  }
+  function shape(file) {
+    var url = URL.createObjectURL(file), kind = file.type.split('/')[0];
+    var end = function (v) { URL.revokeObjectURL(url); return v; };
+    if (kind === 'image' && file.type !== 'image/svg+xml') {
+      return limited(new Promise(function (ok, no) {
+        var im = new Image();
+        im.onload = function () { ok({ payloadType: 'Image', graphicSize: { width: im.naturalWidth, height: im.naturalHeight } }); };
+        im.onerror = no;
+        im.src = url;
+      }), 20000, 'image').then(end, function () { return end(null); });
+    }
+    if (kind === 'video') {
+      return limited(new Promise(function (ok, no) {
+        var v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto';
+        v.onerror = no;
+        v.onloadeddata = function () { v.onloadeddata = null; v.currentTime = 0.01; };
+        v.onseeked = function () {
+          if (!v.videoWidth || !v.videoHeight) return no(new Error('video'));
+          var c = document.createElement('canvas');
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          c.getContext('2d').drawImage(v, 0, 0);
+          c.toBlob(function (b) { ok({ payloadType: 'Video', graphicSize: { width: c.width, height: c.height }, duration: v.duration, thumb: b }); v.removeAttribute('src'); v.load(); }, 'image/jpeg', 0.8);
+        };
+        v.src = url;
+      }), 20000, 'video').then(end, function () { return end(null); });
+    }
+    return Promise.resolve(end(null));
+  }
+  // what goes into the message: the same fields as Gem Space's own Image / Video / File payloads, already uploaded
+  function uploadOne(x) {
+    var f = bcFiles[x.id] || (bcFiles[x.id] = { parts: [], ready: true, up: null });
+    if (f.up) return f.up;
+    var up = uploader();
+    var file = new File(x.blob ? [x.blob] : f.parts, x.name, { type: x.mime || 'application/octet-stream' });
+    var ms = FILE_WAIT + file.size / FILE_RATE;
+    f.up = (async function () {
+      var lim = GD.premium && GD.premium.checkFilesSizeLimit ? GD.premium.checkFilesSizeLimit([file]) : null;
+      if (lim && lim.result === false) throw new Error('файл больше, чем Gem Space разрешает этому аккаунту');
+      var sh = await shape(file);
+      var put = await limited(up.uploadFileWithUrl(file, x.name, file.type), ms, 'время загрузки вышло');
+      if (!put || !put.publicUrl) throw new Error('нет адреса файла');
+      var p = { payloadType: 'File', fileName: x.name, fileSize: file.size, mimeType: file.type, url: put.publicUrl, uploaded: true };
+      if (sh) {
+        p.payloadType = sh.payloadType; p.graphicSize = sh.graphicSize;
+        if (sh.duration) p.duration = sh.duration;
+        if (sh.thumb) {
+          try { p.previewUrl = (await limited(up.uploadFileWithUrl(sh.thumb, 'thumbnail-' + x.name + '.jpg', 'image/jpeg'), FILE_WAIT, 'thumb')).publicUrl; }
+          catch (e) { p = { payloadType: 'File', fileName: x.name, fileSize: file.size, mimeType: file.type, url: put.publicUrl, uploaded: true }; }
+        }
+      }
+      f.parts = []; // it is on the server now
+      return p;
+    })();
+    // a failed upload is tried anew with the next chat
+    f.up.catch(function () { f.up = null; });
+    return f.up;
+  }
+  // one file: the text is its caption; several: the text first, then the files, as Gem Space's own window sends them
+  function withFiles(body, ups) {
+    if (ups.length === 1) return [Object.assign({}, ups[0], { comment: body })];
+    return (body ? [textPayload(body)] : []).concat(ups.map(function (u) { return Object.assign({}, u, { comment: '' }); }));
+  }
+
   var bgBusy = false;
-  window.__hoviSendBg = function (name, body, token) {
+  // `files` (may be missing): [{ id, name, mime, size, blob? }]; "E_FILES" = this page has not got their bytes yet
+  window.__hoviSendBg = function (name, body, token, files) {
+    files = Array.isArray(files) ? files : [];
     function answer(ok, error) {
       try {
         if (typeof token === 'function') token(ok, error || '');
@@ -990,10 +1098,14 @@
       } catch (e) {}
     }
     name = String(name || ''); body = String(body || '').replace(/\r\n?/g, '\n');
-    if (!name || !body.trim()) return answer(false, 'Пустой текст');
+    if (!name || !(body.trim() || files.length)) return answer(false, 'Пустой текст');
     if (bgBusy) return answer(false, 'Предыдущее сообщение ещё отправляется');
     if (run && !run.done) return answer(false, 'В этом аккаунте идёт пересылка без имени');
     if (!internals(true)) return answer(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+    if (files.length && !uploader()) return answer(false, 'E_NOFILES: Gem Space изменился, файлы сейчас не отправить');
+    if (files.some(function (f) { return !f.blob && !(bcFiles[f.id] && bcFiles[f.id].ready); })) return answer(false, 'E_FILES');
+    // files of an earlier broadcast are not kept
+    if (files.length) Object.keys(bcFiles).forEach(function (id) { if (!files.some(function (f) { return f.id === id; })) delete bcFiles[id]; });
     function done(ok, error) { bgBusy = false; answer(ok, error); }
     bgBusy = true;
     (async function () {
@@ -1008,8 +1120,25 @@
       if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, 'Нельзя писать в этот чат');
       if (ROOT.GroupsStore.activeGroupId === get(g, 'id') && draft()) return done(false, 'В поле уже есть черновик, чат пропущен');
       if (!hooked()) return done(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
-      var res = await sendOne(get(g, 'id'), textPayload(body));
+      var msgs = [textPayload(body)], went = 0;
+      if (files.length) {
+        var ups = [];
+        for (var i = 0; i < files.length; i++) {
+          try { ups.push(await uploadOne(files[i])); }
+          catch (e) { return done(false, 'Файл «' + files[i].name + '» не загрузился: ' + (e && e.message || e)); }
+        }
+        if (!hooked()) return done(false, 'E_NOFILES: Gem Space изменился, файлы сейчас не отправить');
+        msgs = withFiles(body, ups);
+      }
+      var res = { ok: false, code: '' };
+      for (; went < msgs.length; went++) {
+        if (went) await new Promise(function (ok) { setTimeout(ok, rand(0.8, 1.8)); });
+        res = await sendOne(get(g, 'id'), msgs[went]);
+        if (!res.ok) break;
+      }
       if (res.ok) return done(true, '');
+      // some of it reached the chat: it is never sent there again, and the run stops
+      if (went) return done(false, 'TIMEOUT: ушло не всё (' + went + ' из ' + msgs.length + '), проверьте чат');
       var code = String(res.code || '');
       if (code === 'TIMEOUT') return done(false, 'TIMEOUT: Gem Space не подтвердил отправку, сообщение могло уйти');
       if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) return done(false, 'Нельзя писать в этот чат (' + code + ')');

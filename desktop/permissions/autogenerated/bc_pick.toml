@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bc-pick"
+description = "Enables the bc_pick command without any pre-configured scope."
+commands.allow = ["bc_pick"]
+
+[[permission]]
+identifier = "deny-bc-pick"
+description = "Denies the bc_pick command without any pre-configured scope."
+commands.deny = ["bc_pick"]

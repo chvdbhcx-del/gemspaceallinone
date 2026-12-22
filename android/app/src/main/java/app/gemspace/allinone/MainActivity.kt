@@ -216,6 +216,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // «Добавить фото или файл» of a broadcast: the open form takes what was picked
+    private var bcPicked: ((List<Uri>) -> Unit)? = null
+    private val bcPick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> bcPicked?.invoke(uris) }
+
     private val backupOpen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         try {
@@ -2787,7 +2791,9 @@ class MainActivity : AppCompatActivity() {
     // The page answers through the bridge ("sent").
     /** [visible]: this message goes the visible way (the account opened, the text typed) */
     private class BcItem(val account: String, val name: String) { var status = "wait"; var error = ""; var visible = false }
-    private class Bc(val items: List<BcItem>, val text: String) {
+    private class Bc(val items: List<BcItem>, val text: String, val files: List<BcFile> = emptyList()) {
+        /** the page has been given the files for the message in flight: asked again, it is an error */
+        var handed = false
         var i = 0; var stop = false; var done = false; var nextAt = 0L; var reason = ""; var fails = 0; var token = ""; var waitedMs = 0
         var sent = 0; var note = ""
         /** tokens the page did not answer in time, and their account: a late "sent" still counts against the limits */
@@ -2847,12 +2853,56 @@ class MainActivity : AppCompatActivity() {
             }
         })
         // a broadcast cut short by the app ending (bcRestore): its text and the chats not yet sent, ready to go on
-        bcResume?.let { (t, keys) ->
+        bcResume?.let { (t, keys, _) ->
             textField.setText(t)
             picked += keys.filter { k -> all.any { (a, c, _) -> "${a.id}|${c.name}" == k } }
         }
         // helpers start at the field's edge, in line with the field and its label
         c1.addView(TextView(this).apply { text = "{имя} заменится на имя из чата, например «Ирина»."; textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0) })
+        // photos and files: copied to the app's folder as they are picked (BcFiles), so the broadcast keeps them
+        val files = ArrayList(bcResume?.third.orEmpty())
+        val fileList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val fileHint = TextView(this).apply { textSize = 12f; setTextColor(muted); setPadding(0, dp(2), 0, 0) }
+        var filesChanged: () -> Unit = {}
+        fun drawFiles() {
+            fileList.removeAllViews()
+            for (f in files.toList()) fileList.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48)
+                addView(TextView(context).apply { text = f.name; textSize = 15f; setTextColor(fg); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(context).apply { text = BcFiles.sizeText(f.size); textSize = 12f; setTextColor(muted); setPadding(dp(10), 0, dp(4), 0) })
+                addView(TextView(context).apply {
+                    text = "Убрать"; textSize = 14f; typeface = fontHeavy; setTextColor(ContextCompat.getColor(context, R.color.accentText))
+                    minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, 0, 0); contentDescription = "Убрать «${f.name}»"
+                    setOnClickListener { files.remove(f); drawFiles(); filesChanged() }
+                })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val n = files.size
+            fileHint.visibility = if (n == 0) View.GONE else View.VISIBLE
+            fileHint.text = if (n < 2) "Текст уйдёт подписью к файлу."
+                else "Сначала уйдёт текст, потом $n ${plural(n, "файл", "файла", "файлов")}. В лимитах это ${n + 1} ${plural(n + 1, "сообщение", "сообщения", "сообщений")} на чат."
+        }
+        c1.addView(fileList)
+        c1.addView(sheet.smallButton("Добавить фото или файл") {
+            if (files.size >= BcFiles.MAX_FILES) { Toast.makeText(this, "Не больше ${BcFiles.MAX_FILES} файлов в сообщении", Toast.LENGTH_SHORT).show(); return@smallButton }
+            try { bcPick.launch(arrayOf("*/*")) } catch (e: ActivityNotFoundException) { Toast.makeText(this, "На телефоне нет приложения для выбора файлов", Toast.LENGTH_LONG).show() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        c1.addView(fileHint)
+        bcPicked = { uris ->
+            Thread {
+                for (uri in uris) try {
+                    val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }.orEmpty()
+                    val f = contentResolver.openInputStream(uri)?.use { BcFiles.add(bcDir, store.newId(), name, contentResolver.getType(uri).orEmpty(), it, files.toList()) }
+                    if (f != null) java.util.concurrent.CountDownLatch(1).let { l ->
+                        runOnUiThread { files += f; drawFiles(); filesChanged(); l.countDown() }
+                        l.await(5, java.util.concurrent.TimeUnit.SECONDS) // the next file is measured together with this one
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, e.message ?: "Не удалось прочитать файл", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+        }
         val who = sheet.section("Кому")
         val c2 = sheet.card()
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2881,7 +2931,7 @@ class MainActivity : AppCompatActivity() {
             who.text = if (picked.isEmpty()) "КОМУ" else "КОМУ · ВЫБРАНО ${picked.size}"
             start.text = if (picked.isEmpty()) "Выберите чаты" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
             // looks ready only when it is: at least one chat and some text
-            val ready = picked.isNotEmpty() && textField.text.isNotBlank()
+            val ready = picked.isNotEmpty() && (textField.text.isNotBlank() || files.isNotEmpty())
             start.isEnabled = ready
             start.alpha = if (ready) 1f else 0.45f
         }
@@ -2979,7 +3029,7 @@ class MainActivity : AppCompatActivity() {
         })
         start = sheet.primary("Начать", sticky = true) {
             val body = textField.text.toString().trim()
-            if (body.isEmpty()) { textField.error = "Напишите текст"; textField.requestFocus(); return@primary }
+            if (body.isEmpty() && files.isEmpty()) { textField.error = "Напишите текст или добавьте файл"; textField.requestFocus(); return@primary }
             if (picked.isEmpty()) { Toast.makeText(this, "Выберите хотя бы один чат", Toast.LENGTH_SHORT).show(); return@primary }
             s.bcPauseMin = pMin.text.toString().toIntOrNull() ?: 25
             s.bcPauseMax = pMax.text.toString().toIntOrNull() ?: 70
@@ -2991,7 +3041,7 @@ class MainActivity : AppCompatActivity() {
             val order = all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
                 .sortedBy { place[it.account] ?: Int.MAX_VALUE }
             sheet.dismiss()
-            val go = { bc = Bc(order, body); bcResume = null; bcPersist(); renderBc(); bcStep() }
+            val go = { bc = Bc(order, body, files.toList()); bcResume = null; BcFiles.keep(bcDir, files); bcPersist(); renderBc(); bcStep() }
             if (s.bcWarned) go() else bcWarn(go)
         }
         sheet.ghost("Отмена", sticky = true) { sheet.dismiss() }
@@ -3000,10 +3050,15 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(t: CharSequence?, st: Int, b: Int, c: Int) {}
             override fun afterTextChanged(e: android.text.Editable?) { count() }
         })
+        filesChanged = { count() }
+        drawFiles()
         count()
         paintQuick()
         sheet.show()
     }
+
+    /** where the photos and files of a broadcast lie, by their ids */
+    private val bcDir get() = java.io.File(filesDir, "bcast")
 
     /** Shown once, before the first broadcast. */
     private fun bcWarn(start: () -> Unit) {
@@ -3071,7 +3126,10 @@ class MainActivity : AppCompatActivity() {
         it.status = "sending"
         renderBc()
         // a page that may not be loaded hidden (it went down again and again, or an old WebView) is opened
-        if (!it.visible && (it.account in crashed || !canLoad(it.account))) it.visible = true
+        if (!it.visible && (it.account in crashed || !canLoad(it.account))) {
+            if (run.files.isNotEmpty()) { bcSkip(run, it, "Файлы уходят только в фоне, а этот аккаунт так не загружается"); return }
+            it.visible = true
+        }
         if (it.visible) switchTo(it.account)
         else if (!views.containsKey(it.account)) {
             // woken hidden, under the open account (createWebView): the open account, focus and screen stay as they are
@@ -3097,18 +3155,50 @@ class MainActivity : AppCompatActivity() {
         run.token = token
         val wv = views[it.account]
         if (wv == null) { bcResult(it.account, token, false, "Аккаунт не загружен"); return }
-        val q = { v: String -> JSONObject.quote(v) }
         // written down before it goes: an app that ends now does not send this chat the text again (bcRestore)
         bcPersist()
+        run.handed = false
+        bcSend(run, it, wv, token)
+    }
+
+    private fun bcSend(run: Bc, it: BcItem, wv: WebView, token: String) {
+        val q = { v: String -> JSONObject.quote(v) }
         val (send, missing) = if (it.visible) "__gemspaceSend" to "Страница ещё не загрузилась" else "__hoviSendBg" to "E_NOBG"
+        val files = if (it.visible) "" else ", " + BcFiles.toJson(run.files)
         wv.evaluateJavascript(
-            "if (window.$send) window.$send(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}); " +
+            "if (window.$send) window.$send(${q(it.name)}, ${q(bcPersonal(run.text, it.name))}, ${q(token)}$files); " +
                 "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: '$missing' });", null)
         // visible: the page waits up to 20 s for its chat list, then opens the chat, types and sends; in the
         // background it waits up to 15 s for the chat in Gem Space's stores, then Gem Space confirms within 45 s
+        // (longer with files, which are uploaded first)
         bcHandler.postDelayed({
             if (bc === run && run.token == token) { run.late[token] = it.account; bcResult(it.account, token, false, "Страница не ответила", skip = true) }
-        }, if (it.visible) 60_000L else 65_000L)
+        }, if (it.visible) 60_000L else BcFiles.patienceMs(run.files))
+    }
+
+    /** The page has not got the files yet ("E_FILES": a new broadcast, or a page loaded anew): they are handed over,
+     *  part by part, and the message is asked for again. */
+    private fun bcHand(run: Bc, it: BcItem) {
+        run.handed = true
+        val token = store.newId()
+        run.token = token
+        val wv = views[it.account]
+        if (wv == null) { bcResult(it.account, token, false, "Аккаунт не загружен"); return }
+        Thread {
+            val pace = java.util.concurrent.Semaphore(2) // no more than two parts wait in memory
+            var error = ""
+            try {
+                for (f in run.files) BcFiles.parts(bcDir, f) { js ->
+                    val go = pace.tryAcquire(30, java.util.concurrent.TimeUnit.SECONDS) && bc === run && run.token == token
+                    if (go) runOnUiThread { if (bc === run && run.token == token) wv.evaluateJavascript(js) { pace.release() } }
+                    go
+                }
+            } catch (e: Exception) { error = e.message ?: "Файл не читается" }
+            runOnUiThread {
+                if (bc !== run || run.token != token) return@runOnUiThread
+                if (error.isEmpty()) bcSend(run, it, wv, token) else bcResult(it.account, token, false, error)
+            }
+        }.start()
     }
 
     /** The page's answer for the message in flight (bridge "sent"). [skip]: nothing went wrong with the chat
@@ -3125,8 +3215,9 @@ class MainActivity : AppCompatActivity() {
         val it = run.items.getOrNull(run.i) ?: return
         if (it.account != account) return
         run.token = ""
-        // the page cannot send in the background: the same chat again, opened and typed (bcStep)
-        if (!ok && !it.visible && error.startsWith("E_NOBG")) {
+        if (!ok && !run.handed && error.startsWith("E_FILES")) { bcHand(run, it); return }
+        // the page cannot send in the background: the same chat again, opened and typed (bcStep); nobody types a file
+        if (!ok && !it.visible && run.files.isEmpty() && error.startsWith("E_NOBG")) {
             it.visible = true
             bcHandler.post { if (bc === run) bcStep() }
             return
@@ -3138,11 +3229,12 @@ class MainActivity : AppCompatActivity() {
         // the account went away (signed out, removed, put to sleep...): skipped, the other accounts go on
         val gone = !ok && !dup && bcAccountTrouble(error)
         if (gone) run.down[account] = (run.down[account] ?: 0) + 1
-        val refused = !ok && !skip && !dup && !gone && Regex("^(E_[A-Z0-9_]+|TIMEOUT)\\b").containsMatchIn(error)
+        val refused = !ok && !skip && !dup && !gone && Regex("^((E_[A-Z0-9_]+|TIMEOUT)\\b|Файл «)").containsMatchIn(error)
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
-            countSent(account)
-            store.repeatBook.sentByUs(store.repeat, account, it.name, bcPersonal(run.text, it.name), System.currentTimeMillis())
+            // several files are several messages, and the limits count messages
+            repeat(BcFiles.messages(run.text, run.files)) { countSent(account) }
+            if (run.text.isNotBlank()) store.repeatBook.sentByUs(store.repeat, account, it.name, bcPersonal(run.text, it.name), System.currentTimeMillis())
         } else if (skip || dup || gone) {
             it.status = "skip"; it.error = (if (dup) dupText(error) else error.removePrefix("GONE: ")).take(200)
             // it may have gone out before the page went away
@@ -3150,7 +3242,7 @@ class MainActivity : AppCompatActivity() {
         } else if (refused) {
             it.status = "err"; it.error = error.replace(Regex("^[A-Z0-9_]+:\\s*"), "").take(200)
             if (error.startsWith("TIMEOUT")) countSent(account)
-            run.stop = true; run.reason = "${it.error}. Рассылка остановлена, чтобы не рисковать аккаунтом."
+            run.stop = true; run.reason = "${it.error}. Рассылка остановлена" + if (error.startsWith("Файл «")) "." else ", чтобы не рисковать аккаунтом."
         } else {
             it.status = "err"; it.error = error.take(200).ifEmpty { "Не отправлено" }
             if (++run.fails >= 3) { run.stop = true; run.reason = "Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен." }
@@ -3176,6 +3268,7 @@ class MainActivity : AppCompatActivity() {
         run.items.forEach { if (it.status == "wait" || it.status == "sending") { it.status = "skip"; it.error = "Остановлено" } }
         run.done = true; run.nextAt = 0
         if (bc === run) bcPersist()
+        if (run.files.isNotEmpty()) BcFiles.keep(bcDir, emptyList())
         renderBc()
         val ok = run.items.count { it.status == "ok" }
         Toast.makeText(this, "Рассылка закончена: отправлено $ok из ${run.items.size}", Toast.LENGTH_LONG).show()
@@ -3185,7 +3278,7 @@ class MainActivity : AppCompatActivity() {
      *  ends (killed, crashed, updated) cuts a broadcast short, and it then comes back stopped (bcRestore). */
     private fun bcPersist() {
         val run = bc
-        val v = if (run == null || run.done) "" else JSONObject().put("v", 1).put("text", run.text).put("items", JSONArray().apply {
+        val v = if (run == null || run.done) "" else JSONObject().put("v", 1).put("text", run.text).put("files", BcFiles.toJson(run.files)).put("items", JSONArray().apply {
             run.items.forEach { put(JSONObject().put("account", it.account).put("name", it.name).put("status", it.status).put("error", it.error)) }
         }).toString()
         if (v == store.broadcast) return
@@ -3194,16 +3287,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** the text and the chats not yet sent of a broadcast cut short, picked in the form until one starts */
-    private var bcResume: Pair<String, Set<String>>? = null
+    private var bcResume: Triple<String, Set<String>, List<BcFile>>? = null
 
     /** A broadcast cut short by the app ending comes back stopped: the one on its way may have gone out (never
      *  sent twice), the chats not yet sent are picked in the form, ready to start again. */
     private fun bcRestore() {
-        val raw = store.broadcast.takeIf { it.isNotEmpty() } ?: return
+        val raw = store.broadcast.takeIf { it.isNotEmpty() } ?: run { BcFiles.keep(bcDir, emptyList()); return }
         val o = try { JSONObject(raw) } catch (e: Exception) { null }
         val arr = o?.optJSONArray("items")
         val text = o?.optString("text").orEmpty()
-        val items = if (o == null || arr == null || o.optInt("v") != 1 || text.isEmpty()) emptyList()
+        val files = BcFiles.fromJson(o?.optJSONArray("files")).filter { java.io.File(bcDir, it.id).length() == it.size }
+        BcFiles.keep(bcDir, files)
+        val items = if (o == null || arr == null || o.optInt("v") != 1 || (text.isEmpty() && files.isEmpty())) emptyList()
             else (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i) }
                 .map { j -> BcItem(j.optString("account"), j.optString("name")).apply { status = j.optString("status", "wait"); error = j.optString("error") } }
                 .filter { it.account.isNotEmpty() && it.name.isNotEmpty() }
@@ -3213,11 +3308,11 @@ class MainActivity : AppCompatActivity() {
             "wait" -> { it.status = "skip"; it.error = "Не отправлено"; left += "${it.account}|${it.name}" }
         }
         if (left.isEmpty()) { store.broadcast = ""; store.save(); return }
-        bc = Bc(items, text).apply {
+        bc = Bc(items, text, files).apply {
             i = items.size; stop = true; done = true
             reason = "Рассылка прервалась: приложение было закрыто. Не отправлено ${left.size}, эти чаты уже выбраны в «Рассылке», чтобы продолжить."
         }
-        bcResume = text to left
+        bcResume = Triple(text, left, files)
         renderBc()
     }
 

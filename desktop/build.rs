@@ -31,6 +31,7 @@ fn main() {
         "send_wait",
         "bc_save",
         "bc_saved",
+        "bc_pick",
         "acc_notify",
         "acc_chats",
         "acc_hotkey",
