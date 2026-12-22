@@ -7,7 +7,7 @@ OUT=${1:-shots}
 mkdir -p "$OUT"
 adb install -r -g android/app/build/outputs/apk/debug/app-debug.apk
 adb shell settings put system font_scale 1.0
-SCREENS="main list fmenu feed settings add edit menu remove templates template pick broadcast bcwarn actions labels label status editstatus remind note auto quiet groups group grouped lock lockset lockpass sort sorted clear search bcrun empty many-list many-main many-broadcast nochats-list nochats-feed"
+SCREENS="main list fmenu feed settings add edit menu remove templates template pick broadcast bcwarn actions labels label status editstatus remind note auto quiet groups group grouped lock lockset lockpass proxy sort sorted clear search bcrun empty many-list many-main many-broadcast nochats-list nochats-feed"
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "saved $1"; }
 for theme in dark light; do
   if [ "$theme" = dark ]; then adb shell cmd uimode night yes; else adb shell cmd uimode night no; fi

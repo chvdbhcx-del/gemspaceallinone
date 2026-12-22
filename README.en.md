@@ -78,7 +78,7 @@ Everything that the Gem Space web version does not have, in one list. Where a fe
 - **Changing a proxy does not sign you out of the account**: the sign-in stays on the device. If a proxy dies, a "!" lights up on the account tile, and a hint offers to replace the proxy.
 - Calls go directly: a regular proxy does not carry voice. Messages and everything else go through the proxy.
 
-There is no proxy on Android yet. The system WebView sets one proxy for the whole app at once, not for each account.
+On Android there is one proxy for all accounts: SOCKS5 or HTTP, with a login and password or without. The system WebView does not allow a separate proxy for each account.
 
 <p align="center"><img src="docs/screens/desktop-proxy.png" width="100%" alt="A new account with a proxy: the check says that the proxy opens the Gem Space page but does not let you reach its server, with an &quot;Add anyway&quot; button"></p>
 
