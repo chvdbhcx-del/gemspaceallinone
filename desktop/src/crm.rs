@@ -232,6 +232,12 @@ pub struct MetaEdit {
     pub sent: bool,
     /// a forward is running in this page (true) or is over (false): the account must not be put to sleep
     pub busy: Option<bool>,
+    /// «Автоповтор» (shared/forward.js): who has just written in `chat`: "first" = the user, the chat's only message
+    /// (`text`); "me" = the user once more; "client"
+    pub wrote: Option<String>,
+    pub text: Option<String>,
+    /// when (ms)
+    pub at: u64,
 }
 
 impl ChatMeta {

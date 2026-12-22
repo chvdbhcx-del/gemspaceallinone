@@ -459,11 +459,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Sends [text] to [chat] of [account] in the background; the page answers with "sent" for [token]. */
-    private fun sendBg(account: String, chat: String, text: String, token: String): Boolean {
+    private fun sendBg(account: String, chat: String, text: String, token: String, since: Long = 0): Boolean {
         val wv = views[account] ?: return false
         val q = { v: String -> JSONObject.quote(v) }
         wv.evaluateJavascript(
-            "if (window.__hoviSendBg) window.__hoviSendBg(${q(chat)}, ${q(text)}, ${q(token)}); " +
+            "if (window.__hoviSendBg) window.__hoviSendBg(${q(chat)}, ${q(text)}, ${q(token)}, [], $since); " +
                 "else if (window.__gemspaceSent) window.__gemspaceSent({ token: ${q(token)}, ok: false, error: 'E_NOBG' });", null)
         return true
     }
@@ -628,7 +628,7 @@ class MainActivity : AppCompatActivity() {
             store.repeatBook.finish(t.account, t.chat)
             val token = "r" + store.newId()
             repeatTokens[token] = t
-            if (!sendBg(t.account, t.chat, c.textFor(t.text), token)) repeatResult(token, false, "Аккаунт не загружен")
+            if (!sendBg(t.account, t.chat, c.textFor(t.text), token, t.at)) repeatResult(token, false, "Аккаунт не загружен")
             else bcHandler.postDelayed({ repeatResult(token, false, NO_ANSWER) }, 70_000)
         }
         store.save()
@@ -638,7 +638,9 @@ class MainActivity : AppCompatActivity() {
     private fun repeatResult(token: String, ok: Boolean, error: String): Boolean {
         val t = repeatTokens.remove(token) ?: return false
         val gone = ok || mayHaveGone(error)
-        journal(if (gone) "repeat" else "repeat_error", t.account, t.chat, if (gone) store.repeat.textFor(t.text) else error)
+        val answered = error.startsWith("E_ANSWERED")
+        journal(if (gone) "repeat" else if (answered) "repeat_off" else "repeat_error", t.account, t.chat,
+            if (gone) store.repeat.textFor(t.text) else error.removePrefix("E_ANSWERED: "))
         if (gone) countSent(t.account)
         else if (worthRetry(error)) {
             store.repeatBook.putBack(t, java.time.LocalDate.now().toString())
@@ -4192,7 +4194,7 @@ class MainActivity : AppCompatActivity() {
         barToggle(R.drawable.ic_bell, "Входящие", "Новые сообщения всех аккаунтов одним списком", s.showInbox) { s.showInbox = it }
         barToggle(R.drawable.ic_megaphone, "Рассылка", "Одно сообщение в выбранные чаты. Рассылка остаётся и в «Все чаты»", s.showBcast) { s.showBcast = it }
         barToggle(R.drawable.ic_bot, "Автоответы", "Готовый текст или ИИ, пока вас нет", s.showAuto) { s.showAuto = it }
-        barToggle(R.drawable.ic_repeat, "Автоповтор", "Ещё одно сообщение тем, кто не ответил на рассылку", s.showRepeat) { s.showRepeat = it }
+        barToggle(R.drawable.ic_repeat, "Автоповтор", "Ещё одно сообщение тем, кто не ответил", s.showRepeat) { s.showRepeat = it }
         val lockSection = sheet.section("Блокировка")
         lockCard(sheet)
         sheet.section("Спящий режим")
@@ -4758,7 +4760,7 @@ class MainActivity : AppCompatActivity() {
         val c1 = sheet.card()
         val sw = sheet.toggle(c1, 0, "Включить автоповтор", "", rc.enabled)
         val sum = ((sw.parent as LinearLayout).getChildAt(0) as LinearLayout).getChildAt(1) as TextView
-        c1.addView(mutedText("Клиент не ответил на вашу рассылку? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил, повтор отменяется.", 13f).apply { setPadding(0, 0, 0, dp(14)) })
+        c1.addView(mutedText("Клиент не ответил на ваше сообщение? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил или вы написали ему сами, повтор отменяется.", 13f).apply { setPadding(0, 0, 0, dp(14)) })
         sheet.section("Аккаунты")
         val enable: (Boolean) -> Unit = { on ->
             if (on && !rc.enabled) rc.enabledAt = System.currentTimeMillis()
@@ -4766,7 +4768,7 @@ class MainActivity : AppCompatActivity() {
         }
         val accs = ModuleAccounts(sheet, sheet.card(), rc.off, { rc.enabled }, enable, { id ->
             val w = store.repeatBook.waiting.values.count { it.account == id }
-            (if (w > 0) "ждут повтора: $w" else "следит за рассылками") to greenInk
+            (if (w > 0) "ждут повтора: $w" else "ждёт новых сообщений") to greenInk
         }) { show(); render() }
         sheet.section("Когда и что отправлять")
         val c2 = sheet.card()
@@ -4784,11 +4786,11 @@ class MainActivity : AppCompatActivity() {
         limF.layoutParams = limF.layoutParams.apply { width = dp(76) }
         sheet.section("Как это работает")
         val c3 = sheet.card()
-        emptyLine(c3, "Повтор только один на чат. Считаются только сообщения «Рассылки», отправленные после включения автоповтора.")
+        emptyLine(c3, "Повтор только один на чат. Считаются первые сообщения: из «Рассылки» и те, что вы сами написали в личный чат, где клиент ещё не писал. Только отправленные после включения автоповтора.")
         emptyLine(c3, "Важно: повтор уходит, пока Hivo Space запущен. Чтобы Android не закрыл его, оставьте включённым «Работать в фоне» в настройках.")
 
         sheet.into = panes[1]
-        panes[1].addView(mutedText("Чаты, где клиент пока не ответил на вашу рассылку.", 13f).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) })
+        panes[1].addView(mutedText("Чаты, где клиент пока не ответил на ваше сообщение.", 13f).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) })
         val waits = sheet.card()
         sheet.into = panes[2]
         val drawLog = journalPane(sheet, true, "Пока пусто: здесь появятся отправленные и отменённые повторы.")
@@ -5402,6 +5404,16 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             if (e.has("busy")) return
+            // «Автоповтор»: who has just written in a personal chat
+            if (e.has("wrote")) {
+                val chat = e.optString("chat").trim()
+                if (chat.isEmpty() || chat.length > 80) return
+                val before = store.repeatBook.waiting.size
+                store.repeatBook.wrote(store.repeat, id, chat, e.optString("wrote"), e.optString("text").trim(), e.optLong("at"), System.currentTimeMillis())
+                    ?.let { journal("repeat_off", id, chat, it) }
+                if (store.repeatBook.waiting.size != before) { store.save(); moduleRefresh?.invoke() }
+                return
+            }
             meta.apply(id, e)
             saveMeta()
             return

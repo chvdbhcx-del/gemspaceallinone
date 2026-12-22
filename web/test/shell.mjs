@@ -213,6 +213,13 @@ try {
   same(await p.st((S) => [S.accounts.map((a) => a.id), S.rp.waiting, S.night.done, S.ai.hist, S.ai.handoff, S.journal.length, S.ai.off]), [['a2'], {}, { 'a2|Y': 5 }, {}, {}, 0, []], 'nothing of a deleted account stays');
   await p.context().close();
 
+  // repeats: the first message typed by hand waits; the user's next one or the client's ends it, an older one does not
+  p = await shell({ rp: { enabled: true, night: false, enabledAt: 1 } });
+  const wrote = (who, chat, at) => p.say('a1', { t: 'meta', edit: { wrote: who, chat, text: who === 'first' ? 'привет' : undefined, at } });
+  await wrote('first', 'Ира', Date.now()); await wrote('first', 'Олег', Date.now()); await wrote('first', 'Лиза', Date.now());
+  await wrote('client', 'Ира', 5); await wrote('client', 'Олег', Date.now() + 9e5); await wrote('me', 'Лиза', Date.now() + 9e5); await wrote('first', 'Лиза', Date.now());
+  same(await p.st((S) => [Object.keys(S.rp.waiting), S.rp.done, S.journal.map((e) => [e.what, e.chat])]), [['a1|Ира'], ['a1|Олег', 'a1|Лиза'], [['repeat_off', 'Лиза'], ['repeat_off', 'Олег']]], 'repeat: messages typed by hand');
+
   // repeats: one account at its limit does not hold back the other; a refused one waits again
   const now = Date.now(), d = new Date(now);
   const wait = (a, c, h) => ({ account: a, chat: c, text: 'привет', at: now - h * HOUR });

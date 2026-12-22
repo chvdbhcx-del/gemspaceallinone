@@ -3,8 +3,8 @@ package app.gemspace.allinone
 import org.json.JSONObject
 
 /**
- * «Автоповтор», as on Windows (desktop/src/repeat.rs) and in Hivo WA and Hivo Max: a broadcast message nobody
- * answered goes once more after [RepeatConfig.afterH] hours, the same text or the user's own, never at night when
+ * «Автоповтор», as on Windows (desktop/src/repeat.rs) and in Hivo WA and Hivo Max: a message nobody answered (a
+ * broadcast's, or the first one typed in a personal chat) goes once more after [RepeatConfig.afterH] hours, the same text or the user's own, never at night when
  * [RepeatConfig.night] is on, at most [RepeatConfig.dailyLimit] a day per account. An answer is seen from the page's
  * notifications (a new message in that chat), so the chat is never repeated after it.
  */
@@ -16,7 +16,7 @@ data class RepeatConfig(
     var text: String = REPEAT_TEXT,
     var night: Boolean = true,
     var dailyLimit: Int = 30,
-    /** when it was switched on: broadcasts sent before it are not repeated */
+    /** when it was switched on: messages sent before it are not repeated */
     var enabledAt: Long = 0,
     /** accounts it is switched off for; a new account takes part at once */
     val off: MutableSet<String> = mutableSetOf(),
@@ -45,6 +45,24 @@ class RepeatBook {
         val k = repeatKey(account, chat)
         if (!c.enabled || account in c.off || now < c.enabledAt || k in done || waiting.containsKey(k) || waiting.size >= REPEAT_TRACK_MAX) return
         waiting[k] = RepeatTrack(account, chat, text, now)
+    }
+
+    /**
+     * Somebody wrote in a personal chat (shared/forward.js). "first": the user's only message there waits for an answer
+     * like a broadcast's. "me" and "client": no repeat any more; returns why, for the journal.
+     */
+    fun wrote(c: RepeatConfig, account: String, chat: String, who: String, text: String, at: Long, now: Long): String? {
+        val why = when (who) {
+            "first" -> { if (text.isNotEmpty() && text.length <= 4000) sentByUs(c, account, chat, text, now); return null }
+            "me" -> "Вы написали сами"
+            "client" -> "Клиент ответил"
+            else -> return null
+        }
+        // a message from before ours comes with every chat that is opened
+        val t = waiting[repeatKey(account, chat)] ?: return null
+        if (at <= t.at) return null
+        answered(account, chat)
+        return why
     }
 
     fun answered(account: String, chat: String) {
@@ -123,4 +141,4 @@ fun mayHaveGone(error: String) = error.startsWith("TIMEOUT") || error.startsWith
 
 /** Whether trying the same message later can help: not in a chat that cannot be written to or whose name two chats have. */
 fun worthRetry(error: String) = !mayHaveGone(error) &&
-    listOf("E_DUP", "Два чата с именем", "Нельзя писать", "Чат не найден").none { error.startsWith(it) }
+    listOf("E_DUP", "E_ANSWERED", "Два чата с именем", "Нельзя писать", "Чат не найден").none { error.startsWith(it) }

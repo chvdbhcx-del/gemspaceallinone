@@ -510,6 +510,7 @@
         if (e.warned) { S.bc.warned = true; save(); }
         if (e.sent) { if (l.busy) l.busy = Date.now(); countSent(id); return; }
         if ('busy' in e || e.warned) return;
+        if (e.wrote) { rpWrote(id, e); return; }
         applyMeta(id, e);
         return;
       }
@@ -2003,6 +2004,16 @@
   }
   function rpDone(key) { delete S.rp.waiting[key]; S.rp.done.push(key); if (S.rp.done.length > 2000) S.rp.done.shift(); save(); }
   function rpAnswered(id, chat) { var key = id + '|' + chat; if (S.rp.waiting[key]) { rpDone(key); journal('repeat_off', id, chat, 'Клиент ответил'); } }
+  /** Somebody wrote in a personal chat (shared/forward.js): the user's only message there waits like a broadcast's; one
+   *  more of theirs or the client's ends the waiting, but not a message from before ours (it comes with an opened chat). */
+  function rpWrote(id, e) {
+    var chat = String(e.chat || '').trim(), text = String(e.text || '').trim(), key = id + '|' + chat, t = S.rp.waiting[key];
+    if (!chat || chat.length > 80) return;
+    if (e.wrote === 'first') { if (text && text.length <= 4000) { rpTrack(id, chat, text); if (modRefresh) modRefresh(); } return; }
+    if (!t || !(+e.at > t.at)) return;
+    rpDone(key);
+    journal('repeat_off', id, chat, e.wrote === 'me' ? 'Вы написали сами' : 'Клиент ответил');
+  }
   /** Every minute one repeat goes: the oldest due one whose account can send now, so a sleeping account or one at
    *  its limit does not hold back the others. */
   function rpTick() {
@@ -2032,6 +2043,7 @@
     var end = function (ok, err) {
       if (over) return; over = true;
       rpBusy = '';
+      if (/^E_ANSWERED/.test(err || '')) { journal('repeat_off', id, t.chat, err.replace(/^E_ANSWERED: /, '')); return rpDone(key); }
       journal(ok ? 'repeat' : 'repeat_error', id, t.chat, ok ? (r.what === 'own' ? r.text : t.text) : err);
       if (ok || mayHaveGone(err)) { r.sent[id] = (r.sent[id] || 0) + 1; countSent(id); rpDone(key); return; }
       // no such chat, two of the name or closed for writing: trying again cannot help
@@ -2039,7 +2051,7 @@
       if (r.waiting[key]) { r.waiting[key].hold = Date.now() + 600000; save(); }
     };
     setTimeout(function () { end(false, 'TIMEOUT'); }, 70000);
-    try { w.__hoviSendBg(t.chat, r.what === 'own' ? r.text : t.text, end); } catch (e) { end(false, String(e)); }
+    try { w.__hoviSendBg(t.chat, r.what === 'own' ? r.text : t.text, end, [], t.at); } catch (e) { end(false, String(e)); }
   }
   setInterval(rpTick, 60000);
   function autoOn() { return S.night.enabled || S.ai.enabled; }
@@ -2224,15 +2236,15 @@
     var r = S.rp, T = { 12: 'через 12 ч', 24: 'через сутки', 36: 'через 36 ч', 48: 'через 2 суток', 72: 'через 3 суток' };
     var box = sheet(pageHead('Автоповтор', [['set', 'Настройки'], ['wait', 'Ждут повтора'], ['log', 'Журнал']]) +
       '<div data-pane="set"><div class="scard pad">' + rowSw('ron', r.enabled, 'Включить автоповтор', '', 'rsum') +
-      '<p class="hintx">Клиент не ответил на вашу рассылку? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил, повтор отменяется.</p></div>' +
+      '<p class="hintx">Клиент не ответил на ваше сообщение? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил или вы написали ему сами, повтор отменяется.</p></div>' +
       '<div class="slbl">Аккаунты</div><div class="scard" id="racc"></div>' +
       '<div class="slbl">Когда и что отправлять</div><div class="scard">' + rowSel('rafter', 'Повторить, если нет ответа', '', RP_AFTER.map(function (v) { return [v, T[v]]; }), r.afterH) +
       rowSel('rwhat', 'Что отправить', '', [['same', 'то же сообщение'], ['own', 'свой текст']], r.what) +
       '<div id="rtextb" style="padding-bottom:12px"><div class="fld">Текст напоминания</div><textarea class="inp area" id="rtext" maxlength="1000">' + esc(r.text) + '</textarea></div>' +
       rowSw('rnight', r.night, 'Не отправлять ночью', 'Если время повтора выпало на 21:00–09:00, повтор уйдёт в 09:00.') +
       rowNum('rlimit', 'Повторов в сутки на аккаунт', 'Остальные ждут следующих суток.', r.limit) + '</div>' +
-      '<div class="slbl">Как это работает</div><div class="scard">' + none('Повтор только один на чат. Считаются только сообщения «Рассылки», отправленные после включения автоповтора.') + none('<b>Важно:</b> iPhone замораживает веб-приложения в фоне, поэтому повтор уходит, только пока Hivo Space открыт на экране.') + '</div></div>' +
-      '<div data-pane="wait" hidden><p class="hintx">Чаты, где клиент пока не ответил на вашу рассылку.</p><div class="scard" id="rwait"></div></div>' + logPane(), { page: 'feats' });
+      '<div class="slbl">Как это работает</div><div class="scard">' + none('Повтор только один на чат. Считаются первые сообщения: из «Рассылки» и те, что вы сами написали в личный чат, где клиент ещё не писал. Только отправленные после включения автоповтора.') + none('<b>Важно:</b> iPhone замораживает веб-приложения в фоне, поэтому повтор уходит, только пока Hivo Space открыт на экране.') + '</div></div>' +
+      '<div data-pane="wait" hidden><p class="hintx">Чаты, где клиент пока не ответил на ваше сообщение.</p><div class="scard" id="rwait"></div></div>' + logPane(), { page: 'feats' });
     var q = function (x) { return box.querySelector(x); };
     var waits = function () { return Object.keys(r.waiting).map(function (k) { return [k, r.waiting[k]]; }).sort(function (x, y) { return x[1].at - y[1].at; }); };
     var paint = function () {
@@ -2240,7 +2252,7 @@
       q('#rsum').textContent = !r.enabled ? 'Выключен: повторы никому не отправляются' : !cntOn(r) ? 'Включён, но не выбран ни один аккаунт' : 'Повтор ' + T[r.afterH] + ', если клиент не ответил';
       q('#rtextb').hidden = r.what !== 'own';
       accRows(q('#racc'), r, { name: 'Автоповтор', on: function (id) { return r.enabled && r.off.indexOf(id) < 0; },
-        status: function (id, on) { var w = waits().filter(function (x) { return x[1].account === id; }).length; return !on ? ['выключен', 'off'] : [w ? 'ждут повтора: ' + w : 'следит за рассылками', 'ok']; } });
+        status: function (id, on) { var w = waits().filter(function (x) { return x[1].account === id; }).length; return !on ? ['выключен', 'off'] : [w ? 'ждут повтора: ' + w : 'ждёт новых сообщений', 'ok']; } });
     };
     var lists = function () {
       var w = waits(), j = S.journal.filter(isRp);

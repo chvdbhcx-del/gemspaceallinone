@@ -357,7 +357,7 @@ async function repeatPage(body) {
   const radio = (v, id, title, text) => `<label class="set-row mod-radio"><input type="radio" name="s-rp-what" id="${id}" value="${v}"${(rc.what === 'own') === (v === 'own') ? ' checked' : ''}><i></i><span class="af-txt"><b>${title}</b><small>${nb(text)}</small></span></label>`;
   body.innerHTML = `<div class="acc-form settings-form mod-form">
     <div id="mod-p-set" role="tabpanel" aria-labelledby="mod-t-set">
-      ${mCard('', '', `<p class="set-note">Клиент не ответил на вашу рассылку? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил или вы написали ему сами, повтор отменяется.</p>
+      ${mCard('', '', `<p class="set-note">Клиент не ответил на ваше сообщение? Через заданное время Hivo Space один раз отправит в этот чат сообщение ещё раз. Если клиент ответил или вы написали ему сами, повтор отменяется.</p>
         ${mSwitch('s-rp', rc.enabled, 'Включить автоповтор', '', 's-rp-sum')}<div class="mod-sub">Аккаунты</div><div id="s-rp-acc"></div><p class="set-note" id="s-rp-acc-note"></p>`)}
       ${mCard('Когда и что отправлять', 'repeat', `${mSelect('s-rp-after', 'Повторить, если нет ответа', 'Отсчёт от вашего сообщения.', ((rv && rv.after) || [12, 24, 36, 48, 72]).map((v) => [v, AFTER[v] || `через ${v} ч`]), rc.after_h)}
         ${radio('same', 's-rp-same', 'То же сообщение ещё раз', 'Текст вашего сообщения ещё раз.')}
@@ -365,11 +365,11 @@ async function repeatPage(body) {
         <div id="s-rp-text-row">${mField('Текст напоминания', `<textarea id="s-rp-text" rows="2" maxlength="1000">${esc(rc.text || '')}</textarea>`)}</div>
         ${mSwitch('s-rp-night', rc.night, 'Не отправлять ночью', 'Если время повтора выпало на 21:00–09:00, повтор уйдёт в 09:00.')}
         ${mNumber('s-rp-limit', 'Повторов в сутки на аккаунт', 'Остальные ждут следующих суток.', rc.daily_limit, 150)}`)}
-      ${mCard('Как это работает', 'templates', `<p class="set-note">Повтор только один на чат. Считаются только сообщения «Рассылки», отправленные после включения автоповтора: старые чаты не трогаются. Чат, где клиент уже ответил, не трогается никогда.</p>
+      ${mCard('Как это работает', 'templates', `<p class="set-note">Повтор только один на чат. Считаются первые сообщения: из «Рассылки» и те, что вы сами написали в личный чат, где клиент ещё не писал. Только отправленные после включения автоповтора: старые чаты не трогаются. Чат, где клиент уже ответил, не трогается никогда.</p>
         <p class="set-note">Hivo Space должен быть запущен (окно можно свернуть). Если компьютер был выключен, когда подошло время, повтор уйдёт при следующем запуске, но только если опоздал не больше чем на 3 суток.</p>`)}
     </div>
     <div id="mod-p-wait" role="tabpanel" aria-labelledby="mod-t-wait" hidden>
-      ${mCard('', '', '<p class="set-note">Чаты, где клиент пока не ответил на вашу рассылку. «Не повторять» — повтор в этом чате отменяется.</p><div id="mod-waiting" role="list" aria-label="Чаты, которые ждут повтора"></div>')}
+      ${mCard('', '', '<p class="set-note">Чаты, где клиент пока не ответил на ваше сообщение. «Не повторять» — повтор в этом чате отменяется.</p><div id="mod-waiting" role="list" aria-label="Чаты, которые ждут повтора"></div>')}
     </div>
     <div id="mod-p-log" role="tabpanel" aria-labelledby="mod-t-log" hidden>
       ${mCard('', '', '<div id="mod-journal" role="list" aria-label="Действия автоповтора"></div><button type="button" class="link-btn mod-clear" id="mod-clear" hidden>Очистить журнал</button>')}
@@ -387,7 +387,7 @@ async function repeatPage(body) {
     $('#s-rp-text-row').hidden = !$('#s-rp-own').checked;
     modAccounts($('#s-rp-acc'), {
       name: 'Автоповтор в аккаунте', on: (id) => on && acc.has(id), count: (id) => `${log.repeat_sent[id] || 0} / ${limit()}`,
-      status: (id, x) => { const w = log.waiting.filter((c) => c.account === id).length; return !x ? ['выключен', 'off'] : [w ? `ждут повтора: ${w}` : 'следит за рассылками', 'ok']; },
+      status: (id, x) => { const w = log.waiting.filter((c) => c.account === id).length; return !x ? ['выключен', 'off'] : [w ? `ждут повтора: ${w}` : 'ждёт новых сообщений', 'ok']; },
       set: (id, v) => { if (v && !$('#s-rp').checked) { $('#s-rp').checked = true; acc.clear(); } v ? acc.add(id) : acc.delete(id); paint(); save(); } });
     $('#s-rp-acc-note').textContent = on && n() ? 'Справа повторов за сегодня и лимит.' : 'Включите автоповтор для нужных аккаунтов.';
   }

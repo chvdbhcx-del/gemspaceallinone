@@ -96,6 +96,51 @@
     return null;
   }
 
+  // «Автоповтор» also follows messages typed by hand. Hivo Space is told of three things in a personal chat, `at` =
+  // the message's time: 'first' = the user has just written from this page and it is the chat's only message (the page
+  // must hold the whole chat, so that the client surely never wrote), 'me' = the user wrote once more, 'client' = the
+  // client wrote. What Hivo Space sends by itself (sendOne) is not typed by hand.
+  var typed = {}; // clientUuid of a message this page has shown as being sent -> true
+  var ours = {}; // clientUuid of what sendOne sent
+  function wrote(a) {
+    var g = a && a.groupId && ROOT && ROOT.GroupsStore.getGroupById(String(a.groupId));
+    if (!g || get(g, 'isFake') || get(g, 'isBot') || get(g, 'isSavedMessages') || kindOf(g) !== 'p2p') return;
+    var ms = get(g, 'messagesStore'), me = String(get(get(ROOT.UsersStore, 'Me'), 'id') || ''), chat = titleOf(g);
+    if (!ms || !me || !chat) return;
+    var client = 0, mine = null;
+    (a.messages || []).forEach(function (m) {
+      if (!m) return;
+      var uuid = m.clientUuid;
+      if (get(m, 'isFake')) { if (uuid && !ours[uuid]) typed[uuid] = true; return; }
+      if (!m.payload || get(m.payload, 'isSystem')) return;
+      var from = String(get(m, 'senderId') || '');
+      if (from && from !== me) client = Math.max(client, msTime(m));
+      else if (uuid && typed[uuid]) { delete typed[uuid]; mine = m; }
+    });
+    // older ones come with every chat that is opened: no repeat waits that long
+    if (client && Date.now() - client < 7 * 864e5) edit({ wrote: 'client', chat: chat, at: client });
+    if (!mine || client) return;
+    var n = 0, text = '', seen = {};
+    eachMessage(ms, function (m) {
+      if (!m || !m.payload || get(m.payload, 'isSystem')) return;
+      if (m.clientUuid && seen[m.clientUuid]) return;
+      if (m.clientUuid) seen[m.clientUuid] = true;
+      n++;
+      if (m.payload.payloadType === 'RichText') text = String((typeof m.payload.toJSON === 'function' ? m.payload.toJSON() : m.payload).text || '').trim();
+    });
+    if (get(ms, 'isLoadedFirstMessages') === true && n === 1 && text && groupsNamed(chat).length === 1) edit({ wrote: 'first', chat: chat, text: text, at: msTime(mine) });
+    else edit({ wrote: 'me', chat: chat, at: msTime(mine) });
+  }
+  function msTime(m) { var t = +get(m, 'serverTime') || Date.now(); return Math.round(t < 1e12 ? t * 1000 : t); }
+  // Before a repeat: nobody has written in the chat since our message of `since` (ms). The clocks may differ a little.
+  function writtenSince(g, since) {
+    var m = get(g, 'lastMessage');
+    if (!m || (m.payload && get(m.payload, 'isSystem'))) return false;
+    var me = String(get(get(ROOT.UsersStore, 'Me'), 'id') || ''), from = String(get(m, 'senderId') || '');
+    if (me && from && from !== me) return true;
+    return +get(m, 'serverTime') > 0 && msTime(m) > since + 600000;
+  }
+
   // what happens to the messages we send: Gem Space hands the server's answer to these two
   var pending = {}; // clientUuid -> function (ok, code)
   var grab = null; // set while our menu item asks Gem Space's "Переслать" which message it is for
@@ -119,7 +164,9 @@
         try {
           (a && a.messages || []).forEach(function (x) { var f = x && pending[x.clientUuid]; if (f) f(true, ''); });
         } catch (e) {}
-        return upd.apply(this, arguments);
+        var r = upd.apply(this, arguments);
+        try { wrote(a); } catch (e) {}
+        return r;
       };
       var her = m.handleMessageError;
       H.her = m.handleMessageError = function (a) {
@@ -544,6 +591,7 @@
         resolve({ ok: ok, code: code });
       }
       pending[uuid] = fin;
+      ours[uuid] = true;
       t = setTimeout(function () { fin(false, 'TIMEOUT'); }, 45000);
       try {
         var p = payload(json);
@@ -1089,7 +1137,8 @@
 
   var bgBusy = false;
   // `files` (may be missing): [{ id, name, mime, size, blob? }]; "E_FILES" = this page has not got their bytes yet
-  window.__hoviSendBg = function (name, body, token, files) {
+  // `since` (a repeat, may be missing): when our first message went; "E_ANSWERED" = somebody wrote after it
+  window.__hoviSendBg = function (name, body, token, files, since) {
     files = Array.isArray(files) ? files : [];
     function answer(ok, error) {
       try {
@@ -1118,6 +1167,7 @@
       if (found.length > 1) return done(false, 'E_DUP: Два чата с именем «' + name + '» — откройте нужный и вставьте вручную');
       var g = found[0];
       if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, 'Нельзя писать в этот чат');
+      if (since > 0 && writtenSince(g, since)) return done(false, 'E_ANSWERED: В чате уже есть новое сообщение');
       if (ROOT.GroupsStore.activeGroupId === get(g, 'id') && draft()) return done(false, 'В поле уже есть черновик, чат пропущен');
       if (!hooked()) return done(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
       var msgs = [textPayload(body)], went = 0;

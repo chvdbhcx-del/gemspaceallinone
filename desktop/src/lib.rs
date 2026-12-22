@@ -2243,7 +2243,7 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String, files: Option<Vec<bcfiles::File>>) -> Result<u32, String> {
     let files = files.unwrap_or_default();
     bcfiles::check(&files)?;
-    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), &files, true).await?;
+    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), &files, true, None).await?;
     // «Автоповтор»: the chat now waits for an answer (files alone have no text to repeat)
     if !text.trim().is_empty() {
         let st = app.state::<AppState>();
@@ -2257,8 +2257,9 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
 
 /// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
 /// send in the background (a broadcast the user started may, «Автоответ в нерабочее время» never does).
+/// `since` (a repeat): refused with "E_ANSWERED" when somebody wrote in the chat after that time (ms).
 /// `files` (a broadcast's photos and files) go only in the background: nobody types a file.
-async fn send_text(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool) -> Result<u32, String> {
+async fn send_text(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool, since: Option<u64>) -> Result<u32, String> {
     let visible = visible && files.is_empty();
     let text = text.trim().to_string();
     if text.is_empty() && files.is_empty() {
@@ -2295,10 +2296,11 @@ async fn send_text(app: AppHandle, account: String, name: String, text: String, 
     let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
     let (jn, jt) = (q(&name), q(&text));
     let jf = bcfiles::for_page(files);
+    let since = since.unwrap_or(0);
     let ask = |token: &str| {
         let jk = q(token);
         format!(
-            "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}, {jf}); \
+            "if (window.__hoviSendBg) window.__hoviSendBg({jn}, {jt}, {jk}, {jf}, {since}); \
              else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'E_NOBG' }});"
         )
     };
@@ -2669,6 +2671,24 @@ async fn acc_meta(app: AppHandle, webview: Webview, edit: crm::MetaEdit) {
         return;
     }
     if edit.busy.is_some() {
+        return;
+    }
+    if let Some(who) = &edit.wrote {
+        let Some(chat) = edit.chat.as_deref().map(str::trim).filter(|c| !c.is_empty() && c.chars().count() <= 80) else { return };
+        let changed = {
+            let st = app.state::<AppState>();
+            let mut store = st.store.lock().unwrap();
+            let (c, before) = (store.repeat.clone(), store.repeat_book.waiting.len());
+            let now = feed::now_ms();
+            if let Some(why) = store.repeat_book.wrote(&c, &id, chat, who, edit.text.as_deref().unwrap_or("").trim(), edit.at, now) {
+                store.journal.add(now, What::RepeatOff, &id, chat, why);
+            }
+            store.repeat_book.waiting.len() != before
+        };
+        if changed {
+            save(&app);
+            publish(&app);
+        }
         return;
     }
     {
@@ -3280,7 +3300,7 @@ fn night_reply(app: &AppHandle, account: &str, chat: &str, kind: &str) -> bool {
     tauri::async_runtime::spawn(async move {
         // a short pause, as a person would take
         tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-        let sent = send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false).await;
+        let sent = send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false, None).await;
         {
             let st = app.state::<AppState>();
             let mut store = st.store.lock().unwrap();
@@ -3383,7 +3403,7 @@ fn ai_reply(app: &AppHandle, account: &str, chat: &str, body: &str, kind: &str) 
             }
         }
         save(&app);
-        match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false).await {
+        match send_text(app.clone(), account.clone(), chat.clone(), text.clone(), &[], false, None).await {
             Ok(_) => {
                 {
                     let st = app.state::<AppState>();
@@ -3572,7 +3592,7 @@ fn may_have_gone(e: &str) -> bool {
 /// Whether trying the same message later can help: a limit, a busy account or a page not loaded, but not a chat
 /// that cannot be written to or whose name two chats have.
 fn worth_retry(e: &str) -> bool {
-    !may_have_gone(e) && !e.starts_with("E_DUP") && !e.starts_with("Нельзя писать") && !e.starts_with("Чат не найден")
+    !may_have_gone(e) && !e.starts_with("E_DUP") && !e.starts_with("E_ANSWERED") && !e.starts_with("Нельзя писать") && !e.starts_with("Чат не найден")
 }
 
 /// The pause between two repeats of one account, in seconds: 40 to 100, as a person would take.
@@ -3626,14 +3646,17 @@ fn repeat_due(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let account = track.account.clone();
-        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text.clone(), &[], false).await;
+        let sent = send_text(app.clone(), account.clone(), track.chat.clone(), text.clone(), &[], false, Some(track.at)).await;
         let mut pause = repeat_pause_s();
         {
             let st = app.state::<AppState>();
             let mut store = st.store.lock().unwrap();
             match &sent {
                 Ok(_) => store.journal.add(feed::now_ms(), What::Repeat, &account, &track.chat, &text),
-                Err(e) => store.journal.add(feed::now_ms(), What::RepeatError, &account, &track.chat, e),
+                Err(e) => match e.strip_prefix("E_ANSWERED: ") {
+                    Some(why) => store.journal.add(feed::now_ms(), What::RepeatOff, &account, &track.chat, why),
+                    None => store.journal.add(feed::now_ms(), What::RepeatError, &account, &track.chat, e),
+                },
             }
         }
         if let Err(e) = sent {
