@@ -62,6 +62,7 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
 
     private lateinit var store: Store
+    private val proxy by lazy { Proxy.of(this) }
     private lateinit var strip: LinearLayout
     private lateinit var pages: FrameLayout
     private lateinit var welcome: View
@@ -275,6 +276,9 @@ class MainActivity : AppCompatActivity() {
                 if (wv != null && wv.canGoBack()) wv.goBack() else moveTaskToBack(true)
             }
         })
+
+        // with a proxy set no page goes online before the proxy is in place (loadGem)
+        if (!demo && !proxy.ready) applyProxy()
 
         val start = intent.getStringExtra(Notifier.EXTRA_ACCOUNT)?.takeIf { store.find(it) != null }
             ?: store.active?.takeIf { store.find(it) != null }
@@ -708,6 +712,7 @@ class MainActivity : AppCompatActivity() {
             "auto" -> { store.night.enabled = true; store.ai.enabled = true; store.repeat.enabled = true; openSettings("auto") }
             "lock" -> LockScreen(this, { "Неверный пароль" }, {}).show()
             "lockset" -> openSettings("lock")
+            "proxy" -> openSettings("proxy")
             "lockpass" -> { openSettings("lock"); passwordDialog("Пароль на Hivo Space", "Сохранить", fresh = true, { _, _ -> null }) {} }
             "groups", "group", "grouped" -> {
                 store.groups.list += Group("g1", "Работа", Store.COLORS[0], mutableListOf("a1", "a2", "a3"), quiet = true)
@@ -4455,6 +4460,8 @@ class MainActivity : AppCompatActivity() {
             store.save()
         }
         listOf(repText, limF).forEach { f -> f.setOnFocusChangeListener { _, has -> f.background = fieldBg(has); if (!has) saveRepeat() } }
+        val proxySection = sheet.section("Прокси")
+        proxyCard(sheet)
         sheet.section("Резервная копия")
         val c5 = sheet.card()
         sheet.row(c5, R.drawable.ic_save, "Аккаунты, настройки и метки",
@@ -4478,7 +4485,56 @@ class MainActivity : AppCompatActivity() {
             updateKeepAlive()
             render()
         }
-        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; "groups" -> groupsSection; else -> null })
+        sheet.show(when (jump) { "auto" -> autoSection; "sort" -> sortSection; "lock" -> lockSection; "groups" -> groupsSection; "proxy" -> proxySection; else -> null })
+    }
+
+    /** «Прокси»: one for the whole app (Proxy.kt); the saved password never comes back to the field. */
+    private fun proxyCard(sheet: Sheet) {
+        val card = sheet.card()
+        val row = sheet.row(card, R.drawable.ic_shield, "Прокси для всех аккаунтов", proxy.note(), null)
+        val state = (row.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
+        val field = styleField(EditText(this).apply {
+            hint = "socks5://логин:пароль@1.2.3.4:1080"; isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            contentDescription = "Адрес прокси"
+        })
+        card.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        lateinit var off: TextView
+        fun sync() { state.text = proxy.note(); setShown(off, proxy.spec != null) }
+        var busy = false
+        fun set(text: String, force: Boolean) {
+            if (busy || demo) return
+            busy = true
+            if (text.isNotEmpty() && !force) state.text = "Проверяю прокси…"
+            // the proxy is tried over the net first: off the main thread
+            kotlin.concurrent.thread(isDaemon = true, name = "proxy-check") {
+                val err = proxy.set(text, force)
+                bcHandler.post {
+                    busy = false
+                    if (isDestroyed) return@post
+                    if (err == null) {
+                        field.setText("")
+                        applyProxy { sync() }
+                        Toast.makeText(this, if (text.isEmpty()) "Прокси выключен" else "Прокси сохранён: аккаунты перезагружаются через него", Toast.LENGTH_LONG).show()
+                    } else if (err.startsWith(Proxy.UNREACHABLE)) {
+                        // the address is fine, the proxy just does not reach Gem Space now: the user may keep it anyway
+                        HvDialog(this).setTitle("Сохранить прокси всё равно?").setMessage("$err. Пока прокси не заработает, Gem Space не загрузится.")
+                            .setPositiveButton("Сохранить") { _, _ -> set(text, true) }.setNegativeButton("Отмена", null).show()
+                    } else Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                    sync()
+                }
+            }
+        }
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(6)) }
+        btns.addView(sheet.smallButton("Сохранить") { field.text.toString().trim().let { if (it.isNotEmpty()) set(it, false) } },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        off = sheet.smallButton("Выключить") { set("", false) }.apply { visibility = if (proxy.spec != null) View.VISIBLE else View.GONE }
+        btns.addView(off)
+        card.addView(btns)
+        card.addView(TextView(this).apply {
+            text = "HTTP и SOCKS5, с логином и без. На Android прокси один на всё приложение. Если он не отвечает, Gem Space не загрузится: напрямую аккаунты не выходят."
+            textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.muted)); setPadding(0, 0, 0, dp(14))
+        })
     }
 
     /** A full-screen sheet in the welcome screen's look: hero on top, cards of rows, big buttons. Children rise one after another. */
@@ -4768,6 +4824,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webViewClient = object : WebViewClient() {
+            // the app-wide proxy asks for its login (Proxy.kt); anything else asking for one is refused
+            override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String?, realm: String?) {
+                val c = proxy.credentialsFor(host)
+                if (c != null) handler.proceed(c.first, c.second) else handler.cancel()
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (!request.isForMainFrame) return false
@@ -4868,8 +4930,27 @@ class MainActivity : AppCompatActivity() {
         views[id] = wv
         pageStart[id] = android.os.SystemClock.elapsedRealtime()
         alive.remove(id)
-        wv.loadUrl(if (demo) "file:///android_asset/chat.html?phone" else GEM_URL)
+        if (demo) wv.loadUrl("file:///android_asset/chat.html?phone") else loadGem(wv)
         return wv
+    }
+
+    /** Opens Gem Space; while the proxy is being switched on the page waits for applyProxy(). */
+    private fun loadGem(wv: WebView) {
+        if (proxy.ready) wv.loadUrl(GEM_URL)
+    }
+
+    /** Puts the saved proxy (or none) in place, then every loaded account goes through it. */
+    private fun applyProxy(done: () -> Unit = {}) {
+        proxy.apply {
+            bcHandler.post {
+                if (isDestroyed) return@post
+                views.toList().forEach { (id, wv) ->
+                    pageStart[id] = android.os.SystemClock.elapsedRealtime()
+                    if (wv.url.isNullOrEmpty() || wv.url == "about:blank") loadGem(wv) else wv.reload()
+                }
+                done()
+            }
+        }
     }
 
     private fun cookieManagerFor(id: String): CookieManager =
@@ -5106,7 +5187,7 @@ class MainActivity : AppCompatActivity() {
      *  counts with the crashes of the page (3 in 3 minutes, then it waits for a tap) and doubles the next wait. */
     private fun watchdog() {
         // without the bridge no sign of life can come
-        if (isDestroyed || !resumed || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !netUp(this)) return
+        if (isDestroyed || !resumed || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !netUp(this) || !proxy.ready) return
         val now = android.os.SystemClock.elapsedRealtime()
         for ((id, wv) in views.toList()) {
             // a forward, a template or a broadcast message in it: left alone (it ends with an answer or a timeout)
@@ -5126,7 +5207,7 @@ class MainActivity : AppCompatActivity() {
             pageStart[id] = now
             android.util.Log.w("HivoSpace", "watchdog $id: $why")
             if (times.size > 3) { sleep(id); crashed += id; render(); continue }
-            if (blank) wv.loadUrl(GEM_URL) else wv.reload()
+            if (blank) loadGem(wv) else wv.reload()
         }
     }
 
@@ -5272,6 +5353,8 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            // the system's downloads know nothing of the app's proxy and would go straight
+            if (proxy.spec != null) { downloadViaProxy(id, url, userAgent, name, mimeType); return }
             val req = DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
@@ -5285,6 +5368,62 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Скачивается: $name", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Не удалось скачать файл", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun downloadViaProxy(id: String, url: String, userAgent: String?, name: String, mimeType: String?) {
+        val cookie = cookieManagerFor(id).getCookie(url)
+        val app = applicationContext
+        Toast.makeText(this, "Скачивается: $name", Toast.LENGTH_SHORT).show()
+        kotlin.concurrent.thread(isDaemon = true, name = "proxy-download") {
+            val said = try {
+                // redirects by hand: the cookies are only for the site they belong to
+                var at = java.net.URL(url)
+                var c = proxy.open(at) as java.net.HttpURLConnection
+                var hops = 0
+                while (true) {
+                    c.instanceFollowRedirects = false
+                    c.connectTimeout = 15_000; c.readTimeout = 60_000
+                    userAgent?.let { c.setRequestProperty("User-Agent", it) }
+                    if (cookie != null && at.host == java.net.URL(url).host) c.setRequestProperty("Cookie", cookie)
+                    val to = if (c.responseCode in 300..399) c.getHeaderField("Location") else null
+                    if (to == null) break
+                    c.disconnect()
+                    at = java.net.URL(at, to)
+                    if (at.protocol != "https" || ++hops > 5) throw java.io.IOException("redirect")
+                    c = proxy.open(at) as java.net.HttpURLConnection
+                }
+                if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")
+                try { c.inputStream.use { saveDownload(app, it, name, mimeType) } } finally { c.disconnect() }
+                "Сохранено в «Загрузки»: $name"
+            } catch (_: Exception) {
+                "Не удалось скачать файл"
+            }
+            bcHandler.post { Toast.makeText(app, said, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    /** Into the public Downloads; Android 8-9: the app's own Downloads folder, as in download(). A broken one is removed. */
+    private fun saveDownload(app: android.content.Context, from: java.io.InputStream, name: String, mimeType: String?) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val cr = app.contentResolver
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                if (!mimeType.isNullOrEmpty()) put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw java.io.IOException("no place")
+            try {
+                (cr.openOutputStream(uri) ?: throw java.io.IOException("no place")).use { from.copyTo(it) }
+                cr.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                cr.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw java.io.IOException("no place")
+            val f = generateSequence(0) { it + 1 }.map { java.io.File(dir, if (it == 0) name else "$it-$name") }.first { !it.exists() }
+            try { f.outputStream().use { from.copyTo(it) } } catch (e: Exception) { f.delete(); throw e }
         }
     }
 
