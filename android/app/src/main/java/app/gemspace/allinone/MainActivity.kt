@@ -1073,6 +1073,7 @@ class MainActivity : AppCompatActivity() {
         contentDescription = desc
         // press feedback; returning false keeps click and long press working
         setOnTouchListener { v, e ->
+            stripDrag.touch(v, e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(100).setInterpolator(EASE_STANDARD).start()
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(150).setInterpolator(EASE_STANDARD).start()
@@ -3463,8 +3464,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Accounts dragged along the strip; an old WebView keeps one login for the first account only: that one stays first. */
+    private val stripDrag by lazy {
+        fun account(v: View) = (v.tag as? String)?.let(store::find)
+        StripDrag(
+            strip,
+            movable = { v -> account(v)?.let { multiProfile || store.accounts.firstOrNull() !== it } == true },
+            onMenu = { v -> account(v)?.let { accountMenu(v, it) } },
+            onDrop = { v, target ->
+                val a = account(v)
+                val to = store.accounts.indexOf(account(target))
+                if (a != null && to >= 0) {
+                    store.accounts.remove(a)
+                    store.accounts.add(to.coerceAtMost(store.accounts.size), a)
+                    store.save()
+                }
+            },
+            onEnd = ::render,
+        )
+    }
+
     private fun render() {
-        if (isDestroyed) return
+        if (isDestroyed || stripDrag.active) return
         strip.removeAllViews()
         settingsAccounts?.invoke()
         val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
@@ -3476,7 +3497,8 @@ class MainActivity : AppCompatActivity() {
             val active = a.id == store.active && !listOpen
             val tile = tileFrame(a.name).apply {
                 setOnClickListener { backToList = false; if (listOpen) closeList(); switchTo(a.id) }
-                setOnLongClickListener { accountMenu(this, a); true }
+                tag = a.id
+                stripDrag.attach(this)
             }
             if (active) {
                 // the ring goes around the avatar, so the avatar keeps its size and position;
