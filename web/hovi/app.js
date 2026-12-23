@@ -545,6 +545,7 @@
   };
 
   // ---- strip ----
+  var DRAG = null;
   function avaStyle(a) {
     return a.avatar ? 'background-color:' + a.color + ';background-image:url(\'' + css(a.avatar) + '\')' : 'background:' + a.color;
   }
@@ -613,6 +614,7 @@
     if (fmenu && !e.target.closest('#fmenu') && !e.target.closest('#dock [data-act="feats"]')) closeFmenu();
   }, true);
   function renderStrip() {
+    if (DRAG && DRAG.busy(renderStrip)) return;
     document.body.className = 'lay-' + S.layout + (document.body.classList.contains('kb') ? ' kb' : '') + (LOCK.locked() ? ' locked' : '') + (document.body.classList.contains('in-chat') ? ' in-chat' : '') + (pageOf ? ' paged' : '');
     var t = totalShown();
     // Hivo family order: Входящие, Все чаты, Рассылка, Автоответы, the accounts, Добавить, Настройки
@@ -621,7 +623,7 @@
     GR.shown().forEach(function (a) {
       var l = live[a.id], asleep = !(l && l.frame) || l.patrol, u = unreadOf(a);
       var due = Object.keys(M.reminders).some(function (k) { return k.indexOf(a.id + '|') === 0 && M.reminders[k] <= Date.now(); });
-      h += '<button class="tile' + (S.active === a.id ? ' on' : '') + (asleep ? ' sleep' : '') + '" data-id="' + a.id + '" data-hold="acc" aria-label="' + esc(a.name) + '"><span class="ring"></span>' +
+      h += '<button class="tile' + (S.active === a.id ? ' on' : '') + (asleep ? ' sleep' : '') + '" data-id="' + a.id + '" aria-label="' + esc(a.name) + '"><span class="ring"></span>' +
         '<span class="ava" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span><span class="moon">' + ico('moon') + '</span>' +
         (a.pinned ? '<span class="pinm">' + ico('pin') + '</span>' : '') +
         '<span class="lbl">' + esc(a.name) + '</span>' + (a.proxyDead && proxyOf(a) ? '<span class="badge warn">!</span>' : u ? '<span class="badge">' + cap(u) + '</span>' : (a.attention || due) ? '<span class="badge dot"></span>' : '') + '</button>';
@@ -639,6 +641,15 @@
     try { if (navigator.setAppBadge) (every ? navigator.setAppBadge(every) : navigator.clearAppBadge()).catch(function () {}); } catch (e) {}
   }
 
+  // an account of the strip: a long press opens its menu, pulled aside it goes to another place (dragstrip.js)
+  DRAG = window.hvDragStrip($('strip'), {
+    tile: '.tile[data-id]', menu: menu, held: tap,
+    drop: function (id, target) {
+      var a = acc(id), to = S.accounts.indexOf(acc(target));
+      if (a && to >= 0) { S.accounts.splice(S.accounts.indexOf(a), 1); S.accounts.splice(to, 0, a); save(); }
+      renderStrip(); renderList();
+    },
+  });
   // long press anywhere marked data-hold: its menu; the tap that ends a long press does nothing
   var holdT = 0, held = false, hx = 0, hy = 0;
   document.addEventListener('pointerdown', function (e) {
