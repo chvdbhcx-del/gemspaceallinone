@@ -42,6 +42,7 @@ fn main() {
         "acc_ai",
         "acc_page",
         "acc_avatar",
+        "acc_own",
         "login_report",
         "set_chat_meta",
         "set_templates",

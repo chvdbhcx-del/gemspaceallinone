@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-acc-own"
+description = "Enables the acc_own command without any pre-configured scope."
+commands.allow = ["acc_own"]
+
+[[permission]]
+identifier = "deny-acc-own"
+description = "Denies the acc_own command without any pre-configured scope."
+commands.deny = ["acc_own"]

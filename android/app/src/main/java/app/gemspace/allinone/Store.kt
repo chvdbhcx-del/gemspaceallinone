@@ -14,7 +14,28 @@ data class Account(
     var avatar: String = "",
     /** «Только личные сообщения»: its badge and notifications count personal chats only, no groups or channels */
     var personalOnly: Boolean = false,
-)
+    /** its own phone number, digits only, and its name in Gem Space, as other people see it ([name] is the user's own
+     *  caption and never goes there); empty: not known yet (shared/chats.js) */
+    var phone: String = "",
+    var gemName: String = "",
+) {
+    /** Takes what its page told; no number or no name leaves the old one. True: something changed. */
+    fun setOwn(newName: String, newPhone: String): Boolean {
+        val before = gemName to phone
+        cleanOwnName(newName).takeIf { it.isNotEmpty() }?.let { gemName = it }
+        cleanPhone(newPhone).takeIf { it.isNotEmpty() }?.let { phone = it }
+        return before != gemName to phone
+    }
+
+    /** «+7 999 000-10-01», as in the list of accounts of every Hivo app; empty: not known yet. */
+    fun phoneText(): String = if (phone.isEmpty()) "" else
+        "+" + phone.replace(Regex("^7(\\d{3})(\\d{3})(\\d\\d)(\\d\\d)$"), "7 $1 $2-$3-$4")
+}
+
+fun cleanPhone(s: String): String = s.takeIf { it.length in 8..15 && it.all { c -> c in '0'..'9' } }.orEmpty()
+
+fun cleanOwnName(s: String): String =
+    s.trim().takeIf { it.codePointCount(0, it.length) <= 64 && it.none(Char::isISOControl) }.orEmpty()
 
 data class Settings(
     var notifications: Boolean = true,
@@ -205,7 +226,8 @@ class Store(context: Context?) {
                 val a = arr.getJSONObject(i)
                 val id = a.getString("id")
                 if (id.isEmpty() || accounts.any { it.id == id }) { ok = false; continue }
-                accounts += Account(id, a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")), a.optBoolean("personal_only"))
+                accounts += Account(id, a.getString("name"), a.getInt("color"), a.optBoolean("pinned"), cleanAvatar(a.optString("avatar")), a.optBoolean("personal_only"),
+                    cleanPhone(a.optString("phone")), cleanOwnName(a.optString("gem_name")))
             } catch (e: Exception) {
                 ok = false
             }
@@ -331,7 +353,11 @@ class Store(context: Context?) {
         accounts.forEach {
             arr.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color).put("pinned", it.pinned)
                 .put("personal_only", it.personalOnly)
-                .apply { if (it.avatar.isNotEmpty()) put("avatar", it.avatar) })
+                .apply {
+                    if (it.avatar.isNotEmpty()) put("avatar", it.avatar)
+                    if (it.phone.isNotEmpty()) put("phone", it.phone)
+                    if (it.gemName.isNotEmpty()) put("gem_name", it.gemName)
+                })
         }
         val s = JSONObject()
             .put("notifications", settings.notifications)

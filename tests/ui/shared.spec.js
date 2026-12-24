@@ -216,6 +216,17 @@ async function main() {
   assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), from + 4, 'nothing goes out when a file did not upload');
   console.log('ok  photos and files: asked for once, uploaded once, sent with the text');
 
+  // ---- the account's own name and number, for the list in the settings ----
+  const own = await b.evaluate(() => {
+    const u = window.__gsStores.UsersStore, out = [window.__hoviMe()];
+    u.Me = { id: 'me', nickName: ' Нина\n К.\u2063 ', phone: '+79990001001' }; out.push(window.__hoviMe());
+    u.Me = { id: 'me', nickName: '', phone: '12' }; out.push(window.__hoviMe());
+    delete u.Me;
+    return out;
+  });
+  assert.deepStrictEqual(own, [null, { name: 'Нина К.', phone: '79990001001' }, { name: '', phone: '' }]);
+  console.log('ok  the own name and number come from the stores, cleaned');
+
   // ---- «Автоповтор»: messages typed by hand (shared/forward.js, `wrote`) ----
   const wrote = await b.evaluate(async () => {
     const st = window.__gsStores, gs = st.GroupsStore, now = Date.now();

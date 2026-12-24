@@ -80,9 +80,10 @@ const { railAccounts, railGroup, paintGroup, groupItem, groupsCard, bindGroupsCa
 
   const groupsCard = () => `<div class="set-label" id="set-groups">Группы аккаунтов</div>
       <div class="af-card set-card" id="s-groups">
-        <div class="set-row"><span class="af-ic">${icon(HV_FAMILY_ICONS.folder)}</span><span class="af-txt"><b>Группы</b><small>${nb('Например, «Работа» и «Личное». На полосе, во «Входящих» и «Всех чатах» остаются аккаунты выбранной группы, остальные работают как обычно')}</small></span>
-          <button type="button" class="btn small" id="s-gr-add">Добавить</button></div>
+        <p class="set-note">Например «Работа» и «Личное». На полосе появится кнопка «Группы»: выбранная группа оставляет на полосе, во «Входящих» и во «Всех чатах» только свои аккаунты. Остальные продолжают работать.</p>
         <div id="s-gr-list" role="list" aria-label="Группы аккаунтов"></div>
+        <p class="gr-none" id="s-gr-none">Групп пока нет.</p>
+        <button type="button" class="link-btn acc-add" id="s-gr-add">${icon(PLUS_PATH)}Добавить группу</button>
       </div>`;
 
   const sw = (k, on, title, text) => `<label class="set-row gr-sw"><span class="af-txt"><b>${title}</b>${text ? `<small>${nb(text)}</small>` : ''}</span><input type="checkbox" data-g="${k}"${on ? ' checked' : ''}><span class="switch"></span></label>`;
@@ -115,6 +116,7 @@ const { railAccounts, railGroup, paintGroup, groupItem, groupsCard, bindGroupsCa
       $('#s-gr-add').focus({ preventScroll: true });
     }));
     $('#s-gr-add').disabled = list.length >= MAX;
+    $('#s-gr-none').hidden = list.length > 0;
     if (at && at[1]) {
       const row = box.querySelector(`.gr[data-id="${CSS.escape(at[0])}"]`);
       const el = row && row.querySelector(at[1]);

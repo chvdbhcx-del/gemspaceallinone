@@ -36,6 +36,12 @@ pub struct Account {
     /// none shows the initials. Kept so a sleeping account still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// its own phone number, digits only, and its name in Gem Space, as other people see it (`name` is the user's
+    /// own caption); '' = not known yet
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phone: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gem_name: String,
     /// «Только личные сообщения»: its red dot, count and notifications are for personal chats only, groups and
     /// channels are left out (right-click menu of its tile)
     #[serde(default)]
@@ -66,8 +72,21 @@ impl Account {
         is_data_image(v, 60_000).then(|| v.to_string())
     }
 
+    /// Takes the name and the number its page told; what is no name or no number leaves the old one. True: changed.
+    pub fn set_own(&mut self, name: &str, phone: &str) -> bool {
+        let before = (self.gem_name.clone(), self.phone.clone());
+        let name = name.trim();
+        if !name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control) {
+            self.gem_name = name.to_string();
+        }
+        if (8..=15).contains(&phone.len()) && phone.bytes().all(|b| b.is_ascii_digit()) {
+            self.phone = phone.to_string();
+        }
+        before != (self.gem_name.clone(), self.phone.clone())
+    }
+
     pub fn new(id: String, name: String, color: String, proxy: Option<String>, pinned: bool) -> Account {
-        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, personal_only: false, no_calls: false, pool: false }
+        Account { id, name, color, proxy, pinned, shared: false, own_browser: false, avatar: None, phone: String::new(), gem_name: String::new(), personal_only: false, no_calls: false, pool: false }
     }
 
     /// Where the account belongs: the shared browser, unless it needs a proxy or its move there failed.
@@ -792,7 +811,7 @@ impl Store {
             format: 1,
             platform: "windows".into(),
             // a picture belongs to the signed-in page, which a backup does not carry
-            accounts: self.accounts.iter().cloned().map(|a| Account { avatar: None, ..a }).collect(),
+            accounts: self.accounts.iter().cloned().map(|a| Account { avatar: None, phone: String::new(), gem_name: String::new(), ..a }).collect(),
             settings: serde_json::to_value(&self.settings).unwrap_or_default(),
             labels: self.labels.clone(),
             chat_labels: self.chat_labels.clone(),
@@ -1260,6 +1279,19 @@ mod tests {
         let got: serde_json::Value = serde_json::from_str(&fs::read_to_string(&to).unwrap()).unwrap();
         assert_eq!((got["os_crypt"]["encrypted_key"].as_str(), got["browser"]["x"].as_i64()), (Some("RFBBUEkx"), Some(2)));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_name_and_number_are_taken_only_as_such() {
+        let mut a = acc("k1-0", "Работа");
+        assert!(a.set_own(" Нина К. ", "79990001001"));
+        assert_eq!((a.name.as_str(), a.gem_name.as_str(), a.phone.as_str()), ("Работа", "Нина К.", "79990001001"));
+        assert!(!a.set_own("Нина К.", "79990001001"));
+        for bad in ["", "7999", "+79990001001", "7999000100<b>", "1234567890123456"] {
+            assert!(!a.set_own("", bad), "{bad}");
+        }
+        assert!(!a.set_own("а\nб", "") && !a.set_own(&"я".repeat(65), ""));
+        assert_eq!(a.phone, "79990001001");
     }
 
     #[test]

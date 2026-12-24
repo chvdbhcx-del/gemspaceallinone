@@ -1,6 +1,8 @@
 // Hivo Space rail: account tiles, account editor and settings. Talks to the Rust side through Tauri commands.
 'use strict';
 
+const MODULE_KINDS = new Set(['auto', 'repeat']); // the screens of auto.js; here, because the first sheet may open before that file has run
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { Menu } = window.__TAURI__.menu;
@@ -2063,16 +2065,31 @@ $('#inbox').onclick = () => openFeedTab('new');
 // «Автоответы» and «Автоповтор» are screens of their own (auto.js), as in Hivogram, Hivo WA and Hivo Max
 $('#autoreply').onclick = () => (overlayKind === 'auto' ? dismissOverlay() : openOverlay('auto'));
 $('#repeat').onclick = () => (overlayKind === 'repeat' ? dismissOverlay() : openOverlay('repeat'));
-// «Аккаунты» of the settings: the same list and buttons as in Hivo WA and Hivo Max
+// «Аккаунты» of the settings: the same list and buttons as in Hivo WA and Hivo Max (their outline icons, icons.js)
+const ACC_ICONS = { pin: 'M13 2L4 14h7l-1 8 9-12h-7z', reload: 'M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6', edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  up: 'M12 19V5M5 12l7-7 7 7', down: 'M12 5v14M19 12l-7 7-7-7', remove: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6' };
+function copyText(text) {
+  const was = document.activeElement, t = document.createElement('textarea');
+  t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;opacity:0';
+  document.body.append(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  t.remove();
+  if (was && was.isConnected) was.focus({ preventScroll: true });
+  return ok;
+}
+const phoneText = (p) => { const d = String(p || '').replace(/\D/g, ''); return d && '+' + d.replace(/^7(\d{3})(\d{3})(\d\d)(\d\d)$/, '7 $1 $2-$3-$4'); };
 function paintAccounts() {
   const box = $('#s-accounts');
   if (!box) return;
   const n = state.accounts.length;
-  const b = (act, d, title, o = {}) => `<button type="button" class="ab${o.on ? ' on' : ''}${o.bad ? ' bad' : ''}" data-act="${act}" title="${title}" aria-label="${title}"${o.on === undefined ? '' : ` aria-pressed="${o.on}"`}${o.off ? ' disabled' : ''}>${icon(d)}</button>`;
+  const b = (act, title, o = {}) => `<button type="button" class="ab${o.on ? ' on' : ''}${o.bad ? ' bad' : ''}" data-act="${act}" title="${title}" aria-label="${title}"${o.on === undefined ? '' : ` aria-pressed="${o.on}"`}${o.off ? ' disabled' : ''}>${icon(ACC_ICONS[act])}</button>`;
   const html = state.accounts.map((a, i) => `<div class="acc-row" data-id="${esc(a.id)}"><span class="af-ava" style="background:${esc(a.color)}">${avaSrc(a.avatar) ? `<img src="${esc(avaSrc(a.avatar))}" alt="">` : esc(initials(a.name))}</span>
-    <span class="af-txt"><b>${esc(a.name)}</b><small><i class="${a.awake ? 'up' : ''}"></i>${a.id === state.active ? 'Открыт сейчас' : a.awake ? 'Загружен' : 'Спит'}</small></span>
+    <span class="af-txt"><b title="Подпись видна только вам, имя в Gem Space она не меняет">${esc(a.name)}</b><small><i class="${a.awake ? 'up' : ''}"></i>${a.id === state.active ? 'Открыт сейчас' : a.awake ? 'Загружен' : 'Спит'}</small>
+      ${a.gem_name ? `<small class="mxn" title="Это имя видят собеседники. Подпись выше видна только вам.">В Gem Space: ${esc(a.gem_name)}</small>` : ''}
+      <button type="button" class="num" data-act="number"${a.phone ? ` title="Скопировать номер" aria-label="Номер ${phoneText(a.phone)}, скопировать"` : ' disabled'}>${phoneText(a.phone) || 'Откройте, чтобы увидеть номер'}</button></span>
     ${a.unread ? `<span class="acc-n">${a.unread > 99 ? '99+' : a.unread}</span>` : ''}
-    <span class="acc-tools">${b('pin', BOLT2_PATH, 'Не усыплять', { on: !!a.pinned })}${b('reload', RELOAD_PATH, 'Перезагрузить', { off: !a.awake })}${b('edit', EDIT_PATH, 'Изменить')}${b('up', UP_PATH, 'Выше', { off: !i })}${b('down', DOWN_PATH, 'Ниже', { off: i === n - 1 })}${b('remove', TRASH_PATH, 'Удалить аккаунт', { bad: true })}</span></div>`).join('');
+    <span class="acc-tools">${b('pin', 'Не усыплять', { on: !!a.pinned })}${b('reload', 'Перезагрузить', { off: !a.awake })}${b('edit', 'Изменить')}${b('up', 'Выше', { off: !i })}${b('down', 'Ниже', { off: i === n - 1 })}${b('remove', 'Удалить аккаунт', { bad: true })}</span></div>`).join('');
   if (box._html === html) return;
   const f = document.activeElement && box.contains(document.activeElement) ? [document.activeElement.closest('.acc-row').dataset.id, document.activeElement.dataset.act] : null;
   box.innerHTML = html; box._html = html;
@@ -2081,6 +2098,7 @@ function paintAccounts() {
     const btn = e.target.closest('[data-act]'); if (!btn) return;
     const a = state.accounts.find((x) => x.id === btn.closest('.acc-row').dataset.id); if (!a) return;
     const act = btn.dataset.act;
+    if (act === 'number') { toast(copyText(phoneText(a.phone)) ? 'Номер скопирован' : 'Не удалось скопировать номер', true); return; }
     if (act === 'edit' || act === 'remove') { openOverlay(act, a); return; }
     try {
       if (act === 'pin') await invoke('update_account', { id: a.id, name: a.name, color: a.color, proxy: a.proxy, pinned: !a.pinned });

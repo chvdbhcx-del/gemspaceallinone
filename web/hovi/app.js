@@ -58,6 +58,7 @@
     sort: 'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',
     up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z',
     down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z',
+    copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
     reload: 'M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z',
     left: 'M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z',
     right: 'M8.6 19.4 10 20.8l8.8-8.8L10 3.2 8.6 4.6 16 12z',
@@ -501,6 +502,14 @@
       if (o.t === 'avatar') {
         var v = /^data:image\/(jpeg|png|webp);base64,/.test(o.avatar || '') ? String(o.avatar).slice(0, 60000) : '';
         var aa = acc(id); if (aa.avatar !== v) { aa.avatar = v; save(); renderStrip(); }
+        return;
+      }
+      if (o.t === 'own') {
+        var ow = acc(id), on = String(o.name || '').trim().slice(0, 128), op = /^\d{8,15}$/.test(o.phone || '') ? o.phone : '';
+        if (!ow || ((!on || on === ow.gemName) && (!op || op === ow.phone))) return;
+        if (on) ow.gemName = on;
+        if (op) ow.phone = op;
+        save();
         return;
       }
       if (o.t === 'meta') {
@@ -1022,10 +1031,19 @@
     nameEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(); } });
     if (!a) setTimeout(function () { nameEl.focus(); }, 320);
   }
+  function phoneText(a) { return a.phone ? '+' + a.phone.replace(/^7(\d{3})(\d{3})(\d\d)(\d\d)$/, '7 $1 $2-$3-$4') : ''; }
+  function copyText(text) {
+    var t = document.createElement('textarea');
+    t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;opacity:0;font-size:16px';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    try { document.execCommand('copy'); } catch (e) {}
+    t.remove();
+  }
   function menu(id) {
     var a = acc(id); if (!a) return;
     var l = live[id], up = l && l.frame && !l.patrol, near = GR.shows(id) ? GR.shown() : S.accounts, i = near.indexOf(a), vert = S.layout === 'list';
     actionSheet(a.name, unreadOf(a) ? 'Непрочитанных: ' + unreadOf(a) : '', [
+      a.phone ? { icon: 'copy', label: 'Скопировать ' + phoneText(a), go: function () { copyText(phoneText(a)); closeSheet(); note('Номер скопирован'); } } : null,
       { icon: 'edit', label: 'Изменить название и цвет', go: function () { editSheet(id); } },
       { icon: 'reload', label: 'Перезагрузить', go: function () { closeSheet(); sleep(id); if (S.active === id) show(id); else wake(id); } },
       up && id !== S.active && !a.pinned ? { icon: 'moon', label: 'Усыпить сейчас', go: function () { closeSheet(); sleep(id); } } : null,
@@ -2330,7 +2348,7 @@
     var box = sheet('<div class="setpage"></div><div class="sh-top"><div class="sh-head"><h1 class="hv-titled">Настройки</h1><button class="x" data-act="close" aria-label="Закрыть">✕</button></div></div>' +
       '<div class="slbl">Аккаунты</div>' + group(S.accounts.map(function (a) {
         var l = live[a.id], up = l && l.frame && !l.patrol;
-        return '<button class="mi" data-acc="' + a.id + '"><span class="ava32" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span><span>' + esc(a.name) + '<em>' + (up ? 'загружен' : 'спит') + '</em></span>' + ico('chev', 'chev') + '</button>';
+        return '<button class="mi" data-acc="' + a.id + '"><span class="ava32" style="' + avaStyle(a) + '">' + (a.avatar ? '' : esc(initials(a.name))) + '</span><span>' + esc(a.name) + '<em>' + (up ? 'загружен' : 'спит') + '</em>' + (a.gemName ? '<em>В Gem Space: ' + esc(a.gemName) + '</em>' : '') + '<em>' + (phoneText(a) || 'Откройте, чтобы увидеть номер') + '</em></span>' + ico('chev', 'chev') + '</button>';
       }).join('') + '<button class="mi" data-act="add">' + ico('plus') + '<span>Добавить аккаунт</span></button>') +
       '<div class="slbl">Чаты и ответы</div>' + group(
         go('auto', 'bot', 'Автоответы', 'обычные: ' + (S.night.enabled ? (S.night.from === S.night.to ? 'круглосуточно' : 'с ' + S.night.from + ' до ' + S.night.to) : 'выключены') + ' · ИИ: ' + (S.ai.enabled ? 'включён' : 'выключен')) +

@@ -116,6 +116,11 @@
         var r = els[i].getBoundingClientRect();
         open = r.width > 120 && r.height > 0 && r.bottom > innerHeight - 160 && r.top < innerHeight;
       }
+      // a window of Gem Space with its buttons where the capsule lies gets that place too
+      for (var x = 0.2; x < 1 && !open; x += 0.3) {
+        var at = document.elementFromPoint(innerWidth * x, innerHeight - 38);
+        open = !!(at && at.closest('[role="dialog"], [aria-modal="true"], dialog[open]'));
+      }
       if (open !== was) {
         was = open;
         try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'chatOpen', open: open })); } catch (e) {}
@@ -129,6 +134,10 @@
   // the account's own picture for its tile (shared/chats.js): a small JPEG, its https address, or '' for none
   window.__gemspaceSendAvatar = function (v) {
     try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'avatar', avatar: String(v || '') })); } catch (e) {}
+  };
+  // the account's own name in Gem Space and its number, for the list in the settings (shared/chats.js)
+  window.__gemspaceSendOwn = function (name, phone) {
+    try { if (window.GemspaceBridge) GemspaceBridge.postMessage(JSON.stringify({ t: 'own', name: String(name || ''), phone: String(phone || '') })); } catch (e) {}
   };
   // the result of one message of a broadcast the user started (shared/chats.js, __gemspaceSend)
   window.__gemspaceSent = function (r) {

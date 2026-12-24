@@ -246,6 +246,10 @@ async function main() {
     await p.waitForSelector('#s-accounts .acc-row');
     assert.strictEqual(await p.$eval('#set-nav button', (b) => b.textContent.trim()), 'Аккаунты');
     assert.strictEqual(await p.$$eval('#s-accounts .acc-row', (r) => r.length), await p.evaluate(() => state.accounts.length));
+    // the number and the name in Gem Space under the caption; not known: a word how to see it
+    assert.strictEqual(await p.$eval('#s-accounts .acc-row:first-child .num', (b) => b.textContent), '+7 999 000-10-01');
+    assert.strictEqual(await p.$eval('#s-accounts .acc-row:first-child .mxn', (b) => b.textContent), 'В Gem Space: Андрей Смирнов');
+    assert.ok(await p.$eval('#s-accounts .acc-row:last-child .num', (b) => b.disabled && b.textContent === 'Откройте, чтобы увидеть номер'));
     await p.click('[data-module-open="repeat"]');
     await p.waitForSelector('#s-rp', { state: 'attached' });
     await p.keyboard.press('Escape');
@@ -452,8 +456,14 @@ async function main() {
     await p.click('.bc-chips .chip[data-f="all"]');
     assert.strictEqual((await names()).length, all);
     assert.strictEqual(await p.$eval('#bc-n', (e) => e.textContent), 'выбрано 2');
-    // a status no chat has gets no chip
-    assert.ok(await p.$eval('.bc-chips', (b) => [...b.querySelectorAll('.chip')].every((c) => c.hidden || Number(c.querySelector('b').textContent) > 0)));
+    // every status has its chip, as in Hivo WA; a label no chat has gets none
+    assert.ok(await p.$eval('.bc-chips', (b) => [...b.querySelectorAll('.chip')].every((c) => (c.dataset.f.startsWith('l:') ? c.hidden || Number(c.querySelector('b').textContent) > 0 : !c.hidden))));
+    // the message as the first picked chat gets it, and what is chosen so far on top
+    await p.fill('#bc-text', 'Добрый день, {имя}!');
+    assert.ok(/^Добрый день, [^{]+!$/.test(await p.$eval('#bc-preview .txt', (e) => e.textContent)));
+    assert.strictEqual(await p.$eval('#bc-tiles b', (e) => e.textContent), '2');
+    assert.deepStrictEqual(await p.$$eval('#bc-steps li', (l) => l.map((x) => x.classList.contains('on'))), [true, true, false, true]);
+    assert.strictEqual(await p.innerText('#bc-state'), 'Не запущена');
     // photos and files: picked by Rust (bc_pick), listed, taken off
     await p.evaluate(() => { window.__answer = (cmd) => (cmd === 'bc_pick' ? Promise.resolve([
       { id: 'f1', name: 'Летнее меню.jpg', mime: 'image/jpeg', size: 2400000, path: 'C:\\1.jpg' }, { id: 'f2', name: 'Прайс-лист на декабрь для постоянных клиентов.pdf', mime: 'application/pdf', size: 82000, path: 'C:\\2.pdf' }]) : null); });

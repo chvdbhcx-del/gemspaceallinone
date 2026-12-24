@@ -206,6 +206,11 @@
         var r = els[i].getBoundingClientRect();
         open = r.width > 120 && r.height > 0 && r.bottom > innerHeight - 160 && r.top < innerHeight;
       }
+      // a window of Gem Space with its buttons where the capsule lies gets that place too
+      for (var x = 0.2; x < 1 && !open; x += 0.3) {
+        var at = document.elementFromPoint(innerWidth * x, innerHeight - 38);
+        open = !!(at && at.closest('[role="dialog"], [aria-modal="true"], dialog[open]'));
+      }
       if (open !== was) { was = open; post({ t: 'chatOpen', open: open }); }
     }, 600);
   })();
@@ -213,6 +218,7 @@
     post({ t: 'chats', chats: chats, personal: typeof personal === 'number' && personal >= 0 ? Math.min(personal, 1e6) : -1 });
   };
   window.__gemspaceSendAvatar = function (v) { post({ t: 'avatar', avatar: String(v || '') }); };
+  window.__gemspaceSendOwn = function (name, phone) { post({ t: 'own', name: String(name || ''), phone: String(phone || '') }); };
   window.__gemspaceSent = function (r) { post({ t: 'sent', token: String(r.token || ''), ok: !!r.ok, error: String(r.error || ''), code: String(r.code || '') }); };
   window.__gemspaceMeta = function (e) { post({ t: 'meta', edit: e }); };
   // «ИИ» in a chat's header (shared/crm.js): the answer's text, or an error to show

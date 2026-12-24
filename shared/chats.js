@@ -136,6 +136,17 @@
       avaNext();
     });
   }
+  // the account's own name and number, for the list in the settings: told once and again when one changes
+  var lastMe = '';
+  function mySelf() {
+    if (!window.__gemspaceSendOwn || !window.__hoviMe) return;
+    var me = window.__hoviMe();
+    if (!me || !(me.name || me.phone)) return;
+    var key = me.phone + '|' + me.name;
+    if (key === lastMe) return;
+    lastMe = key;
+    try { window.__gemspaceSendOwn(me.name, me.phone); } catch (e) {}
+  }
   function myAvatar() {
     var btn = document.querySelector('[data-test="my-profile"]');
     if (!btn || avaBusy) return;
@@ -208,6 +219,7 @@
   var timer = null;
   function flush() {
     try { myAvatar(); } catch (e) {}
+    try { mySelf(); } catch (e) {}
     timer = null;
     var list;
     try { list = kept = merge(read()); } catch (e) { return; }

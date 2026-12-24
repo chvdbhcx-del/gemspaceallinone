@@ -863,6 +863,17 @@
     if (!ROOT && kindTries < 15 && Date.now() - kindTry > 20000) { kindTry = Date.now(); kindTries++; internals(true); }
     return !!(ROOT && ROOT.GroupsStore && ROOT.GroupsStore.data);
   }
+  // the signed-in person as other people see them: the name of the profile (not the account's caption in Hivo
+  // Space) and the phone number, digits only; null while not known
+  window.__hoviMe = function () {
+    if (!stores() || !ROOT.UsersStore) return null;
+    var me = null;
+    try { me = ROOT.UsersStore.Me; } catch (e) {}
+    if (!me) return null;
+    var digits = String(get(me, 'phone') || '').replace(/\D/g, '');
+    var name = String(get(me, 'nickName') || get(me, 'displayName') || '').replace(/[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]+/g, ' ').trim();
+    return { name: Array.from(name).slice(0, 64).join(''), phone: /^\d{8,15}$/.test(digits) ? digits : '' };
+  };
   // name -> kind of every chat Gem Space has loaded; two chats of one name with different kinds: not known
   var kindCache = { at: 0, map: null };
   window.__hoviChatKinds = function () {
