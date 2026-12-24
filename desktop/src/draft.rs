@@ -3,32 +3,52 @@
 //! dragged anywhere and come back where they were left. Kept in draft.json, attached files are copied next to it;
 //! nothing is sent anywhere: a note goes to the clipboard or into the message field of the open chat.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::bcfiles::File;
-use crate::crm::{clean_name, safe_id, TEMPLATE_MAX};
+use crate::crm::{clean_color, clean_name, safe_id, TEMPLATE_MAX};
 use crate::safe::Mutex;
 use crate::AppState;
 
 pub const BUBBLE: &str = "draft-bubble";
 pub const PANEL: &str = "draft";
+/// the button's right-click menu
+pub const MENU: &str = "draft-menu";
 const BUBBLE_SIZE: f64 = 68.0;
 /// with the 8 transparent pixels around the card (draft.css)
 const PANEL_SIZE: (f64, f64) = (396.0, 576.0);
 const PANEL_MIN: f64 = 336.0;
+/// the menu's card, with the same 8 pixels around it
+const MENU_SIZE: (f64, f64) = (362.0, 225.0);
 const GAP: f64 = 0.0;
 const MAX_TOPICS: usize = 50;
 const MAX_NOTES: usize = 2000;
+/// where «В черновик» of a message's menu puts it; made with the first one
+const CHATS: (&str, &str) = ("chats", "💬 Из чатов");
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Topic {
     pub id: String,
     pub name: String,
+}
+
+/// The account and the chat a message was taken from, as they were called then (`draft_get` brings the account's
+/// caption up to date while it is still here).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Source {
+    pub acc: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub chat: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -42,6 +62,8 @@ pub struct Note {
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<File>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Source>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -78,6 +100,12 @@ impl Doc {
         for mut n in self.notes {
             n.text = n.text.trim().chars().take(TEMPLATE_MAX).collect();
             n.file = n.file.and_then(|f| Some(File { path: place_of(files?, &f)?.display().to_string(), ..f }));
+            n.from = n.from.filter(|s| safe_id(&s.acc) && !s.name.trim().is_empty()).map(|s| Source {
+                name: clean_name(&s.name, 80),
+                color: clean_color(&s.color),
+                chat: clean_name(&s.chat, 80),
+                acc: s.acc,
+            });
             if safe_id(&n.id) && (!n.text.is_empty() || n.file.is_some()) && topics.iter().any(|t| t.id == n.topic) && seen.insert(n.id.clone()) {
                 notes.push(n);
             }
@@ -86,6 +114,21 @@ impl Doc {
             notes.drain(..notes.len() - MAX_NOTES);
         }
         Doc { topics, notes }
+    }
+
+    /// Adds a message of a chat to the topic «Из чатов» (made if it is not there), and says to which topic it went.
+    fn take(&mut self, mut note: Note) -> (Topic, Note) {
+        let topic = match self.topics.iter().find(|t| t.id == CHATS.0) {
+            Some(t) => t.clone(),
+            None if self.topics.len() < MAX_TOPICS => {
+                self.topics.push(Topic { id: CHATS.0.into(), name: CHATS.1.into() });
+                self.topics[self.topics.len() - 1].clone()
+            }
+            None => self.topics[0].clone(),
+        };
+        note.topic = topic.id.clone();
+        self.notes.push(note.clone());
+        (topic, note)
     }
 
     /// For a backup: a file stays on its computer, so only the texts go.
@@ -153,6 +196,8 @@ pub struct Engine {
     /// both windows are out of sight, because another program is in front (`follow`)
     #[cfg_attr(not(windows), allow(dead_code))]
     away: AtomicBool,
+    /// the file of a message being saved from an account's page: account -> (the page's key for it, what has come)
+    taking: Mutex<HashMap<String, (String, Vec<u8>)>>,
     /// the windows are made one at a time
     making: Mutex<()>,
 }
@@ -369,9 +414,55 @@ fn panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 fn hide(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(PANEL) {
+    hide_one(app, PANEL);
+}
+
+fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(PANEL).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+fn hide_one(app: &AppHandle, label: &str) {
+    if let Some(w) = app.get_webview_window(label) {
         let _ = w.hide();
     }
+}
+
+/// The button's right-click menu: a small window of its own, because the button's window is only as big as the button.
+fn menu(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let engine = &app.state::<AppState>().draft;
+    let _one = engine.making.lock().unwrap();
+    if let Some(w) = app.get_webview_window(MENU) {
+        return Ok(w);
+    }
+    let w = WebviewWindowBuilder::new(app, MENU, WebviewUrl::App("draft-menu.html".into()))
+        .title("Hivo Space")
+        .inner_size(MENU_SIZE.0, MENU_SIZE.1)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()?;
+    let handle = app.clone();
+    w.on_window_event(move |ev| {
+        if let WindowEvent::CloseRequested { api, .. } = ev {
+            api.prevent_close();
+            hide_one(&handle, MENU);
+        }
+    });
+    Ok(w)
+}
+
+/// The screen the button is on, with its scale, and where the button is on it.
+fn button_on(app: &AppHandle, screens: &[(Area, f64)]) -> Option<(Area, Area, f64)> {
+    let b = app.state::<AppState>().draft.saved.lock().unwrap().bubble?;
+    let (screen, k) = *screens.iter().find(|s| on_screen(b, (BUBBLE_SIZE as i32, BUBBLE_SIZE as i32), &[s.0]))?;
+    let side = (BUBBLE_SIZE * k).round() as i32;
+    Some(((b.x, b.y, side, side), screen, k))
 }
 
 fn open(app: &AppHandle) -> Result<(), String> {
@@ -382,17 +473,15 @@ fn open(app: &AppHandle) -> Result<(), String> {
     let engine = &app.state::<AppState>().draft;
     let screens = screens(app);
     let all: Vec<Area> = screens.iter().map(|s| s.0).collect();
-    let (chosen, button, size) = {
+    let (chosen, size) = {
         let saved = engine.saved.lock().unwrap();
-        (saved.panel, saved.bubble, saved.panel_size())
+        (saved.panel, saved.panel_size())
     };
     let chosen = chosen.filter(|p| on_screen(*p, size_of(&w, 1.0, size), &all));
     if chosen.is_none() {
-        // the screen the button is on
-        let at = button.and_then(|b| screens.iter().find(|s| on_screen(b, (BUBBLE_SIZE as i32, BUBBLE_SIZE as i32), &[s.0])).map(|s| (b, *s)));
-        if let Some((b, (screen, k))) = at {
+        if let Some((button, screen, k)) = button_on(app, &screens) {
             let px = |v: f64| (v * k).round() as i32;
-            let p = beside((b.x, b.y, px(BUBBLE_SIZE), px(BUBBLE_SIZE)), (px(size.0), px(size.1)), px(GAP), screen);
+            let p = beside(button, (px(size.0), px(size.1)), px(GAP), screen);
             *engine.put.lock().unwrap() = Some(p);
             put(&w, p);
         } else {
@@ -418,6 +507,7 @@ pub fn sync(app: &AppHandle) {
     let on = app.state::<AppState>().store.lock().unwrap().settings.draft_bubble;
     if locked {
         hide(app);
+        hide_one(app, MENU);
     }
     if on && !locked {
         match bubble(app) {
@@ -456,6 +546,19 @@ pub fn follow(app: &AppHandle) {
     }
 }
 
+/// «Esc всегда закрывает черновик»: while the notes are open and Hivo Space's own window has the keyboard, Esc is
+/// taken before the chat gets it, and closes the notes. (In the notes themselves Esc is their page's.) It is a
+/// thread of its own, because Windows tells of such a key only the thread that asked for it.
+#[cfg(windows)]
+pub fn esc_closes(app: &AppHandle) {
+    let on = app.state::<AppState>().store.lock().unwrap().settings.draft_esc && is_open(app);
+    let main = crate::main_window(app).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
+    front::take_esc(on && main.is_some_and(front::has_keyboard));
+    if front::wait_esc(100) && is_open(app) {
+        hide(app);
+    }
+}
+
 #[cfg(windows)]
 mod front {
     #[link(name = "user32")]
@@ -464,6 +567,55 @@ mod front {
         fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
         fn IsIconic(h: isize) -> i32;
         fn IsWindowVisible(h: isize) -> i32;
+        fn RegisterHotKey(h: isize, id: i32, modifiers: u32, key: u32) -> i32;
+        fn UnregisterHotKey(h: isize, id: i32) -> i32;
+        fn MsgWaitForMultipleObjects(n: u32, handles: *const isize, all: i32, ms: u32, wake: u32) -> u32;
+        fn PeekMessageW(msg: *mut Msg, h: isize, from: u32, to: u32, remove: u32) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        point: [i32; 2],
+        private: u32,
+    }
+
+    thread_local!(static TAKEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    const ESC_ID: i32 = 1;
+
+    /// Takes Esc from every program, or gives it back; for the thread that calls it.
+    pub fn take_esc(on: bool) {
+        if TAKEN.get() == on {
+            return;
+        }
+        // SAFETY: plain Win32 calls. MOD_NOREPEAT, VK_ESCAPE; another program may hold the key: tried again next time.
+        TAKEN.set(unsafe { if on { RegisterHotKey(0, ESC_ID, 0x4000, 0x1B) != 0 } else { UnregisterHotKey(0, ESC_ID); false } });
+    }
+
+    /// Up to `ms` milliseconds: the taken Esc was pressed.
+    pub fn wait_esc(ms: u32) -> bool {
+        const QS_ALLINPUT: u32 = 0x04FF;
+        const WM_HOTKEY: u32 = 0x0312;
+        let mut msg = Msg::default();
+        let mut pressed = false;
+        // SAFETY: no handles are given (a null list of none); `msg` is a MSG that outlives the calls.
+        unsafe {
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, ms, QS_ALLINPUT);
+            while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                pressed |= msg.message == WM_HOTKEY;
+            }
+        }
+        pressed
+    }
+
+    pub fn has_keyboard(h: isize) -> bool {
+        // SAFETY: no arguments
+        unsafe { GetForegroundWindow() == h }
     }
     #[link(name = "dwmapi")]
     extern "system" {
@@ -500,7 +652,25 @@ mod front {
 
 #[tauri::command]
 pub async fn draft_get(app: AppHandle) -> Doc {
-    app.state::<AppState>().draft.saved.lock().unwrap().doc.clone()
+    let st = app.state::<AppState>();
+    let mut doc = st.draft.saved.lock().unwrap().doc.clone();
+    let store = st.store.lock().unwrap();
+    for s in doc.notes.iter_mut().filter_map(|n| n.from.as_mut()) {
+        if let Some(a) = store.accounts.iter().find(|a| a.id == s.acc) {
+            (s.name, s.color) = (a.name.clone(), a.color.clone());
+        }
+    }
+    doc
+}
+
+/// The pictures of the accounts the notes came from (data URLs), by account; never kept with the notes.
+#[tauri::command]
+pub async fn draft_faces(app: AppHandle) -> HashMap<String, String> {
+    let st = app.state::<AppState>();
+    let from: std::collections::HashSet<String> =
+        st.draft.saved.lock().unwrap().doc.notes.iter().filter_map(|n| Some(n.from.as_ref()?.acc.clone())).collect();
+    let store = st.store.lock().unwrap();
+    store.accounts.iter().filter(|a| from.contains(&a.id)).filter_map(|a| Some((a.id.clone(), a.avatar.clone()?))).collect()
 }
 
 #[tauri::command]
@@ -513,7 +683,7 @@ pub async fn draft_save(app: AppHandle, doc: Doc) -> Result<(), String> {
 /// The button: opens the notes, or closes them.
 #[tauri::command]
 pub async fn draft_toggle(app: AppHandle) -> Result<(), String> {
-    if app.get_webview_window(PANEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+    if is_open(&app) {
         hide(&app);
         return Ok(());
     }
@@ -531,6 +701,37 @@ pub async fn draft_hide(app: AppHandle) {
     hide(&app);
 }
 
+#[derive(Serialize)]
+pub struct MenuState {
+    /// the notes are open
+    open: bool,
+    here: bool,
+    esc: bool,
+}
+
+/// The button's right-click menu: `show` opens or closes it; answers what its items say.
+#[tauri::command]
+pub async fn draft_menu(app: AppHandle, show: Option<bool>) -> Result<MenuState, String> {
+    match show {
+        Some(true) if !crate::lock::is_locked(&app) => {
+            let w = menu(&app).map_err(|e| e.to_string())?;
+            if let Some((button, screen, k)) = button_on(&app, &screens(&app)) {
+                let px = |v: f64| (v * k).round() as i32;
+                put(&w, beside(button, (px(MENU_SIZE.0), px(MENU_SIZE.1)), 0, screen));
+            }
+            let _ = app.emit_to(MENU, "draft-menu", ());
+            w.show().map_err(|e| e.to_string())?;
+            let _ = w.set_focus();
+        }
+        Some(_) => hide_one(&app, MENU),
+        None => {}
+    }
+    let open = is_open(&app);
+    let st = app.state::<AppState>();
+    let s = &st.store.lock().unwrap().settings;
+    Ok(MenuState { open, here: s.draft_here, esc: s.draft_esc })
+}
+
 /// «Скрыть значок» in the button's own menu; the settings bring it back.
 #[tauri::command]
 pub async fn draft_bubble_off(app: AppHandle) {
@@ -540,15 +741,106 @@ pub async fn draft_bubble_off(app: AppHandle) {
     sync(&app);
 }
 
-/// «Показывать только в Hivo Space» in the button's own menu: sets it, if `on` is given, and answers what it is now.
+/// The switches in the button's own menu: «Показывать только в Hivo Space» and «Esc всегда закрывает черновик».
 #[tauri::command]
-pub async fn draft_here(app: AppHandle, on: Option<bool>) -> bool {
-    if let Some(on) = on {
-        app.state::<AppState>().store.lock().unwrap().settings.draft_here = on;
-        crate::save(&app);
-        crate::publish(&app);
+pub async fn draft_set(app: AppHandle, here: Option<bool>, esc: Option<bool>) {
+    {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        let s = &mut store.settings;
+        (s.draft_here, s.draft_esc) = (here.unwrap_or(s.draft_here), esc.unwrap_or(s.draft_esc));
     }
-    app.state::<AppState>().store.lock().unwrap().settings.draft_here
+    crate::save(&app);
+    crate::publish(&app);
+}
+
+/// What an account's page hands over for «В черновик». A file comes first, in base64 parts with one `key`; the last
+/// call has no `part` and names it.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Taken {
+    key: String,
+    part: Option<String>,
+    text: String,
+    chat: String,
+    /// '' = no file
+    name: String,
+}
+
+/// A file name Windows takes, whatever the message says; its extension stays.
+fn plain_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let name = name.trim().trim_matches('.').trim();
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.trim().is_empty() && e.chars().count() <= 10 => (s, format!(".{e}")),
+        _ => (name, String::new()),
+    };
+    let stem = clean_name(stem, 100);
+    // names Windows keeps for devices
+    let device = ["CON", "PRN", "AUX", "NUL"].iter().any(|d| stem.eq_ignore_ascii_case(d))
+        || (stem.len() == 4 && stem.is_ascii() && ["COM", "LPT"].iter().any(|d| stem[..3].eq_ignore_ascii_case(d)));
+    match stem.as_str() {
+        "" => format!("file{ext}"),
+        _ if device => format!("_{stem}{ext}"),
+        _ => format!("{stem}{ext}"),
+    }
+}
+
+/// «В черновик» in the menu of a message (shared/forward.js): keeps it in the topic «Из чатов» with the account it
+/// came from. Answers with the topic's name.
+#[tauri::command]
+pub async fn acc_draft(app: AppHandle, webview: Webview, item: Taken) -> Result<String, String> {
+    let st = app.state::<AppState>();
+    let acc = crate::id_of(webview.label()).unwrap_or_default().to_string();
+    let (name, color) =
+        st.store.lock().unwrap().accounts.iter().find(|a| a.id == acc).map(|a| (a.name.clone(), a.color.clone())).ok_or("Аккаунт не найден")?;
+    if crate::lock::is_locked(&app) {
+        return Err("Hivo Space заблокирован".into());
+    }
+    if let Some(part) = item.part {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(part).map_err(|e| e.to_string())?;
+        let mut all = st.draft.taking.lock().unwrap();
+        let now = all.entry(acc.clone()).or_default();
+        if now.0 != item.key {
+            *now = (item.key, Vec::new());
+        }
+        if (now.1.len() + bytes.len()) as u64 > crate::bcfiles::MAX_FILE {
+            all.remove(&acc);
+            return Err("Файл больше 30 МБ".into());
+        }
+        now.1.extend(bytes);
+        return Ok(String::new());
+    }
+    let files = files_dir(&app)?;
+    let file = if item.name.is_empty() {
+        None
+    } else {
+        let (_, bytes) = st.draft.taking.lock().unwrap().remove(&acc).filter(|t| t.0 == item.key && !t.1.is_empty()).ok_or("Файл не получен")?;
+        let (id, name) = (crate::store::new_id(), plain_name(&item.name));
+        let to = files.join(&id).join(&name);
+        std::fs::create_dir_all(files.join(&id))
+            .and_then(|()| std::fs::write(&to, bytes))
+            .map_err(|e| format!("Не удалось сохранить «{name}»: {e}"))?;
+        Some(File { id, ..File::at(&to)? })
+    };
+    let note = Note {
+        id: crate::store::new_id(),
+        topic: CHATS.0.into(),
+        text: item.text.trim().chars().take(TEMPLATE_MAX).collect(),
+        at: crate::feed::now_ms(),
+        file,
+        from: Some(Source { acc, name, color, chat: clean_name(&item.chat, 80) }),
+    };
+    if note.text.is_empty() && note.file.is_none() {
+        return Err("В сообщении нечего сохранить".into());
+    }
+    let (topic, note) = st.draft.saved.lock().unwrap().doc.take(note);
+    if let Err(e) = write(&app) {
+        st.draft.saved.lock().unwrap().doc.notes.retain(|n| n.id != note.id);
+        return Err(e);
+    }
+    let _ = app.emit_to(PANEL, "draft-add", serde_json::json!({ "topic": topic, "note": note }));
+    Ok(topic.name)
 }
 
 /// «Прикрепить файл»: the files the user picks, copied into the app's folder, so a note outlives the original.
@@ -656,7 +948,7 @@ mod tests {
     use super::*;
 
     fn note(id: &str, topic: &str, text: &str) -> Note {
-        Note { id: id.into(), topic: topic.into(), text: text.into(), at: 0, file: None }
+        Note { id: id.into(), topic: topic.into(), text: text.into(), at: 0, file: None, from: None }
     }
     fn file(id: &str, name: &str) -> File {
         File { id: id.into(), name: name.into(), mime: "application/pdf".into(), size: 1, path: "C:\\Windows\\system.ini".into() }
@@ -696,6 +988,37 @@ mod tests {
         here.merge(from.texts());
         assert_eq!(here.notes, vec![note("a", "texts", "мой"), note("b", "new", "ещё")]);
         assert_eq!(here.topics.len(), 3);
+    }
+
+    #[test]
+    fn a_message_of_a_chat() {
+        let from = Source { acc: "a1".into(), name: " Анна ".into(), color: "red".into(), chat: "Кафе".into() };
+        let mut doc = Doc::default();
+        for id in ["m1", "m2"] {
+            let (topic, note) = doc.take(Note { from: Some(from.clone()), ..note(id, "", "привет") });
+            assert_eq!((topic.id.as_str(), note.topic.as_str()), (CHATS.0, CHATS.0));
+        }
+        assert_eq!(doc.topics.len(), 3, "the topic is made once");
+        let doc = doc.clean(None);
+        let kept = doc.notes[1].from.as_ref().unwrap();
+        assert_eq!((kept.name.as_str(), kept.color.len(), kept.chat.as_str()), ("Анна", 7, "Кафе"));
+        let mut full = Doc { topics: (0..MAX_TOPICS).map(|i| Topic { id: format!("t{i}"), name: "x".into() }).collect(), notes: vec![] };
+        assert_eq!(full.take(note("a", "", "x")).0.id, "t0");
+        // a note from before
+        assert!(serde_json::from_str::<Note>(r#"{"id":"a","topic":"texts","text":"x"}"#).unwrap().from.is_none());
+    }
+
+    #[test]
+    fn file_names_windows_takes() {
+        assert_eq!(plain_name("Прайс декабрь.pdf"), "Прайс декабрь.pdf");
+        assert_eq!(plain_name("..\\a/b:c?.pdf"), "_a_b_c_.pdf");
+        assert_eq!(plain_name("con.txt"), "_con.txt");
+        assert_eq!(plain_name("LPT1"), "_LPT1");
+        assert_eq!(plain_name(" .. "), "file");
+        assert_eq!(plain_name(&format!("{}.docx", "ы".repeat(300))).chars().count(), 105);
+        for n in ["..", "../x", "a\nb.png", "x.pdf "] {
+            assert!(place_of(Path::new("f"), &file("f1", &plain_name(n))).is_some(), "{n}");
+        }
     }
 
     #[test]

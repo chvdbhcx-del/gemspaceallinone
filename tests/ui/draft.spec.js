@@ -26,15 +26,16 @@ const TAURI = () => {
     window.__calls.push([cmd, args]);
     if (window.__fail[cmd]) return Promise.reject(window.__fail[cmd]);
     if (cmd === 'draft_get') return Promise.resolve(JSON.parse(JSON.stringify(window.__doc)));
+    if (cmd === 'draft_faces') return Promise.resolve({ a2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=' });
+    if (cmd === 'draft_menu') return Promise.resolve({ open: false, here: false, esc: false });
     if (cmd === 'draft_save') window.__doc = args.doc;
     if (cmd === 'draft_pick') return Promise.resolve([{ id: 'f2', name: 'Договор.docx', mime: '', size: 20480, path: 'y' }]);
     return Promise.resolve(null);
   };
   window.__TAURI__ = {
     core: { invoke },
-    event: { listen: () => Promise.resolve(() => {}) },
+    event: { listen: (name, fn) => { (window.__on = window.__on || {})[name] = fn; return Promise.resolve(() => {}); } },
     window: { getCurrentWindow: () => ({ startResizeDragging: (side) => { window.__calls.push(['resize', side]); return Promise.resolve(); }, startDragging: () => { window.__calls.push(['drag']); return Promise.resolve(); } }) },
-    menu: { Menu: { new: (o) => { window.__menu = o.items; return Promise.resolve({ popup: () => Promise.resolve() }); } } },
   };
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__copied.push(t); return Promise.resolve(); } } });
 };
@@ -196,16 +197,16 @@ const TAURI = () => {
     await e.getByText('The file “a.zip” is larger than 30 MB').waitFor();
   });
   await step('every Russian text of the pages and the answers of draft.rs has its English', async () => {
-    const src = fs.readFileSync(path.join(ROOT, 'desktop/ui/draft.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '') + fs.readFileSync(path.join(ROOT, 'desktop/ui/draft-bubble.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const src = fs.readFileSync(path.join(ROOT, 'desktop/ui/draft.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '') + fs.readFileSync(path.join(ROOT, 'desktop/ui/draft-menu.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '') + [...fs.readFileSync(path.join(ROOT, 'desktop/ui/draft-menu.html'), 'utf8').matchAll(/>([^<\n]*[а-яё][^<\n]*)</gi)].map((m) => `'${m[1]}'`).join();
     const rust = fs.readFileSync(path.join(ROOT, 'desktop/src/draft.rs'), 'utf8').split('#[cfg(test)]')[0].replace(/^\s*\/\/.*$/gm, '');
-    const texts = [...src.matchAll(/'([^'\n]*[а-яё][^'\n]*)'/gi), ...rust.matchAll(/"([^"\n]*[а-яё][^"\n]*)"/gi)].map((m) => m[1].replace(/\{[^}]*\}/g, 'x')).filter((s) => !['Язык: русский', 'Файлы копируются только в Windows'].includes(s));
+    const texts = [...src.matchAll(/'([^'\n]*[а-яё][^'\n]*)'/gi), ...rust.matchAll(/"([^"\n]*[а-яё][^"\n]*)"/gi)].map((m) => m[1].replace(/\{[^}]*\}/g, 'x')).filter((s) => !['Файлы копируются только в Windows'].includes(s));
     assert(texts.length > 25);
     const e = await page('draft.html', 396, 576, 'dark', 'en-US');
     assert.deepEqual(await e.evaluate((all) => all.filter((s) => /[а-яё]/i.test(t(s).replace('Настройки → Общие', ''))), texts), []);
   });
 
   const b = await page('draft-bubble.html', 68, 68);
-  await step('the button: a click opens, a drag only moves, a right click can hide it', async () => {
+  await step('the button: a click opens, a drag only moves, a right click opens its menu', async () => {
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(48, 40); await b.mouse.up();
@@ -217,16 +218,65 @@ const TAURI = () => {
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 2);
     await b.mouse.click(34, 34, { button: 'right' });
-    await b.waitForFunction(() => window.__menu);
-    await b.evaluate(() => window.__menu.find((i) => i.id === 'here').action());
-    assert.deepEqual(await b.calls('draft_here'), [undefined, { on: true }]);
-    await Promise.all([b.waitForNavigation(), b.evaluate(() => window.__menu.find((i) => i.id === 'lang').action())]);
-    assert.equal(await b.locator('#bubble').getAttribute('aria-label'), 'Drafts: open or close');
-    await b.mouse.click(34, 34, { button: 'right' });
-    await b.evaluate(() => window.__menu.find((i) => i.id === 'off').action());
-    assert.equal((await b.calls('draft_bubble_off')).length, 1);
+    assert.deepEqual(await b.calls('draft_menu'), [{ show: true }]);
   });
   await seen(b, allowed('draft-bubble.json'));
+
+  const size = /MENU_SIZE: \(f64, f64\) = \((\d+)\.0, (\d+)\.0\)/.exec(fs.readFileSync(path.join(ROOT, 'desktop/src/draft.rs'), 'utf8')).slice(1).map(Number);
+  await step('the menu: fits its window, says how things are, switches, Esc and a click elsewhere close it', async () => {
+    const m = await page('draft-menu.html', ...size);
+    await m.waitForFunction(() => window.__calls.length && document.querySelector('#toggle span').textContent);
+    await m.waitForTimeout(300);
+    const fits = () => m.evaluate(() => { const c = document.getElementById('card'), last = c.lastElementChild.getBoundingClientRect(), r = c.getBoundingClientRect(); return [r.bottom - last.bottom, c.scrollWidth - c.clientWidth, ...[...document.querySelectorAll('button > span')].map((x) => Math.max(0, x.scrollWidth - x.clientWidth))]; });
+    assert.deepEqual(await fits(), [6, 0, 0, 0, 0, 0]);
+    if (shots) await m.screenshot({ path: path.join(shots, 'button-menu.png'), omitBackground: true });
+    assert.equal(await m.locator('#toggle').textContent(), 'Открыть черновик');
+    await m.keyboard.press('ArrowDown'); await m.keyboard.press('ArrowDown'); await m.keyboard.press('Enter');
+    await m.locator('#esc').click();
+    assert.deepEqual(await m.calls('draft_set'), [{ here: true }, { esc: true }]);
+    assert.equal(await m.locator('[aria-checked=true]').count(), 2);
+    await m.locator('#here').click();
+    assert.deepEqual((await m.calls('draft_set')).at(-1), { here: false });
+    if (shots) { await m.waitForTimeout(300); await m.screenshot({ path: path.join(shots, 'button-menu-on.png'), omitBackground: true }); }
+    await m.keyboard.press('Escape');
+    assert.deepEqual((await m.calls('draft_menu')).at(-1), { show: false });
+    await m.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal((await m.calls('draft_menu')).filter((x) => x && x.show === false).length, 2);
+    await m.locator('#off').click();
+    assert.equal((await m.calls('draft_bubble_off')).length, 1);
+    await seen(m, allowed('draft-menu.json'));
+    const en = await page('draft-menu.html', ...size, 'dark', 'en-US');
+    await en.waitForFunction(() => document.querySelector('#toggle span').textContent === 'Open drafts');
+    if (shots) {
+      const l = await page('draft-menu.html', ...size, 'light');
+      await l.waitForTimeout(500);
+      await l.screenshot({ path: path.join(shots, 'button-menu-light.png'), omitBackground: true });
+    }
+  });
+  await step('a message saved in a chat comes in with its account, and loses nothing being written', async () => {
+    const s = await page('draft.html', 396, 576);
+    await s.waitForSelector('.note');
+    await s.locator('#text').fill('недописано');
+    const from = { acc: 'a1', name: 'Анна <b>', color: '#1e88e5', chat: 'Кафе «Терраса» и очень длинное название группы клиентов' };
+    const add = (id) => s.evaluate(([id, from]) => window.__on['draft-add']({ payload: { topic: { id: 'chats', name: '💬 Из чатов' }, note: { id, topic: 'chats', text: 'Где посмотреть оплату?', at: Date.now(), from } } }), [id, from]);
+    await add('c1'); await add('c1');
+    assert.equal(await s.locator('.tab.on').textContent(), '⚡ Заряды', 'the open topic stays');
+    assert.equal(await s.locator('#text').inputValue(), 'недописано');
+    await s.locator('.tab', { hasText: 'Из чатов' }).click();
+    await add('c2');
+    assert.equal(await s.locator('.note').count(), 2);
+    assert.equal(await s.locator('.who i').first().textContent(), 'А', 'no picture: the first letter');
+    await s.evaluate((from) => window.__on['draft-add']({ payload: { topic: { id: 'chats' }, note: { id: 'c3', topic: 'chats', text: 'x', at: Date.now(), from: { ...from, acc: 'a2' } } } }), from);
+    assert.match(await s.locator('.who i').last().evaluate((i) => getComputedStyle(i).backgroundImage + i.textContent), /^url\("data:image\/png;base64,[^)]+"\)$/, 'the picture of the account');
+    assert.equal(await s.locator('.who b').first().textContent(), 'Анна <b>');
+    assert.equal(await s.locator('.who').first().getAttribute('title'), `Сохранено с аккаунта «${from.name}», чат «${from.chat}»`);
+    assert(await s.evaluate(() => { const w = document.querySelector('.who'); return w.scrollWidth <= w.clientWidth; }), 'a long name is cut');
+    if (shots) await s.screenshot({ path: path.join(shots, 'from-chat.png'), omitBackground: true });
+    await s.locator('.note').first().getByLabel('Изменить').click();
+    await s.locator('#text').fill('исправлено');
+    await s.keyboard.press('Enter');
+    assert.deepEqual((await s.doc()).notes.find((n) => n.id === 'c1').from, from);
+  });
   assert.deepEqual(errors, []);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -346,6 +346,11 @@
   window.__gemspaceSent = function (r) { invoke('acc_sent', { token: String(r.token || ''), ok: !!r.ok, error: String(r.error || '') }); };
   // a status, reminder, note or template changed in Gem Space's own menus (shared/crm.js), or the page asks for them
   window.__gemspaceMeta = function (e) { invoke('acc_meta', { edit: e }); };
+  // «В черновик» in a message's menu (shared/forward.js): the message for the notes shared by all accounts (draft.rs)
+  window.__gemspaceDraft = function (item) {
+    var t = window.__TAURI_INTERNALS__;
+    return t && t.invoke ? t.invoke('acc_draft', { item: item }) : Promise.reject(new Error('Черновик сейчас недоступен'));
+  };
   // «ИИ» in a chat's header (shared/crm.js): the answer's text, or an error to show
   window.__gemspaceAi = function (job) {
     var t = window.__TAURI_INTERNALS__;

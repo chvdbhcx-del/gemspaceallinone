@@ -1619,6 +1619,7 @@ async function openOverlay(kind, a) {
         ${row(POWER_PATH, 's-auto', s.autostart, 'Запускать вместе с Windows', 'Hivo Space откроется после входа в систему')}
         ${row(EDIT_PATH, 's-draft', s.draft_bubble !== false, 'Значок «Черновик»', 'Заметки и готовые тексты, общие для всех аккаунтов')}
         ${row(EDIT_PATH, 's-draft-here', s.draft_here, 'Черновик только в Hivo Space', 'Поверх других программ значок и окно черновика не показываются')}
+        ${row(EDIT_PATH, 's-draft-esc', s.draft_esc, 'Esc всегда закрывает черновик', 'Даже когда вы печатаете в чате Hivo Space: сначала закроется черновик, потом чат')}
         <div class="set-row"><span class="af-txt"><b>Черновик</b><small>Открыть можно и без значка</small></span><button type="button" class="btn small" id="s-draft-open">Открыть</button></div>
         <div class="set-row set-col"><div class="set-head"><span class="af-ic">${icon(SIZE_PATH)}</span><span class="af-txt"><b>Размер интерфейса</b><small>Панель аккаунтов и страницы Gem Space</small></span></div>
           <div class="seg" id="s-scale" role="radiogroup" aria-label="Размер интерфейса">${SCALES.map((v) => `<button type="button" role="radio" data-v="${v}" class="${v === (s.ui_scale || 100) ? 'on' : ''}">${v}%</button>`).join('')}<span class="seg-pill"></span></div></div>
@@ -1840,6 +1841,7 @@ async function openOverlay(kind, a) {
       autostart: $('#s-auto').checked,
       draft_bubble: $('#s-draft').checked,
       draft_here: $('#s-draft-here').checked,
+      draft_esc: $('#s-draft-esc').checked,
       ui_scale: Number(($('#s-scale .on') || {}).dataset?.v) || 100,
       rail_view: ($('#s-view .on') || {}).dataset?.v || 'classic',
       find_on_rail: $('#s-find').checked,
@@ -1847,8 +1849,8 @@ async function openOverlay(kind, a) {
       chat_sort: { enabled: $('#s-sort').checked, rules: sortRules.map((r) => ({ ...r })) },
     });
     // only the fields of this sheet: a value the sheet does not show never counts as a change
-    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'quiet', 'quiet_from', 'quiet_to', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'autostart', 'draft_bubble', 'draft_here', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply', 'rail_repeat']
-      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'find_on_rail' || k === 'draft_here' ? state.settings[k] === true : k === 'draft_bubble' || k.startsWith('rail_') ? state.settings[k] !== false : state.settings[k]));
+    const dirty = (v) => JSON.stringify(v.chat_sort) !== JSON.stringify(state.settings.chat_sort || SORT_DEFAULT) || ['notifications', 'quiet', 'quiet_from', 'quiet_to', 'notify_preview', 'sleep_enabled', 'max_awake', 'patrol', 'patrol_pace', 'patrol_every', 'patrol_slots', 'patrol_visit', 'close_to_tray', 'autostart', 'draft_bubble', 'draft_here', 'draft_esc', 'ui_scale', 'rail_view', 'find_on_rail', 'rail_inbox', 'rail_feed', 'rail_bcast', 'rail_autoreply', 'rail_repeat']
+      .some((k) => v[k] !== (k === 'ui_scale' ? state.settings[k] || 100 : k === 'patrol_pace' ? pace(state.settings) : k === 'rail_view' ? railView() : k === 'find_on_rail' || k === 'draft_here' || k === 'draft_esc' ? state.settings[k] === true : k === 'draft_bubble' || k.startsWith('rail_') ? state.settings[k] !== false : state.settings[k]));
     const save = async () => {
       paintSort();
       const settings = formSettings();

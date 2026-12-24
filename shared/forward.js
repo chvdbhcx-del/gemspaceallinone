@@ -1455,6 +1455,95 @@
     });
     fwd.after(b);
   }
+  // ---------- «В черновик» in a message's menu (Windows: the notes shared by all accounts, draft.rs) ----------
+
+  // The message a menu of Gem Space's was opened for: the menu's component, or one around it, was given it (React
+  // keeps that next to the element). Not found: the item does not show.
+  function messageOfMenu(el) {
+    var key = Object.keys(el).filter(function (k) { return /^__reactFiber\$/.test(k); })[0];
+    for (var f = key && el[key], i = 0; f && i < 60; f = f.return, i++) {
+      var m = f.memoizedProps && f.memoizedProps.message;
+      if (m && typeof m === 'object' && get(m, 'payload') && get(m, 'groupId')) return m;
+    }
+    return null;
+  }
+  var MAX_FILE = 30 * 1024 * 1024;
+  // what of a message can be kept: its text, and its files that are on Gem Space's server
+  function keepable(m) {
+    var p = get(m, 'payload'), shown = get(m, 'renderPayload') || p, type = get(p, 'payloadType'), text = '';
+    if (get(p, 'isSystem')) return null;
+    if (type === 'Contact') text = [get(p, 'name'), get(p, 'phone') && '+' + get(p, 'phone')].filter(Boolean).join('\n');
+    else if (type === 'RichText' || type === 'Buttons') text = get(shown, 'text');
+    else text = get(shown, 'comment');
+    // the marks of a code block are left out, as Gem Space's own «Копировать» does
+    text = String(text || '').replace(/```([^]*?)```/g, '$1').trim();
+    var list = type === 'Album' ? [].slice.call(get(p, 'payloads') || []).map(function (x) { return x && x.payload; }) : [p];
+    var files = list.filter(function (x) {
+      return x && /^(Image|Video|CircleVideo|File|AudioMessage|VoiceMessage)$/.test(get(x, 'payloadType')) && /^https:/.test(String(get(x, 'url') || ''));
+    });
+    return text || files.length ? { text: text, files: files } : null;
+  }
+  var EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+    'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'application/pdf': 'pdf' };
+  function b64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { reject(new Error('Не удалось прочитать файл')); };
+      r.readAsDataURL(blob);
+    });
+  }
+  async function keepFile(p, text, chat) {
+    var size = Number(get(p, 'fileSize')) || 0, url = String(get(p, 'url'));
+    if (size > MAX_FILE) throw new Error('Файл больше 30 МБ, в черновик не поместится');
+    // the picture in its own size, as Gem Space's «Скачать» takes it
+    if (/^https:\/\/[^/]*\.googleusercontent\.com\//.test(url)) url = url.split('=')[0] + '=s0';
+    var blob;
+    try {
+      var r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      blob = await r.blob();
+    } catch (e) { throw new Error('Не удалось скачать файл. Проверьте связь и попробуйте ещё раз'); }
+    if (!blob.size) throw new Error('Файл пустой');
+    if (blob.size > MAX_FILE) throw new Error('Файл больше 30 МБ, в черновик не поместится');
+    var type = get(p, 'payloadType'), name = String(get(p, 'fileName') || '').trim();
+    if (!name) name = TYPES[type];
+    if (!/\.[a-z0-9]{1,8}$/i.test(name)) {
+      var ext = EXT[blob.type.split(';')[0]] || EXT[String(get(p, 'mimeType') || '').split(';')[0]] || (type === 'Image' ? 'jpg' : '');
+      if (ext) name += '.' + ext;
+    }
+    var key = String(Date.now()) + Math.random();
+    for (var at = 0; at < blob.size; at += 1500000) await window.__gemspaceDraft({ key: key, part: await b64(blob.slice(at, at + 1500000)) });
+    return window.__gemspaceDraft({ key: key, name: name, text: text, chat: chat });
+  }
+  async function keep(m) {
+    var what = keepable(m), g = get(m, 'group') || (ROOT && ROOT.GroupsStore.getGroupById(get(m, 'groupId')));
+    if (!what) return toast('В этом сообщении нечего сохранить');
+    var chat = g ? titleOf(g) : '', long = what.text.length > 4000, topic = '';
+    try {
+      if (what.files.length) {
+        toast('Сохраняю в черновик…');
+        // an album: a note for each picture, its text with the first
+        for (var i = 0; i < what.files.length; i++) topic = await keepFile(what.files[i], i ? '' : what.text, chat);
+      } else topic = await window.__gemspaceDraft({ text: what.text, chat: chat });
+      toast('Сохранено в черновик: ' + topic + (long ? '. Текст длинный, вошли первые 4000 знаков' : ''));
+    } catch (e) { toast('Не сохранено в черновик' + (i ? ' (' + i + ' из ' + what.files.length + ' сохранено)' : '') + ': ' + String((e && e.message) || e)); }
+  }
+  function addKeep(near) {
+    var box = near.parentElement;
+    if (!box || box.querySelector('[data-hovi-keep]') || !ui() || !ui().item) return;
+    var m = messageOfMenu(near);
+    if (!m || !keepable(m)) return;
+    ui().css();
+    var b = ui().item(near, 'note', 'В черновик', false, function () {
+      // Gem Space closes its menu on a click outside it
+      try { document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch (e) {}
+      keep(m);
+    });
+    b.setAttribute('data-hovi-keep', '1');
+    near.after(b);
+  }
+
   var dirty = false;
   function scan() {
     timer = null;
@@ -1463,6 +1552,12 @@
     barShown();
     var list = document.querySelectorAll('[data-test="menu-item-forward"]');
     for (var i = 0; i < list.length; i++) addItem(list[i]);
+    if (window.__gemspaceDraft) {
+      // after «Копировать»; a message that has none (a photo without words) has one of the others
+      ['copy', 'forward', 'download'].forEach(function (k) {
+        [].forEach.call(document.querySelectorAll('[data-test="menu-item-' + k + '"]'), addKeep);
+      });
+    }
     // several selected messages: the bar above the chat has a text button "Переслать"
     var sel = false;
     try { sel = !!(ROOT && ROOT.GroupsStore.activeGroup.messagesStore.multiSelect.hasSelectedMessages); } catch (e) {}

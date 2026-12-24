@@ -363,6 +363,40 @@ async function main() {
   assert.deepStrictEqual(await a.evaluate(() => window.__gs.sent), [], 'nothing was sent to the chat');
   console.log('ok  «ИИ» in the chat: a draft into an empty field only, a voice message, an error, nothing sent');
 
+  // ---- «В черновик» in a message's menu (shared/forward.js): the menu as React keeps it, its component given the message ----
+  await a.evaluate(() => {
+    document.querySelectorAll('.hovi-bg').forEach((x) => x.remove());
+    window.__openMenu = (message) => {
+      document.querySelectorAll('#mm').forEach((x) => x.remove());
+      const m = document.createElement('div');
+      m.id = 'mm';
+      m.innerHTML = ['copy', 'forward'].map((k) => `<button data-test="menu-item-${k}"><span><span><svg></svg></span><span title="${k}">${k}</span></span></button>`).join('');
+      for (const b of m.children) b['__reactFiber$x1'] = { memoizedProps: {}, return: { memoizedProps: message ? { message } : null, return: null } };
+      document.body.append(m);
+    };
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => (invoke(cmd, args), Promise.resolve(cmd === 'acc_draft' ? '💬 Из чатов' : null));
+    window.fetch = async () => new Response(new Blob([new Uint8Array(1500001)], { type: 'image/jpeg' }));
+  });
+  const kept = async (payload) => {
+    await a.evaluate((p) => { window.__calls.length = 0; window.__openMenu({ id: 'm', groupId: 'g2', payload: p }); }, payload);
+    await a.click('#mm [data-hovi-keep]');
+    await a.waitForFunction(() => /^(Сохранено|Не сохранено)/.test(document.querySelector('.hovi-toast')?.textContent || ''));
+    const toast = await a.evaluate(() => { const t = document.querySelector('.hovi-toast'), x = t.textContent; t.remove(); return x; });
+    return [toast, JSON.parse(await a.evaluate(() => JSON.stringify(window.__calls.filter((x) => x[0] === 'acc_draft').map(({ 1: { item } }) => ({ ...item, key: item.key && 'k', part: item.part && item.part.length })))))];
+  };
+  assert.deepStrictEqual(await kept({ payloadType: 'RichText', text: 'Счёт\n<b>7</b>' }), ['Сохранено в черновик: 💬 Из чатов', [{ text: 'Счёт\n<b>7</b>', chat: 'Кафе «Терраса»' }]]);
+  assert.deepStrictEqual((await kept({ payloadType: 'Image', url: 'https://x.googleusercontent.com/a=s200', comment: 'Чек', fileSize: 1500001 }))[1],
+    [{ key: 'k', part: 2000000 }, { key: 'k', part: 4 }, { key: 'k', name: 'Фото.jpg', text: 'Чек', chat: 'Кафе «Терраса»' }], 'a photo in parts, then its name and words');
+  assert.deepStrictEqual(await kept({ payloadType: 'File', url: 'https://x.test/a', fileName: 'a.zip', fileSize: 4e7 }), ['Не сохранено в черновик: Файл больше 30 МБ, в черновик не поместится', []]);
+  for (const none of [{ payloadType: 'Sticker' }, { payloadType: 'RichText', text: ' ' }, { payloadType: 'RichText', text: 'x', isSystem: true }, null]) {
+    await a.evaluate((p) => window.__openMenu(p && { id: 'm', groupId: 'g2', payload: p }), none);
+    await a.waitForSelector('#mm [data-hovi-fwd]');
+    assert.strictEqual(await a.locator('#mm [data-hovi-keep]').count(), 0, 'nothing to keep: no item for ' + JSON.stringify(none));
+  }
+  await a.evaluate(() => document.getElementById('mm').remove());
+  console.log('ok  «В черновик»: a text, a photo in parts, a file too big, nothing to keep');
+
   // ---- without Gem Space's services: E_NOBG, and __gemspaceSend opens the chat and types as before ----
   const v = await ctx.newPage();
   watch(v);

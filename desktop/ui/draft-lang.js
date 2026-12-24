@@ -1,5 +1,5 @@
-// The languages of «Черновик»: Russian is the text in the code, English is looked up here. The system's language
-// decides until the user picks one in the button's right-click menu; both windows keep the choice together.
+// The languages of «Черновик»: Russian is the text in the code, English is looked up here. The language is
+// the one Gem Space itself takes: that of the browser, which is the system's.
 const DRAFT_EN = {
   'Черновик': 'Drafts',
   'Перетащить окно': 'Move the window',
@@ -16,11 +16,17 @@ const DRAFT_EN = {
   'Сохранить (Enter)': 'Save (Enter)',
   'Черновик: открыть или закрыть': 'Drafts: open or close',
   'Черновик. Перетащите куда удобно': 'Drafts. Drag it anywhere',
-  'Открыть или закрыть черновик': 'Open or close drafts',
-  'Скрыть значок (вернуть: Настройки → Общие)': 'Hide the button (bring it back: Настройки → Общие)',
+  'Открыть черновик': 'Open drafts',
+  'Закрыть черновик': 'Close drafts',
+  'Скрыть значок': 'Hide the button',
+  'Вернуть: Настройки → Общие': 'Bring it back: Настройки → Общие',
+  'Сохранено с аккаунта': 'Saved from the account',
+  'чат': 'chat',
+  'Esc всегда закрывает черновик': 'Esc always closes drafts',
   'Показывать только в Hivo Space': 'Show only in Hivo Space',
   '⚡ Заряды': '⚡ Ready texts',
   '📌 Разное': '📌 Other',
+  '💬 Из чатов': '💬 From chats',
   'Название темы': 'Topic name',
   'Новая тема': 'New topic',
   'Правая кнопка: переименовать или удалить': 'Right-click to rename or delete',
@@ -58,6 +64,10 @@ const DRAFT_EN = {
   'Аккаунт не загружен': 'The account is not loaded',
   'Страница не ответила': 'The page did not answer',
   'Не вставлено': 'Not inserted',
+  'Файл больше 30 МБ': 'The file is larger than 30 MB',
+  'Файл не получен': 'The file did not come',
+  'Аккаунт не найден': 'The account is not found',
+  'В сообщении нечего сохранить': 'There is nothing to save in the message',
   'У заметки нет файла': 'The note has no file',
   'Файл черновика draft.json повреждён, изменения не сохраняются': 'The file draft.json is damaged, changes are not saved',
 };
@@ -67,14 +77,11 @@ const DRAFT_EN_PARTS = [
   [/^Файл «(.+)» не найден на этом компьютере$/, 'The file “$1” is not on this computer'],
   [/^Не подходит имя файла «(.+)»$/, 'The file name “$1” cannot be used'],
   [/^Не удалось прочитать «(.+?)»: /, 'Could not read “$1”: '],
+  [/^Не удалось сохранить «(.+?)»: /, 'Could not save “$1”: '],
   [/^Не удалось скопировать «(.+?)»: /, 'Could not copy “$1”: '],
   [/^Не удалось сохранить черновик: (.+)\. Проверьте место на диске\.$/, 'Could not save the drafts: $1. Check the free disk space.'],
 ];
-const DRAFT_LANG = (() => {
-  let chosen = null;
-  try { chosen = localStorage.getItem('draft-lang'); } catch (e) {}
-  return chosen === 'ru' || chosen === 'en' ? chosen : /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
-})();
+const DRAFT_LANG = /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
 
 function t(text) {
   if (DRAFT_LANG === 'ru') return text;

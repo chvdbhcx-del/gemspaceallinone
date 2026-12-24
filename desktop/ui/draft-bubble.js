@@ -1,6 +1,5 @@
 // «Черновик»: the round button above all programs (draft.rs). A click opens or closes the notes, a drag moves it.
 const { invoke } = window.__TAURI__.core;
-const { Menu } = window.__TAURI__.menu;
 const { getCurrentWindow } = window.__TAURI__.window;
 const bubble = document.getElementById('bubble');
 
@@ -21,19 +20,7 @@ bubble.addEventListener('click', () => {
   invoke('draft_toggle').catch(console.error);
 });
 
-let menu = null; // stays referenced until it is used, or its click can be lost
-document.addEventListener('contextmenu', async (e) => {
+document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
-  const here = await invoke('draft_here');
-  menu = await Menu.new({ items: [
-    { id: 'toggle', text: t('Открыть или закрыть черновик'), action: () => invoke('draft_toggle').catch(console.error) },
-    { id: 'lang', text: DRAFT_LANG === 'ru' ? 'Language: English' : 'Язык: русский', action: () => {
-      localStorage.setItem('draft-lang', DRAFT_LANG === 'ru' ? 'en' : 'ru');
-      location.reload();
-    } },
-    { id: 'here', text: t('Показывать только в Hivo Space'), checked: here, action: () => invoke('draft_here', { on: !here }).catch(console.error) },
-    { item: 'Separator' },
-    { id: 'off', text: t('Скрыть значок (вернуть: Настройки → Общие)'), action: () => invoke('draft_bubble_off') },
-  ] });
-  await menu.popup();
+  invoke('draft_menu', { show: true }).catch(console.error);
 });

@@ -47,7 +47,8 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
   [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
 }
 function Bubble { , ([W]::Of($app.Id) | Where-Object { $_[2] -lt 150 -and $_[3] -lt 150 } | Select-Object -First 1) }
-function Panel { , ([W]::Of($app.Id) | Where-Object { $_[2] -ge 330 -and $_[2] -lt 700 -and $_[3] -lt 760 } | Select-Object -First 1) }
+function Panel { , ([W]::Of($app.Id) | Where-Object { $_[2] -ge 330 -and $_[2] -lt 700 -and $_[3] -ge 330 -and $_[3] -lt 760 } | Select-Object -First 1) }
+function Menu { , ([W]::Of($app.Id) | Where-Object { $_[2] -eq 362 -and $_[3] -lt 330 } | Select-Object -First 1) }
 function Around($r, $m = 14) { , @(($r[0] - $m), ($r[1] - $m), ($r[2] + 2 * $m), ($r[3] + 2 * $m)) }
 
 $data = "$env:APPDATA/app.gemspace.allinone"
@@ -66,13 +67,16 @@ if (-not $b) { exit 1 }
 Check ($b[2] -eq 68 -and $b[3] -eq 68) "the button's window is 68x68 (it is $($b[2])x$($b[3]))"
 Shot '2-button' (Around $b 40)
 
-# the language: right click, the second item
+# its menu
 Click ($b[0] + 34) ($b[1] + 34) -Right
+Start-Sleep 3 # its window is made now
+$n = Menu
+Check ($n -and $n[3] -eq 225 -and [Math]::Abs($n[1] + $n[3] - $b[1]) -lt 3) "a right click opens the menu above the button ($($n -join ','))"
 Shot '3-button-menu'
-[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
 
 Click ($b[0] + 34) ($b[1] + 34); Start-Sleep 2
 $p = Panel
+Check ($null -eq (Menu)) 'a click elsewhere closes the menu'
 Check ($null -ne $p) 'a click on the button opens the notes'
 Shot '4-open'
 if (-not $p) { exit 1 }
@@ -122,12 +126,12 @@ $r = Panel
 Check ($r -and $r[2] -eq $q[2] -and $r[3] -eq $q[3]) "the size is remembered ($($r -join ','))"
 Shot '10-reopened'
 
-# «only in Hivo Space»: the third item of the button's menu; then Notepad, whose left edge looks out from behind
+# «only in Hivo Space»: the second item of the button's menu; then Notepad, whose left edge looks out from behind
 # (the notes lie over the button here, so they close first)
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Click ($c[0] + 34) ($c[1] + 34) -Right
+[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
 Shot '11-menu'
-[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
 Check ((Get-Content "$data/state.json" -Raw -Encoding utf8) -match '"draft_here":\s*true') 'the menu turns «only in Hivo Space» on'
 Click ($c[0] + 34) ($c[1] + 34); Start-Sleep 1
 Check ((Bubble) -and (Panel)) 'only in Hivo Space: the button and the notes stay while it is in front'
@@ -137,4 +141,22 @@ Check (-not (Bubble) -and -not (Panel)) 'another program in front: neither is on
 Click 800 830; Start-Sleep 1
 Shot '13-back'
 Check ((Bubble) -and (Panel)) 'back in Hivo Space: both are there again'
+
+# «Esc always closes the notes»: the third item; then Esc with Hivo Space's own window in front
+Check ($null -ne (Panel)) 'the notes are open'
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+Check ($null -ne (Panel)) 'without the setting Esc in Hivo Space leaves the notes open'
+# (they lie over the button: Esc in them closes them)
+$o = Panel
+Click ($o[0] + 200) ($o[1] + $o[3] - 38)
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+Click ($c[0] + 34) ($c[1] + 34) -Right
+[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+Check ($null -eq (Menu)) 'Esc closes the menu'
+Click ($c[0] + 34) ($c[1] + 34); Start-Sleep 1
+Click 800 830; Start-Sleep 1
+Check ($null -ne (Panel)) 'the notes are open, Hivo Space has the keyboard'
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+Check ($null -eq (Panel)) 'with the setting Esc in Hivo Space closes the notes'
 exit [int]($script:bad -gt 0)

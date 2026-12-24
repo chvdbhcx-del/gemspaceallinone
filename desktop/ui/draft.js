@@ -16,10 +16,11 @@ const ICONS = {
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 // a topic the app itself made keeps its Russian name in the file until the user renames it
-const topicName = (tp) => (['texts', 'other'].includes(tp.id) ? t(tp.name) : tp.name);
+const topicName = (tp) => (['texts', 'other', 'chats'].includes(tp.id) ? t(tp.name) : tp.name);
 const newId = () => crypto.randomUUID();
 
 let doc = { topics: [], notes: [] };
+let faces = {};        // account -> its picture
 let topic = null;      // the open topic
 let editing = null;    // the note whose text is in the field
 let naming = null;     // the topic being named: its id, or 'new'
@@ -249,6 +250,15 @@ function drawNotes(bottom) {
       card.append(f);
     }
     if (n.text) card.append(make('p', '', n.text));
+    if (n.from) {
+      const who = make('div', 'who');
+      const face = make('i', '', faces[n.from.acc] ? '' : [...n.from.name][0].toUpperCase());
+      face.style.background = faces[n.from.acc] ? `center / cover url("${faces[n.from.acc]}")` : n.from.color;
+      who.append(face, make('b', '', n.from.name));
+      if (n.from.chat) who.append(make('span', '', n.from.chat));
+      who.title = `${t('Сохранено с аккаунта')} «${n.from.name}»` + (n.from.chat ? `, ${t('чат')} «${n.from.chat}»` : '');
+      card.prepend(who);
+    }
     const foot = make('footer');
     foot.append(small('copy', n.file ? 'Копировать файл' : 'Копировать', (b) => copy(n, b)));
     if (n.text) foot.append(small('insert', 'Вставить в открытый чат', (b) => insert(n, b)));
@@ -342,23 +352,26 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('textarea, input, p')) e.preventDefault(); });
 window.addEventListener('focus', () => { if (!naming) field.focus(); });
 
+async function loadFaces() { try { faces = await invoke('draft_faces') || {}; } catch (e) { /* the letters stay */ } }
 async function load() {
+  await loadFaces();
   doc = await invoke('draft_get');
   editing = null;
   $('editing').hidden = true;
   let last = topic;
   if (!last) try { last = localStorage.getItem('draft-topic'); } catch (e) {}
   topic = doc.topics.some((t) => t.id === last) ? last : doc.topics[0].id;
-  const text = sessionStorage.getItem('draft-text');
-  if (text) { field.value = text; sessionStorage.removeItem('draft-text'); grow(); }
   draw(true);
   field.focus();
 }
-// another language picked in the button's menu: the page starts again, the text not saved yet stays
-window.addEventListener('storage', (e) => {
-  if (e.key !== 'draft-lang') return;
-  if (!editing) sessionStorage.setItem('draft-text', field.value);
-  location.reload();
+// «В черновик» in a chat: only the new note comes, so nothing being written here is lost
+listen('draft-add', async ({ payload: { topic: tp, note } }) => {
+  if (note.from && !faces[note.from.acc]) await loadFaces();
+  if (doc.notes.some((n) => n.id === note.id)) return;
+  if (!doc.topics.some((x) => x.id === tp.id)) doc.topics.push(tp);
+  doc.notes.push(note);
+  if (!naming) drawTabs();
+  if (note.topic === topic) drawNotes(true);
 });
 listen('draft', () => load().catch(fail)); // a backup was restored
 load().catch(fail);
