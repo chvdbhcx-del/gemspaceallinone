@@ -40,7 +40,7 @@ const TAURI = () => {
 };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   const errors = [];
   const page = async (file, width, height, colorScheme = 'dark', locale = 'ru-RU') => {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme, locale });
@@ -169,11 +169,11 @@ const TAURI = () => {
     }
     for (const id of ['head', 'foot', 'form']) assert.equal(await f.evaluate((x) => getComputedStyle(document.getElementById(x)).backgroundColor, id), 'rgba(0, 0, 0, 0)');
     const gap = () => f.evaluate(() => document.querySelector('#text').getBoundingClientRect().top - [...document.querySelectorAll('.note')].pop().getBoundingClientRect().bottom);
-    assert(await gap() >= 8, 'above one line');
+    assert(await gap() >= 15.5, 'above one line: ' + await gap());
     await f.locator('#text').fill('1\n2\n3\n4\n5');
     await f.waitForFunction(() => document.getElementById('foot').offsetHeight > 100);
     await f.waitForTimeout(100);
-    assert(await gap() >= 8, 'above five lines');
+    assert(await gap() >= 15.5, 'above five lines: ' + await gap());
   });
   await step('English on a system in another language: nothing Russian is left but the notes', async () => {
     const e = await page('draft.html', 396, 576, 'dark', 'en-US');
@@ -210,6 +210,9 @@ const TAURI = () => {
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(48, 40); await b.mouse.up();
     assert.equal((await b.calls('drag')).length, 1);
+    assert.equal((await b.calls('draft_toggle')).length, 1);
+    await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(2, 2); await b.mouse.up();
+    assert.equal((await b.calls('drag')).length, 2, 'a quick drag, off the round button at once');
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 2);

@@ -16,7 +16,7 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.9; strok
 :focus-visible { outline: 2px solid var(--hv-honey); outline-offset: 1px; }
 
 .dr-bubble { background: transparent; }
-#bubble { position: absolute; inset: 6px; border-radius: 50%; display: grid; place-items: center; background: #f2a73b; color: var(--on-honey);
+#bubble { position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: #f2a73b; color: var(--on-honey);
   box-shadow: 0 1px 5px #0007; transition: transform var(--hv-dur-state) var(--hv-ease-standard); touch-action: none; }
 #bubble:hover { transform: scale(1.04); } #bubble:active { transform: scale(var(--hv-press-scale)); }
 #bubble svg { width: 26px; height: 26px; stroke-width: 2; }
@@ -52,7 +52,10 @@ header::before, #foot::before { content: ''; position: absolute; z-index: -1; in
 .tab.add { width: 34px; padding: 0; display: grid; place-items: center; } .tab.add svg { width: 17px; height: 17px; stroke-width: 2.2; }
 #tabs input { width: 150px; border: 1px solid var(--hv-honey); color: var(--fg); outline: none; font-family: inherit; }
 
-main { flex: 1; min-height: 0; overflow-y: auto; padding: 60px 10px calc(var(--foot, 60px) + 10px); display: flex; flex-direction: column; gap: 8px; outline: none; }
+main { flex: 1; min-height: 0; overflow-y: scroll; padding: 60px 0 calc(var(--foot, 60px) + 16px) 10px; display: flex; flex-direction: column; gap: 8px; outline: none; }
+/* a thin scroll bar between the capsules, in the margin the notes have anyway */
+main::-webkit-scrollbar { width: 10px; } main::-webkit-scrollbar-track { background: none; margin-block: 58px var(--foot, 60px); }
+main::-webkit-scrollbar-thumb { border: 3px solid #0000; border-radius: 99px; background: color-mix(in srgb, var(--muted) 60%, #0000) content-box; }
 main > :first-child { margin-top: auto; }
 .hv-empty { margin-bottom: auto; --hv-empty-muted: var(--muted); --hv-empty-fg: var(--fg); }
 .note { padding: 11px 12px 10px; border-radius: 14px; background: var(--card); flex: none; }
