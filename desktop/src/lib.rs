@@ -4166,7 +4166,9 @@ pub fn run() {
             draft::draft_open,
             draft::draft_hide,
             draft::draft_bubble_off,
-            draft::draft_here,
+            draft::draft_set,
+            draft::draft_menu,
+            draft::acc_draft,
             draft::draft_pick,
             draft::draft_copy_file,
             draft::draft_insert,
@@ -4317,6 +4319,12 @@ pub fn run() {
                 std::thread::spawn(move || loop {
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     safe::round("draft in front", || draft::follow(&app_front));
+                });
+                let app_esc = handle.clone();
+                std::thread::spawn(move || loop {
+                    // (its own wait is short, and nothing is waited for while a round fails)
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    safe::round("draft esc", || draft::esc_closes(&app_esc));
                 });
             }
             // open the last used account (or the first one) off the main thread
@@ -4531,6 +4539,7 @@ mod tests {
         rail.extend(lock);
         rail.extend(allowed("draft.json"));
         rail.extend(allowed("draft-bubble.json"));
+        rail.extend(allowed("draft-menu.json"));
         assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "all files of capabilities/");
         assert!(accounts.iter().all(|c| c.starts_with("acc_")), "the Gem Space pages get only acc_* commands: {accounts:?}");
 

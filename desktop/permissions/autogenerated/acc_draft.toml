@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-acc-draft"
+description = "Enables the acc_draft command without any pre-configured scope."
+commands.allow = ["acc_draft"]
+
+[[permission]]
+identifier = "deny-acc-draft"
+description = "Denies the acc_draft command without any pre-configured scope."
+commands.deny = ["acc_draft"]

@@ -125,6 +125,8 @@ pub struct Settings {
     pub draft_bubble: bool,
     /// the button and the notes only while Hivo Space is the program in front, not above all of them
     pub draft_here: bool,
+    /// Esc closes the open notes also when it is pressed in Hivo Space's own window (in a chat)
+    pub draft_esc: bool,
     /// interface size in percent, for the rail and the Gem Space pages (80..=150)
     pub ui_scale: u32,
     /// broadcasts (рассылка): messages one account may send in a day
@@ -315,6 +317,7 @@ impl Default for Settings {
             autostart: false,
             draft_bubble: true,
             draft_here: false,
+            draft_esc: false,
             ui_scale: 100,
             bc_limit: 50,
             bc_pause_min: 25,

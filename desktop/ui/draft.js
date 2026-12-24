@@ -16,7 +16,7 @@ const ICONS = {
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 // a topic the app itself made keeps its Russian name in the file until the user renames it
-const topicName = (tp) => (['texts', 'other'].includes(tp.id) ? t(tp.name) : tp.name);
+const topicName = (tp) => (['texts', 'other', 'chats'].includes(tp.id) ? t(tp.name) : tp.name);
 const newId = () => crypto.randomUUID();
 
 let doc = { topics: [], notes: [] };
@@ -249,6 +249,15 @@ function drawNotes(bottom) {
       card.append(f);
     }
     if (n.text) card.append(make('p', '', n.text));
+    if (n.from) {
+      const who = make('div', 'who');
+      const dot = make('i');
+      dot.style.background = n.from.color;
+      who.append(dot, make('b', '', n.from.name));
+      if (n.from.chat) who.append(make('span', '', n.from.chat));
+      who.title = `${t('Сохранено с аккаунта')} «${n.from.name}»` + (n.from.chat ? `, ${t('чат')} «${n.from.chat}»` : '');
+      card.prepend(who);
+    }
     const foot = make('footer');
     foot.append(small('copy', n.file ? 'Копировать файл' : 'Копировать', (b) => copy(n, b)));
     if (n.text) foot.append(small('insert', 'Вставить в открытый чат', (b) => insert(n, b)));
@@ -359,6 +368,14 @@ window.addEventListener('storage', (e) => {
   if (e.key !== 'draft-lang') return;
   if (!editing) sessionStorage.setItem('draft-text', field.value);
   location.reload();
+});
+// «В черновик» in a chat: only the new note comes, so nothing being written here is lost
+listen('draft-add', ({ payload: { topic: tp, note } }) => {
+  if (doc.notes.some((n) => n.id === note.id)) return;
+  if (!doc.topics.some((x) => x.id === tp.id)) doc.topics.push(tp);
+  doc.notes.push(note);
+  if (!naming) drawTabs();
+  if (note.topic === topic) drawNotes(true);
 });
 listen('draft', () => load().catch(fail)); // a backup was restored
 load().catch(fail);

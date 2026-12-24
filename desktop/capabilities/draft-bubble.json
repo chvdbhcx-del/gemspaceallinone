@@ -1,16 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "draft-bubble",
-  "description": "The round button of «Черновик» above all programs (local UI): opens the notes, hides itself, moves its window, its right-click menu.",
+  "description": "The round button of «Черновик» above all programs (local UI): opens the notes and its right-click menu, moves its window.",
   "webviews": [
     "draft-bubble"
   ],
   "permissions": [
     "core:event:default",
-    "core:menu:default",
     "core:window:allow-start-dragging",
     "allow-draft-toggle",
-    "allow-draft-bubble-off",
-    "allow-draft-here"
+    "allow-draft-menu"
   ]
 }
