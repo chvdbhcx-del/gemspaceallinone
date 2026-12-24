@@ -78,6 +78,7 @@ fn main() {
         "draft_open",
         "draft_hide",
         "draft_bubble_off",
+        "draft_here",
         "draft_pick",
         "draft_copy_file",
         "draft_insert",

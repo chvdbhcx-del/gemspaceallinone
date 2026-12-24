@@ -18,6 +18,7 @@ const DRAFT_EN = {
   'Черновик. Перетащите куда удобно': 'Drafts. Drag it anywhere',
   'Открыть или закрыть черновик': 'Open or close drafts',
   'Скрыть значок (вернуть: Настройки → Общие)': 'Hide the button (bring it back: Настройки → Общие)',
+  'Показывать только в Hivo Space': 'Show only in Hivo Space',
   '⚡ Заряды': '⚡ Ready texts',
   '📌 Разное': '📌 Other',
   'Название темы': 'Topic name',

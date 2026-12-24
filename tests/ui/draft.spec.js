@@ -217,6 +217,9 @@ const TAURI = () => {
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 2);
     await b.mouse.click(34, 34, { button: 'right' });
+    await b.waitForFunction(() => window.__menu);
+    await b.evaluate(() => window.__menu.find((i) => i.id === 'here').action());
+    assert.deepEqual(await b.calls('draft_here'), [undefined, { on: true }]);
     await Promise.all([b.waitForNavigation(), b.evaluate(() => window.__menu.find((i) => i.id === 'lang').action())]);
     assert.equal(await b.locator('#bubble').getAttribute('aria-label'), 'Drafts: open or close');
     await b.mouse.click(34, 34, { button: 'right' });

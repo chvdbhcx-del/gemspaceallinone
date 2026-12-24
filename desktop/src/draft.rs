@@ -150,6 +150,9 @@ pub struct Engine {
     moved: AtomicBool,
     /// where the app itself has just put the panel: not a place the user chose
     put: Mutex<Option<Place>>,
+    /// both windows are out of sight, because another program is in front (`follow`)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    away: AtomicBool,
     /// the windows are made one at a time
     making: Mutex<()>,
 }
@@ -428,6 +431,71 @@ pub fn sync(app: &AppHandle) {
     }
 }
 
+/// Four times a second. With «Показывать только в Hivo Space» the button and the notes are out of sight while
+/// another program is in front or Hivo Space is minimised. They are cloaked, not hidden: showing a hidden window
+/// again would take the keyboard from the chat, and the notes stay open for when the user is back.
+#[cfg(windows)]
+pub fn follow(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let only_here = state.store.lock().unwrap().settings.draft_here;
+    let was = state.draft.away.load(Ordering::SeqCst);
+    if !only_here && !was {
+        return;
+    }
+    let away = only_here
+        && match (crate::main_window(app).and_then(|w| w.hwnd().ok()), front::is_ours()) {
+            (Some(main), Some(ours)) => !ours || !front::on_screen(main.0 as isize),
+            _ => was, // between two windows nothing is in front for a moment
+        };
+    state.draft.away.store(away, Ordering::SeqCst);
+    // every time, not only on a change: a window may have been made since
+    for w in [BUBBLE, PANEL].iter().filter_map(|l| app.get_webview_window(l)) {
+        if let Ok(h) = w.hwnd() {
+            front::cloak(h.0 as isize, away);
+        }
+    }
+}
+
+#[cfg(windows)]
+mod front {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
+        fn IsIconic(h: isize) -> i32;
+        fn IsWindowVisible(h: isize) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(h: isize, attribute: u32, value: *const i32, size: u32) -> i32;
+    }
+
+    /// The window in front belongs to Hivo Space. None: no window is in front right now.
+    pub fn is_ours() -> Option<bool> {
+        // SAFETY: plain Win32 calls; `pid` outlives them.
+        unsafe {
+            let fg = GetForegroundWindow();
+            let mut pid = 0;
+            (fg != 0 && GetWindowThreadProcessId(fg, &mut pid) != 0).then(|| pid == std::process::id())
+        }
+    }
+
+    /// Neither minimised nor in the tray.
+    pub fn on_screen(h: isize) -> bool {
+        // SAFETY: a stale handle only makes the calls fail.
+        unsafe { IsWindowVisible(h) != 0 && IsIconic(h) == 0 }
+    }
+
+    pub fn cloak(h: isize, on: bool) {
+        const DWMWA_CLOAK: u32 = 13;
+        let value = i32::from(on);
+        // SAFETY: a BOOL that outlives the call, and its size; a stale handle only makes it fail.
+        unsafe {
+            DwmSetWindowAttribute(h, DWMWA_CLOAK, &value, 4);
+        }
+    }
+}
+
 // ---------- commands ----------
 
 #[tauri::command]
@@ -470,6 +538,17 @@ pub async fn draft_bubble_off(app: AppHandle) {
     crate::save(&app);
     crate::publish(&app);
     sync(&app);
+}
+
+/// «Показывать только в Hivo Space» in the button's own menu: sets it, if `on` is given, and answers what it is now.
+#[tauri::command]
+pub async fn draft_here(app: AppHandle, on: Option<bool>) -> bool {
+    if let Some(on) = on {
+        app.state::<AppState>().store.lock().unwrap().settings.draft_here = on;
+        crate::save(&app);
+        crate::publish(&app);
+    }
+    app.state::<AppState>().store.lock().unwrap().settings.draft_here
 }
 
 /// «Прикрепить файл»: the files the user picks, copied into the app's folder, so a note outlives the original.

@@ -123,6 +123,8 @@ pub struct Settings {
     pub autostart: bool,
     /// the round button of «Черновик» above all programs (draft.rs)
     pub draft_bubble: bool,
+    /// the button and the notes only while Hivo Space is the program in front, not above all of them
+    pub draft_here: bool,
     /// interface size in percent, for the rail and the Gem Space pages (80..=150)
     pub ui_scale: u32,
     /// broadcasts (рассылка): messages one account may send in a day
@@ -312,6 +314,7 @@ impl Default for Settings {
             close_to_tray: true,
             autostart: false,
             draft_bubble: true,
+            draft_here: false,
             ui_scale: 100,
             bc_limit: 50,
             bc_pause_min: 25,
