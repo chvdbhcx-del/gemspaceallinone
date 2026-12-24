@@ -123,13 +123,18 @@ Check ($r -and $r[2] -eq $q[2] -and $r[3] -eq $q[3]) "the size is remembered ($(
 Shot '10-reopened'
 
 # «only in Hivo Space»: the third item of the button's menu; then Notepad, whose left edge looks out from behind
+# (the notes lie over the button here, so they close first)
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Click ($c[0] + 34) ($c[1] + 34) -Right
+Shot '11-menu'
 [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+Check ((Get-Content "$data/state.json" -Raw -Encoding utf8) -match '"draft_here":\s*true') 'the menu turns «only in Hivo Space» on'
+Click ($c[0] + 34) ($c[1] + 34); Start-Sleep 1
 Check ((Bubble) -and (Panel)) 'only in Hivo Space: the button and the notes stay while it is in front'
 Click 98 300; Start-Sleep 1
-Shot '11-another-program'
+Shot '12-another-program'
 Check (-not (Bubble) -and -not (Panel)) 'another program in front: neither is on the screen'
 Click 800 830; Start-Sleep 1
-Shot '12-back'
+Shot '13-back'
 Check ((Bubble) -and (Panel)) 'back in Hivo Space: both are there again'
 exit [int]($script:bad -gt 0)
