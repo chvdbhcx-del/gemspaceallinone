@@ -15,6 +15,8 @@ const ICONS = {
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+// a topic the app itself made keeps its Russian name in the file until the user renames it
+const topicName = (tp) => (['texts', 'other'].includes(tp.id) ? t(tp.name) : tp.name);
 const newId = () => crypto.randomUUID();
 
 let doc = { topics: [], notes: [] };
@@ -28,9 +30,9 @@ const field = $('text'), notes = $('notes');
 let toastTimer = 0;
 function toast(text, action, run) {
   const [span, btn] = $('toast').children;
-  span.textContent = text;
+  span.textContent = t(text);
   btn.hidden = !action;
-  btn.textContent = action || '';
+  btn.textContent = action ? t(action) : '';
   btn.onclick = () => { $('toast').hidden = true; run(); };
   $('toast').hidden = false;
   clearTimeout(toastTimer);
@@ -56,19 +58,19 @@ function openTopic(id) {
   draw(true);
 }
 
-function nameField(t) {
+function nameField(old) {
   const input = make('input');
   input.maxLength = 40;
-  input.value = t ? t.name : '';
-  input.placeholder = 'Название темы';
-  input.setAttribute('aria-label', 'Название темы');
+  input.value = old ? topicName(old) : '';
+  input.placeholder = t('Название темы');
+  input.setAttribute('aria-label', t('Название темы'));
   let over = false;
   const end = (keep) => {
     if (over) return;
     over = true;
     naming = null;
     const name = input.value.trim();
-    if (keep && name && t) { t.name = name; save(); }
+    if (keep && name && old) { if (name !== topicName(old)) { old.name = name; save(); } }
     else if (keep && name) {
       const made = { id: newId(), name };
       doc.topics.push(made);
@@ -85,18 +87,18 @@ function nameField(t) {
   return input;
 }
 
-function removeTopic(t) {
+function removeTopic(tp) {
   const before = JSON.stringify(doc);
-  doc.topics = doc.topics.filter((x) => x !== t);
-  doc.notes = doc.notes.filter((n) => n.topic !== t.id);
+  doc.topics = doc.topics.filter((x) => x !== tp);
+  doc.notes = doc.notes.filter((n) => n.topic !== tp.id);
   save();
-  if (topic === t.id) openTopic(doc.topics[0].id); else draw();
-  toast(`Тема «${t.name}» удалена`, 'Вернуть', () => {
+  if (topic === tp.id) openTopic(doc.topics[0].id); else draw();
+  toast('Тема удалена', 'Вернуть', () => {
     const old = JSON.parse(before);
-    doc.topics = old.topics.filter((x) => x.id === t.id || doc.topics.some((y) => y.id === x.id)).concat(doc.topics.filter((x) => !old.topics.some((y) => y.id === x.id)));
-    doc.notes = doc.notes.concat(old.notes.filter((n) => n.topic === t.id));
+    doc.topics = old.topics.filter((x) => x.id === tp.id || doc.topics.some((y) => y.id === x.id)).concat(doc.topics.filter((x) => !old.topics.some((y) => y.id === x.id)));
+    doc.notes = doc.notes.concat(old.notes.filter((n) => n.topic === tp.id));
     save();
-    openTopic(t.id);
+    openTopic(tp.id);
   });
 }
 
@@ -108,7 +110,7 @@ function closeMenu(focus) {
   if (focus) field.focus();
   return true;
 }
-function topicMenu(t, tab) {
+function topicMenu(tp, tab) {
   closeMenu();
   const m = make('div');
   m.id = 'menu';
@@ -118,19 +120,19 @@ function topicMenu(t, tab) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.innerHTML = icon(ic);
-    b.append(text);
+    b.append(t(text));
     b.onclick = () => { closeMenu(); run(); };
     m.append(b);
   };
-  item('edit', 'Переименовать', () => rename(t));
-  if (doc.topics.length > 1) item('del', 'Удалить тему', () => removeTopic(t));
+  item('edit', 'Переименовать', () => rename(tp));
+  if (doc.topics.length > 1) item('del', 'Удалить тему', () => removeTopic(tp));
   m.addEventListener('keydown', (e) => {
     const all = [...m.children], i = all.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); }
   });
   document.body.append(m);
   const at = tab.getBoundingClientRect();
-  m.style.left = Math.max(8, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.left = Math.max(16, Math.min(at.left, innerWidth - m.offsetWidth - 16)) + 'px';
   m.style.top = at.bottom + 6 + 'px';
   m.firstChild.focus({ focusVisible: false });
 }
@@ -140,16 +142,16 @@ window.addEventListener('blur', () => closeMenu());
 function drawTabs() {
   const bar = $('tabs');
   bar.replaceChildren();
-  for (const t of doc.topics) {
-    if (naming === t.id) { bar.append(nameField(t)); continue; }
-    const on = t.id === topic;
-    const tab = make('button', 'tab' + (on ? ' on' : ''), t.name);
+  for (const tp of doc.topics) {
+    if (naming === tp.id) { bar.append(nameField(tp)); continue; }
+    const on = tp.id === topic;
+    const tab = make('button', 'tab' + (on ? ' on' : ''), topicName(tp));
     tab.type = 'button';
     tab.setAttribute('aria-pressed', on);
-    tab.title = 'Правая кнопка: переименовать или удалить';
-    tab.onclick = () => { if (t.id !== topic) openTopic(t.id); field.focus(); };
-    tab.ondblclick = () => rename(t);
-    tab.oncontextmenu = (e) => { e.preventDefault(); topicMenu(t, tab); };
+    tab.title = t('Правая кнопка: переименовать или удалить');
+    tab.onclick = () => { if (tp.id !== topic) openTopic(tp.id); field.focus(); };
+    tab.ondblclick = () => rename(tp);
+    tab.oncontextmenu = (e) => { e.preventDefault(); topicMenu(tp, tab); };
     bar.append(tab);
   }
   if (naming === 'new') bar.append(nameField(null));
@@ -157,14 +159,14 @@ function drawTabs() {
     const add = make('button', 'tab add');
     add.innerHTML = icon('plus');
     add.type = 'button';
-    add.title = 'Новая тема';
-    add.setAttribute('aria-label', 'Новая тема');
+    add.title = t('Новая тема');
+    add.setAttribute('aria-label', t('Новая тема'));
     add.onclick = () => rename(null);
     bar.append(add);
   }
 }
-function rename(t) {
-  naming = t ? t.id : 'new';
+function rename(tp) {
+  naming = tp ? tp.id : 'new';
   drawTabs();
   const input = $('tabs').querySelector('input');
   input.focus();
@@ -178,20 +180,20 @@ function small(ic, title, run) {
   const b = make('button', 'mini ' + ic);
   b.type = 'button';
   b.innerHTML = icon(ic);
-  b.title = title;
-  b.setAttribute('aria-label', title);
+  b.title = t(title);
+  b.setAttribute('aria-label', t(title));
   b.onclick = () => run(b);
   return b;
 }
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return; } catch (e) { /* the old way below */ }
-  const t = make('textarea');
-  t.value = text;
-  document.body.append(t);
-  t.select();
+  const area = make('textarea');
+  area.value = text;
+  document.body.append(area);
+  area.select();
   const ok = document.execCommand('copy');
-  t.remove();
+  area.remove();
   if (!ok) throw new Error('Не удалось скопировать');
 }
 async function copy(n, b) {
@@ -221,10 +223,10 @@ function remove(n) {
     draw();
   });
 }
-const size = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} КБ` : `${(b / 1048576).toFixed(1).replace('.', ',')} МБ`);
+const size = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} ${t('КБ')}` : `${(b / 1048576).toFixed(1).replace('.', DRAFT_LANG === 'ru' ? ',' : '.')} ${t('МБ')}`);
 function when(at) {
   const d = new Date(at), today = new Date().toDateString() === d.toDateString();
-  return today ? d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('ru', { day: 'numeric', month: 'short' });
+  return today ? d.toLocaleTimeString(DRAFT_LANG, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(DRAFT_LANG, { day: 'numeric', month: 'short' });
 }
 
 function drawNotes(bottom) {
@@ -233,7 +235,7 @@ function drawNotes(bottom) {
   notes.replaceChildren();
   if (!list.length) {
     const empty = make('div', 'hv-empty');
-    empty.append(make('b', '', 'Здесь пока пусто'), make('span', '', 'Напишите заметку или готовый текст. Его можно скопировать или вставить в открытый чат одним нажатием.'));
+    empty.append(make('b', '', t('Здесь пока пусто')), make('span', '', t('Напишите заметку или готовый текст. Его можно скопировать или вставить в открытый чат одним нажатием.')));
     notes.append(empty);
     return;
   }
@@ -341,8 +343,16 @@ async function load() {
   let last = topic;
   if (!last) try { last = localStorage.getItem('draft-topic'); } catch (e) {}
   topic = doc.topics.some((t) => t.id === last) ? last : doc.topics[0].id;
+  const text = sessionStorage.getItem('draft-text');
+  if (text) { field.value = text; sessionStorage.removeItem('draft-text'); grow(); }
   draw(true);
   field.focus();
 }
+// another language picked in the button's menu: the page starts again, the text not saved yet stays
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'draft-lang') return;
+  if (!editing) sessionStorage.setItem('draft-text', field.value);
+  location.reload();
+});
 listen('draft', () => load().catch(fail)); // a backup was restored
 load().catch(fail);

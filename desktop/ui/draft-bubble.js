@@ -24,9 +24,13 @@ let menu = null; // stays referenced until it is used, or its click can be lost
 document.addEventListener('contextmenu', async (e) => {
   e.preventDefault();
   menu = await Menu.new({ items: [
-    { id: 'toggle', text: 'Открыть или закрыть черновик', action: () => invoke('draft_toggle').catch(console.error) },
+    { id: 'toggle', text: t('Открыть или закрыть черновик'), action: () => invoke('draft_toggle').catch(console.error) },
+    { id: 'lang', text: DRAFT_LANG === 'ru' ? 'Language: English' : 'Язык: русский', action: () => {
+      localStorage.setItem('draft-lang', DRAFT_LANG === 'ru' ? 'en' : 'ru');
+      location.reload();
+    } },
     { item: 'Separator' },
-    { id: 'off', text: 'Скрыть значок (вернуть: Настройки → Общие)', action: () => invoke('draft_bubble_off') },
+    { id: 'off', text: t('Скрыть значок (вернуть: Настройки → Общие)'), action: () => invoke('draft_bubble_off') },
   ] });
   await menu.popup();
 });

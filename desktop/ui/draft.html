@@ -6,7 +6,8 @@
 <link rel="stylesheet" href="family.css">
 <link rel="stylesheet" href="draft.css">
 </head>
-<body class="dr">
+<body>
+<div class="dr">
   <header id="head">
     <svg class="grip" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>
     <span class="hv-mark" aria-hidden="true"></span>
@@ -23,6 +24,8 @@
     <textarea id="text" rows="1" maxlength="4000" placeholder="Написать заметку…" aria-label="Текст заметки"></textarea>
     <button type="submit" id="send" aria-label="Сохранить заметку" title="Сохранить (Enter)"><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
   </form>
+</div>
+  <script src="draft-lang.js"></script>
   <script src="draft.js"></script>
 </body>
 </html>

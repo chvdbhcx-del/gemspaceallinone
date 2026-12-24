@@ -18,9 +18,10 @@ use crate::AppState;
 pub const BUBBLE: &str = "draft-bubble";
 pub const PANEL: &str = "draft";
 const BUBBLE_SIZE: f64 = 68.0;
-const PANEL_SIZE: (f64, f64) = (380.0, 560.0);
-const PANEL_MIN: f64 = 320.0;
-const GAP: f64 = 8.0;
+/// with the 8 transparent pixels around the card (draft.css)
+const PANEL_SIZE: (f64, f64) = (396.0, 576.0);
+const PANEL_MIN: f64 = 336.0;
+const GAP: f64 = 0.0;
 const MAX_TOPICS: usize = 50;
 const MAX_NOTES: usize = 2000;
 
@@ -272,7 +273,7 @@ fn bubble(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         return Ok(w);
     }
     let w = WebviewWindowBuilder::new(app, BUBBLE, WebviewUrl::App("draft-bubble.html".into()))
-        .title("Черновик Hivo Space")
+        .title("Hivo Space")
         .inner_size(BUBBLE_SIZE, BUBBLE_SIZE)
         // without it Windows makes no window narrower than about 136 pixels
         .min_inner_size(BUBBLE_SIZE, BUBBLE_SIZE)
@@ -319,12 +320,15 @@ fn panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     }
     let size = engine.saved.lock().unwrap().panel_size();
     let w = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("draft.html".into()))
-        .title("Черновик Hivo Space")
+        .title("Hivo Space")
         .inner_size(size.0, size.1)
         .min_inner_size(PANEL_MIN, PANEL_MIN)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
+        // round corners on every Windows: the page draws the card and its shadow (draft.css)
+        .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
@@ -467,7 +471,7 @@ pub async fn draft_bubble_off(app: AppHandle) {
 /// «Прикрепить файл»: the files the user picks, copied into the app's folder, so a note outlives the original.
 #[tauri::command]
 pub async fn draft_pick(app: AppHandle, window: WebviewWindow) -> Result<Vec<File>, String> {
-    let Some(picked) = app.dialog().file().set_parent(&window).set_title("Файлы для черновика").blocking_pick_files() else {
+    let Some(picked) = app.dialog().file().set_parent(&window).blocking_pick_files() else {
         return Ok(Vec::new());
     };
     let files = files_dir(&app)?;
