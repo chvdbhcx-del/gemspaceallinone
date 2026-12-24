@@ -211,6 +211,9 @@ const TAURI = () => {
     await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(48, 40); await b.mouse.up();
     assert.equal((await b.calls('drag')).length, 1);
     assert.equal((await b.calls('draft_toggle')).length, 1);
+    await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(2, 2); await b.mouse.up();
+    assert.equal((await b.calls('drag')).length, 2, 'a quick drag, off the round button at once');
+    assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 2);
     await b.mouse.click(34, 34, { button: 'right' });

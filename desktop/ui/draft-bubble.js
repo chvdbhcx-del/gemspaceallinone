@@ -8,13 +8,14 @@ const bubble = document.getElementById('bubble');
 // press is a mousedown without a pointerdown
 let from = null, dragged = false;
 bubble.addEventListener('mousedown', (e) => { dragged = false; from = e.button === 0 ? { x: e.screenX, y: e.screenY } : null; });
-bubble.addEventListener('mousemove', (e) => {
+// (on the window: a quick hand is off the round button before the page hears of the first move)
+window.addEventListener('mousemove', (e) => {
   if (!from || !(e.buttons & 1) || Math.hypot(e.screenX - from.x, e.screenY - from.y) < 5) return;
   from = null;
   dragged = true; // from here Windows moves the window and keeps the mouse: no click follows, or a late one
   getCurrentWindow().startDragging();
 });
-bubble.addEventListener('mouseup', () => { from = null; });
+window.addEventListener('mouseup', () => { from = null; });
 bubble.addEventListener('click', () => {
   if (dragged) { dragged = false; return; }
   invoke('draft_toggle').catch(console.error);
