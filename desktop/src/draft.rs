@@ -275,7 +275,7 @@ fn bubble(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let w = WebviewWindowBuilder::new(app, BUBBLE, WebviewUrl::App("draft-bubble.html".into()))
         .title("Hivo Space")
         .inner_size(BUBBLE_SIZE, BUBBLE_SIZE)
-        // without it Windows makes no window narrower than about 136 pixels
+        // without it Windows makes no window narrower than about 136 pixels (nor with it at birth: see below)
         .min_inner_size(BUBBLE_SIZE, BUBBLE_SIZE)
         .resizable(false)
         .maximizable(false)
@@ -288,15 +288,19 @@ fn bubble(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .focused(false)
         .visible(false)
         .build()?;
+    // Windows asks for the least size before the window is ready to answer, so it is born 136 pixels wide
+    let _ = w.set_size(tauri::LogicalSize::new(BUBBLE_SIZE, BUBBLE_SIZE));
     let screens = screens(app);
     let main = app.primary_monitor().ok().flatten().map(|m| (area(&m), m.scale_factor())).or(screens.first().copied());
     let all: Vec<Area> = screens.iter().map(|s| s.0).collect();
     let saved = engine.saved.lock().unwrap().bubble;
     let scale = main.map_or(1.0, |m| m.1);
-    let size = size_of(&w, scale, (BUBBLE_SIZE, BUBBLE_SIZE));
+    let size = ((BUBBLE_SIZE * scale) as i32, (BUBBLE_SIZE * scale) as i32);
     // the first time: the lower right corner, above the message field of a maximized window
     let first = main.map(|(a, k)| Place { x: a.0 + a.2 - size.0 - (24.0 * k) as i32, y: a.1 + a.3 - size.1 - (120.0 * k) as i32 });
     if let Some(p) = saved.filter(|p| on_screen(*p, size, &all)).or(first) {
+        // the notes open next to it, and nothing tells about this first move
+        engine.saved.lock().unwrap().bubble = Some(p);
         put(&w, p);
     }
     let app = app.clone();

@@ -40,7 +40,7 @@ const TAURI = () => {
 };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   const errors = [];
   const page = async (file, width, height, colorScheme = 'dark', locale = 'ru-RU') => {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme, locale });

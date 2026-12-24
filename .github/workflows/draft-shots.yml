@@ -1,11 +1,11 @@
-# «Черновик» (desktop/src/draft.rs) in the latest released app on a real Windows desktop: .github/ui/draft-shots.ps1
+# «Черновик» (desktop/src/draft.rs) on a real Windows desktop: .github/ui/draft-shots.ps1
 # clicks through it and takes pictures. They go to the branch ui-shots-draft (one commit, replaced each run).
 # As in ui-shots.yml, the job with the write token never runs the repository's code.
 name: Draft shots
 
 on:
   pull_request:
-    paths: ['.github/ui/draft*', '.github/workflows/draft-shots.yml']
+    paths: ['desktop/src/draft.rs', 'desktop/ui/draft*', '.github/ui/draft*', '.github/workflows/draft-shots.yml']
   workflow_dispatch:
 
 permissions:
@@ -19,18 +19,25 @@ jobs:
   windows:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     outputs:
       shots: ${{ steps.shots.outputs.made }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the released app
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - name: Build
+        working-directory: desktop
+        run: cargo build --locked --release --features tauri/custom-protocol
+      - name: Dark theme, a larger screen
         shell: pwsh
         run: |
-          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP/setup.exe" "https://github.com/${{ github.repository }}/releases/latest/download/Gemspace-setup.exe"
-          Start-Process "$env:RUNNER_TEMP/setup.exe" -ArgumentList '/S' -Wait
           Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize AppsUseLightTheme 0 -Type DWord
           try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { "$_" }
       - name: Shots
@@ -38,7 +45,7 @@ jobs:
         shell: pwsh
         run: |
           "made=yes" >> $env:GITHUB_OUTPUT
-          & .github/ui/draft-shots.ps1 -Out "$env:RUNNER_TEMP/shots"
+          & .github/ui/draft-shots.ps1 -Out "$env:RUNNER_TEMP/shots" -Exe (Resolve-Path desktop/target/release/gemspace.exe)
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

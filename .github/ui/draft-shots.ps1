@@ -1,7 +1,8 @@
-# «Черновик» in the released app on a real Windows desktop: opens it by its button, uses it with the mouse and the
+# «Черновик» of the app at $Exe on a real Windows desktop: opens it by its button, uses it with the mouse and the
 # keyboard, saves pictures to $Out. What is checked comes out as notices; a failed check fails the run at the end.
-param([string]$Out)
+param([string]$Out, [string]$Exe)
 $ErrorActionPreference = 'Stop'
+trap { "::error::the script stopped at line $($_.InvocationInfo.ScriptLineNumber): $_"; exit 1 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -38,7 +39,7 @@ function Click($x, $y, [switch]$Right) {
   $d, $u = if ($Right) { 8, 16 } else { 2, 4 }
   [W]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
 }
-function Drag($x, $y, $dx, $dy) {
+function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
   Move-To $x $y; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 250
   1..12 | ForEach-Object { [W]::SetCursorPos($x + [int]($dx * $_ / 12), $y + [int]($dy * $_ / 12)) | Out-Null; Start-Sleep -Milliseconds 40 }
   [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
@@ -51,10 +52,8 @@ $data = "$env:APPDATA/app.gemspace.allinone"
 New-Item -ItemType Directory -Force "$data/draft-files/f1" | Out-Null
 Copy-Item "$PSScriptRoot/draft-notes.json" "$data/draft.json"
 [IO.File]::WriteAllBytes("$data/draft-files/f1/Прайс декабрь.pdf", (New-Object byte[] 1258291))
-$exe = Get-ChildItem "$env:LOCALAPPDATA/*/*.exe", "$env:ProgramFiles/Hivo*/*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'gemspace|hivo' -and $_.Name -notmatch 'unins' } | Select-Object -First 1
-"exe: $($exe.FullName) $($exe.VersionInfo.FileVersion)"
 Start-Process notepad
-$app = Start-Process $exe.FullName -PassThru
+$app = Start-Process $Exe -PassThru
 $b = $null
 foreach ($i in 1..60) { Start-Sleep 1; $b = Bubble; if ($b) { break } }
 "windows: " + (([W]::Of($app.Id) | ForEach-Object { $_ -join ',' }) -join ' | ')
@@ -76,6 +75,7 @@ Check ($null -ne $p) 'a click on the button opens the notes'
 Shot '4-open'
 if (-not $p) { exit 1 }
 Shot '5-notes' (Around $p)
+Check ([Math]::Abs($p[0] + $p[2] - $b[0] - $b[2]) -lt 3 -and [Math]::Abs($p[1] + $p[3] - $b[1]) -lt 3) "the notes open next to the button ($($p -join ',') and $($b -join ','))"
 Check ($p[2] -eq 396 -and $p[3] -eq 576) "the window of notes is 396x576 (it is $($p[2])x$($p[3]))"
 
 Click ($p[0] + 46) ($p[1] + 482)
