@@ -79,6 +79,7 @@ main > :first-child { margin-top: auto; }
 .mini.del:hover { background: #ff4d4d2b; color: var(--danger); }
 .mini.copy.ok { background: #2e9d5b; color: #fff; } .mini:disabled { opacity: .4; cursor: default; }
 .file { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who + .file { margin-top: 9px; } .file + p { margin-top: 7px; }
 .file > span { width: 38px; height: 38px; border-radius: 10px; background: var(--file); color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 800; flex: none; }
 .file div { min-width: 0; } .file b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .file small { color: var(--muted); }
 
