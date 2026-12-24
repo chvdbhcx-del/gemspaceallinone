@@ -99,8 +99,6 @@ main > :first-child { margin-top: auto; }
 .sw { position: relative; width: 36px; height: 21px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 45%, #0000); flex: none; transition: background var(--hv-dur-fade); }
 .sw::after { content: ''; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: transform var(--hv-dur-fade) var(--hv-ease-standard); }
 [aria-checked=true] .sw { background: #f2a73b; } [aria-checked=true] .sw::after { transform: translateX(15px); }
-.seg { display: flex; padding: 2px; border-radius: 99px; background: var(--hover); font-style: normal; font-size: 12px; line-height: 21px; flex: none; }
-.seg b { padding: 0 9px; border-radius: 99px; color: var(--muted); } .seg b.on { background: #f2a73b; color: var(--on-honey); }
 
 #toast { position: fixed; z-index: 3; left: 20px; right: 20px; bottom: calc(var(--foot, 60px) + 14px); display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: #37363b; color: #fff; box-shadow: var(--hv-elev-3); font-size: 13px; }
 #toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; } #toast button { color: #ffc46b; font-weight: 800; }

@@ -10,7 +10,6 @@ function draw({ open, here, esc }) {
   $('here').setAttribute('aria-checked', here);
   $('esc').setAttribute('aria-checked', esc);
 }
-for (const b of document.querySelectorAll('.seg b')) b.classList.toggle('on', b.dataset.l === DRAFT_LANG);
 
 // each time it is shown: the items as they are now, none chosen, the card grows in again
 async function show() {
@@ -26,10 +25,6 @@ for (const id of ['here', 'esc']) $(id).onclick = async () => {
   const on = $(id).getAttribute('aria-checked') !== 'true';
   await invoke('draft_set', { [id]: on });
   $(id).setAttribute('aria-checked', on);
-};
-$('lang').onclick = () => {
-  localStorage.setItem('draft-lang', DRAFT_LANG === 'ru' ? 'en' : 'ru'); // the other windows hear of it, too
-  location.reload();
 };
 $('off').onclick = () => { close(); invoke('draft_bubble_off').catch(console.error); };
 

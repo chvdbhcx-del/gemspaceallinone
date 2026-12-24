@@ -1,5 +1,5 @@
-// The languages of «Черновик»: Russian is the text in the code, English is looked up here. The system's language
-// decides until the user picks one in the button's right-click menu; both windows keep the choice together.
+// The languages of «Черновик»: Russian is the text in the code, English is looked up here. The language is
+// the one Gem Space itself takes: that of the browser, which is the system's.
 const DRAFT_EN = {
   'Черновик': 'Drafts',
   'Перетащить окно': 'Move the window',
@@ -18,7 +18,6 @@ const DRAFT_EN = {
   'Черновик. Перетащите куда удобно': 'Drafts. Drag it anywhere',
   'Открыть черновик': 'Open drafts',
   'Закрыть черновик': 'Close drafts',
-  'Язык': 'Language',
   'Скрыть значок': 'Hide the button',
   'Вернуть: Настройки → Общие': 'Bring it back: Настройки → Общие',
   'Сохранено с аккаунта': 'Saved from the account',
@@ -82,11 +81,7 @@ const DRAFT_EN_PARTS = [
   [/^Не удалось скопировать «(.+?)»: /, 'Could not copy “$1”: '],
   [/^Не удалось сохранить черновик: (.+)\. Проверьте место на диске\.$/, 'Could not save the drafts: $1. Check the free disk space.'],
 ];
-const DRAFT_LANG = (() => {
-  let chosen = null;
-  try { chosen = localStorage.getItem('draft-lang'); } catch (e) {}
-  return chosen === 'ru' || chosen === 'en' ? chosen : /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
-})();
+const DRAFT_LANG = /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
 
 function t(text) {
   if (DRAFT_LANG === 'ru') return text;

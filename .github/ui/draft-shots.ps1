@@ -67,12 +67,11 @@ if (-not $b) { exit 1 }
 Check ($b[2] -eq 68 -and $b[3] -eq 68) "the button's window is 68x68 (it is $($b[2])x$($b[3]))"
 Shot '2-button' (Around $b 40)
 
-# the language: right click, the fourth item
+# its menu
 Click ($b[0] + 34) ($b[1] + 34) -Right
 Start-Sleep 3 # its window is made now
 $n = Menu
-Check ($n -and $n[3] -eq 269 -and [Math]::Abs($n[1] + $n[3] - $b[1]) -lt 3) "a right click opens the menu above the button ($($n -join ','))"
-[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
+Check ($n -and $n[3] -eq 225 -and [Math]::Abs($n[1] + $n[3] - $b[1]) -lt 3) "a right click opens the menu above the button ($($n -join ','))"
 Shot '3-button-menu'
 
 Click ($b[0] + 34) ($b[1] + 34); Start-Sleep 2

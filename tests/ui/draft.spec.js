@@ -228,7 +228,7 @@ const TAURI = () => {
     await m.waitForFunction(() => window.__calls.length && document.querySelector('#toggle span').textContent);
     await m.waitForTimeout(300);
     const fits = () => m.evaluate(() => { const c = document.getElementById('card'), last = c.lastElementChild.getBoundingClientRect(), r = c.getBoundingClientRect(); return [r.bottom - last.bottom, c.scrollWidth - c.clientWidth, ...[...document.querySelectorAll('button > span')].map((x) => Math.max(0, x.scrollWidth - x.clientWidth))]; });
-    assert.deepEqual(await fits(), [6, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(await fits(), [6, 0, 0, 0, 0, 0]);
     if (shots) await m.screenshot({ path: path.join(shots, 'button-menu.png'), omitBackground: true });
     assert.equal(await m.locator('#toggle').textContent(), 'Открыть черновик');
     await m.keyboard.press('ArrowDown'); await m.keyboard.press('ArrowDown'); await m.keyboard.press('Enter');
@@ -245,10 +245,8 @@ const TAURI = () => {
     await m.locator('#off').click();
     assert.equal((await m.calls('draft_bubble_off')).length, 1);
     await seen(m, allowed('draft-menu.json'));
-    await Promise.all([m.waitForNavigation(), m.locator('#lang').click()]);
-    await m.waitForFunction(() => document.querySelector('#toggle span').textContent === 'Open drafts');
-    await m.waitForTimeout(300);
-    assert.deepEqual(await fits(), [6, 0, 0, 0, 0, 0, 0]);
+    const en = await page('draft-menu.html', ...size, 'dark', 'en-US');
+    await en.waitForFunction(() => document.querySelector('#toggle span').textContent === 'Open drafts');
     if (shots) {
       const l = await page('draft-menu.html', ...size, 'light');
       await l.waitForTimeout(500);

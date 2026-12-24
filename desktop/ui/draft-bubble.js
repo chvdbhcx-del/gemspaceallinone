@@ -24,5 +24,3 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   invoke('draft_menu', { show: true }).catch(console.error);
 });
-// another language picked in the menu
-window.addEventListener('storage', (e) => { if (e.key === 'draft-lang') location.reload(); });

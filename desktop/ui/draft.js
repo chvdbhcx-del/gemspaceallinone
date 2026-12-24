@@ -361,17 +361,9 @@ async function load() {
   let last = topic;
   if (!last) try { last = localStorage.getItem('draft-topic'); } catch (e) {}
   topic = doc.topics.some((t) => t.id === last) ? last : doc.topics[0].id;
-  const text = sessionStorage.getItem('draft-text');
-  if (text) { field.value = text; sessionStorage.removeItem('draft-text'); grow(); }
   draw(true);
   field.focus();
 }
-// another language picked in the button's menu: the page starts again, the text not saved yet stays
-window.addEventListener('storage', (e) => {
-  if (e.key !== 'draft-lang') return;
-  if (!editing) sessionStorage.setItem('draft-text', field.value);
-  location.reload();
-});
 // «В черновик» in a chat: only the new note comes, so nothing being written here is lost
 listen('draft-add', async ({ payload: { topic: tp, note } }) => {
   if (note.from && !faces[note.from.acc]) await loadFaces();
