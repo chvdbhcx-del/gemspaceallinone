@@ -4,6 +4,7 @@
 
 mod bcfiles;
 mod crm;
+mod draft;
 mod feed;
 mod groups;
 mod journal;
@@ -386,6 +387,8 @@ pub(crate) struct AppState {
     lifecycle: Mutex<()>,
     /// «Блокировка» (lock.rs)
     lock: lock::Engine,
+    /// «Черновик» (draft.rs)
+    draft: draft::Engine,
 }
 
 #[derive(Serialize, Clone)]
@@ -2879,7 +2882,8 @@ async fn backup_export(app: AppHandle) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let path = path.into_path().map_err(|e| e.to_string())?;
-    let backup = app.state::<AppState>().store.lock().unwrap().backup();
+    let mut backup = app.state::<AppState>().store.lock().unwrap().backup();
+    backup.draft = Some(draft::backup(&app));
     let json = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| format!("Не удалось записать файл: {e}"))?;
     Ok(Some(path.display().to_string()))
@@ -2903,7 +2907,8 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
         return Err("Файл слишком большой для резервной копии Hivo Space".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-    let backup: store::Backup = serde_json::from_str(&text).map_err(|_| "Это не резервная копия Hivo Space".to_string())?;
+    let mut backup: store::Backup = serde_json::from_str(&text).map_err(|_| "Это не резервная копия Hivo Space".to_string())?;
+    let notes = backup.draft.take();
     let (added, updated, proxies) = app.state::<AppState>().store.lock().unwrap().restore(backup)?;
     save(&app);
     // a changed proxy is handled as in the account editor
@@ -2911,6 +2916,10 @@ async fn backup_import(app: AppHandle) -> Result<Option<String>, String> {
     for id in &proxies {
         restart |= after_proxy_change(&app, id);
     }
+    if let Some(notes) = notes {
+        draft::restore(&app, notes)?;
+    }
+    draft::sync(&app);
     apply_scale(&app);
     enforce_sleep(&app);
     publish(&app);
@@ -3136,6 +3145,7 @@ async fn set_settings(app: AppHandle, mut settings: Settings) {
     save(&app);
     enforce_sleep(&app);
     publish(&app);
+    draft::sync(&app);
 }
 
 #[tauri::command]
@@ -4126,6 +4136,15 @@ pub fn run() {
             lock::lock_set,
             lock::lock_off,
             lock::lock_auto,
+            draft::draft_get,
+            draft::draft_save,
+            draft::draft_toggle,
+            draft::draft_open,
+            draft::draft_hide,
+            draft::draft_bubble_off,
+            draft::draft_pick,
+            draft::draft_copy_file,
+            draft::draft_insert,
             restart_app
         ])
         .setup(|app| {
@@ -4135,11 +4154,12 @@ pub fn run() {
             }
             let store = Store::load(&handle);
             let load_failed = store.load_failed;
-            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()), lock: lock::Engine::default() });
+            app.manage(AppState { store: Mutex::new(store), live: Mutex::new(Live::default()), lifecycle: Mutex::new(()), lock: lock::Engine::default(), draft: draft::Engine::default() });
             if load_failed {
                 diag(&handle, "app", "the state file could not be read: nothing is saved until the next start");
             }
             store::purge_deleted(&handle);
+            draft::load(&handle);
             lock::load(&handle); // with a password Hivo Space starts locked
             // what an account's proxy could not open goes to the sign-in report (a page that stays black)
             let app_relay = handle.clone();
@@ -4198,6 +4218,7 @@ pub fn run() {
                 safe::round("watchdog", || watchdog(&app_patrol));
                 safe::round("presence", || mark_present(&app_patrol));
                 safe::round("lock", || lock::tick(&app_patrol));
+                safe::round("draft", || draft::tick(&app_patrol));
             });
 
             let window = WindowBuilder::new(app, MAIN)
@@ -4262,6 +4283,8 @@ pub fn run() {
                 }
             });
 
+            let app_draft = handle.clone();
+            safe::spawn("draft", move || draft::sync(&app_draft));
             // open the last used account (or the first one) off the main thread
             let app2 = handle.clone();
             safe::spawn("job", move || {
@@ -4444,7 +4467,8 @@ mod tests {
         let lib = read(&root.join("src/lib.rs"));
         let lock = read(&root.join("src/lock.rs"));
         let mut commands = BTreeSet::new();
-        let mut lines = lib.lines().chain(lock.lines()).map(str::trim);
+        let draft = read(&root.join("src/draft.rs"));
+        let mut lines = lib.lines().chain(lock.lines()).chain(draft.lines()).map(str::trim);
         while let Some(line) = lines.next() {
             if line == "#[tauri::command]" {
                 let f = lines.next().unwrap_or_default();
@@ -4455,7 +4479,7 @@ mod tests {
         }
         let start = lib.find("generate_handler![").unwrap() + "generate_handler![".len();
         let handler: BTreeSet<String> =
-            lib[start..][..lib[start..].find(']').unwrap()].split(',').map(|c| c.trim().trim_start_matches("lock::").to_string()).filter(|c| !c.is_empty()).collect();
+            lib[start..][..lib[start..].find(']').unwrap()].split(',').map(|c| c.trim().trim_start_matches("lock::").trim_start_matches("draft::").to_string()).filter(|c| !c.is_empty()).collect();
         let build = read(&root.join("build.rs"));
         let start = build.find(".commands(&[").unwrap();
         let built: BTreeSet<String> = build[start..][..build[start..].find("])").unwrap()].split('"').skip(1).step_by(2).map(String::from).collect();
@@ -4471,7 +4495,9 @@ mod tests {
         assert_eq!(lock.iter().collect::<Vec<_>>(), ["lock_open"], "the lock page only opens the lock");
         assert!(!rail.contains("lock_open"), "only the lock page takes the password");
         rail.extend(lock);
-        assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "rail.json + accounts.json + lock.json");
+        rail.extend(allowed("draft.json"));
+        rail.extend(allowed("draft-bubble.json"));
+        assert_eq!(rail.union(&accounts).cloned().collect::<BTreeSet<_>>(), commands, "all files of capabilities/");
         assert!(accounts.iter().all(|c| c.starts_with("acc_")), "the Gem Space pages get only acc_* commands: {accounts:?}");
 
         // invoke('name' / invoke("name" in a script

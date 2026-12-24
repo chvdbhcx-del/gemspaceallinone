@@ -223,6 +223,9 @@ jobs:
       - name: Chat folders on a MobX model of Gem Space
         if: success() || failure()
         run: node tests/ui/folders.spec.js
+      - name: Notes window
+        if: success() || failure()
+        run: node tests/ui/draft.spec.js
       - name: Scale bench (60 accounts x 40 chats, report only)
         if: success() || failure()
         continue-on-error: true

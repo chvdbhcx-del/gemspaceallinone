@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "draft",
+  "description": "The notes of «Черновик» (local UI): its own notes and files, a text put into the open chat, moving its window.",
+  "webviews": [
+    "draft"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "allow-draft-get",
+    "allow-draft-save",
+    "allow-draft-hide",
+    "allow-draft-pick",
+    "allow-draft-copy-file",
+    "allow-draft-insert"
+  ]
+}

@@ -72,6 +72,15 @@ fn main() {
         "lock_set",
         "lock_off",
         "lock_auto",
+        "draft_get",
+        "draft_save",
+        "draft_toggle",
+        "draft_open",
+        "draft_hide",
+        "draft_bubble_off",
+        "draft_pick",
+        "draft_copy_file",
+        "draft_insert",
     ])))
     .expect("failed to run tauri-build");
 }

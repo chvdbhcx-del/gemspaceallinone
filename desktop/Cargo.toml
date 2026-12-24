@@ -42,8 +42,8 @@ tauri-runtime-wry = "2.12"
 # account pages without Edge's tracking prevention (lib.rs, no_tracking_prevention); same versions as wry uses
 webview2-com = "0.39"
 windows-core = "0.62"
-# memory in use (lib.rs, memory_guard)
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+# memory in use (lib.rs, memory_guard); a file on the clipboard (draft.rs)
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory"] }
 
 [profile.release]
 # thin LTO with the default codegen units: the release build takes well under a minute in CI instead of

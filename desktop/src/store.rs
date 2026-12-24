@@ -121,6 +121,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// «Запускать вместе с Windows» (lib.rs set_autostart)
     pub autostart: bool,
+    /// the round button of «Черновик» above all programs (draft.rs)
+    pub draft_bubble: bool,
     /// interface size in percent, for the rail and the Gem Space pages (80..=150)
     pub ui_scale: u32,
     /// broadcasts (рассылка): messages one account may send in a day
@@ -309,6 +311,7 @@ impl Default for Settings {
             notify_preview: true,
             close_to_tray: true,
             autostart: false,
+            draft_bubble: true,
             ui_scale: 100,
             bc_limit: 50,
             bc_pause_min: 25,
@@ -789,6 +792,9 @@ pub struct Backup {
     /// «Группы аккаунтов» (files from before them have none)
     #[serde(default)]
     pub groups: Groups,
+    /// «Черновик», texts only (lib.rs adds and takes it: it is kept in a file of its own)
+    #[serde(default)]
+    pub draft: Option<crate::draft::Doc>,
 }
 
 pub const BACKUP_APP: &str = "hovi-space";
@@ -821,6 +827,7 @@ impl Store {
             ai: Some(self.ai.clone()),
             repeat: Some(self.repeat.clone()),
             groups: self.groups.clone(),
+            draft: None,
         }
     }
 
