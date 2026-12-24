@@ -4166,6 +4166,7 @@ pub fn run() {
             draft::draft_open,
             draft::draft_hide,
             draft::draft_bubble_off,
+            draft::draft_here,
             draft::draft_pick,
             draft::draft_copy_file,
             draft::draft_insert,
@@ -4309,6 +4310,15 @@ pub fn run() {
 
             let app_draft = handle.clone();
             safe::spawn("draft", move || draft::sync(&app_draft));
+            // «Показывать только в Hivo Space»: the notes go away and come back with the program in front
+            #[cfg(windows)]
+            {
+                let app_front = handle.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    safe::round("draft in front", || draft::follow(&app_front));
+                });
+            }
             // open the last used account (or the first one) off the main thread
             let app2 = handle.clone();
             safe::spawn("job", move || {

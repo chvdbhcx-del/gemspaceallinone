@@ -10,6 +10,7 @@
     "core:menu:default",
     "core:window:allow-start-dragging",
     "allow-draft-toggle",
-    "allow-draft-bubble-off"
+    "allow-draft-bubble-off",
+    "allow-draft-here"
   ]
 }

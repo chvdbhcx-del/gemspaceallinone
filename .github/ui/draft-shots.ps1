@@ -13,12 +13,14 @@ public static class W {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  static bool Cloaked(IntPtr h) { int v; return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e);
   public static List<int[]> Of(int pid) {
     var all = new List<int[]>();
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); R r;
-      if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.Rt - r.L > 20) all.Add(new[] { r.L, r.T, r.Rt - r.L, r.B - r.T });
+      if (p == pid && IsWindowVisible(h) && !Cloaked(h) && GetWindowRect(h, out r) && r.Rt - r.L > 20) all.Add(new[] { r.L, r.T, r.Rt - r.L, r.B - r.T });
       return true; }, IntPtr.Zero);
     return all;
   }
@@ -119,4 +121,15 @@ Click ($c[0] + 34) ($c[1] + 34); Start-Sleep 1
 $r = Panel
 Check ($r -and $r[2] -eq $q[2] -and $r[3] -eq $q[3]) "the size is remembered ($($r -join ','))"
 Shot '10-reopened'
+
+# «only in Hivo Space»: the third item of the button's menu; then Notepad, whose left edge looks out from behind
+Click ($c[0] + 34) ($c[1] + 34) -Right
+[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+Check ((Bubble) -and (Panel)) 'only in Hivo Space: the button and the notes stay while it is in front'
+Click 98 300; Start-Sleep 1
+Shot '11-another-program'
+Check (-not (Bubble) -and -not (Panel)) 'another program in front: neither is on the screen'
+Click 800 830; Start-Sleep 1
+Shot '12-back'
+Check ((Bubble) -and (Panel)) 'back in Hivo Space: both are there again'
 exit [int]($script:bad -gt 0)
