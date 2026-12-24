@@ -2577,6 +2577,12 @@ $('#qs-list').addEventListener('mousemove', (e) => {
 });
 $('#qs-rec').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pickSearch(b.dataset.id); });
 listen('search', () => openSearch());
+// a text goes from «Черновик» into the open chat (draft.rs): what covers the chat closes, as on a click on the rail.
+// A form someone may be filling in stays, and the notes say to close it.
+listen('uncover', () => {
+  if (qsOpen) closeSearch();
+  if (overlayKind === 'settings' || overlayKind === 'broadcast' || MODULE_KINDS.has(overlayKind)) dismissOverlay();
+});
 
 // grid view: the rail's width (dragged by its right edge) sets the avatar size, two columns always
 const GRID_MIN = 76, GRID_MAX = 240;

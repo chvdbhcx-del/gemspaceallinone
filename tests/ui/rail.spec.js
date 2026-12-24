@@ -583,6 +583,27 @@ async function main() {
     assert.deepStrictEqual(r, { a: { ok: true, more: 'Готово', text: 'Шаблон сохранён' }, free: true, c: { ok: false, more: 'Ошибка', text: 'Ответы ИИ не работают: ключ не подходит' }, again: false });
   });
 
+  await step('a note put into the chat uncovers it: settings and search close, a form stays', async () => {
+    const open = () => p.evaluate(() => ({ sheet: !document.querySelector('#overlay').hidden, search: !document.querySelector('#qs-wrap').hidden }));
+    const uncover = async () => { await p.evaluate(() => window.__emit('uncover')); await p.waitForTimeout(600); };
+    await p.click('#gear');
+    await p.waitForSelector('#s-notif');
+    await uncover();
+    assert.deepStrictEqual(await open(), { sheet: false, search: false });
+    assert.strictEqual((await calls('set_overlay')).pop().open, false);
+    await p.evaluate(() => window.__emit('search'));
+    await p.waitForTimeout(500);
+    assert.strictEqual((await open()).search, true);
+    await uncover();
+    assert.strictEqual((await open()).search, false);
+    await p.evaluate(() => openOverlay('add'));
+    await p.waitForTimeout(300);
+    await uncover();
+    assert.strictEqual((await open()).sheet, true, 'a form someone may be filling in');
+    await p.evaluate(() => closeOverlay());
+    await p.waitForTimeout(300);
+  });
+
   await step('«Блокировка»: the password is set, changed and removed in the settings, the padlock locks', async () => {
     assert.ok(await p.locator('#lock').isHidden(), 'no padlock without a password');
     await p.click('#gear');

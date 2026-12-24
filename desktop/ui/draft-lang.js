@@ -45,6 +45,8 @@ const DRAFT_EN = {
   'Не удалось скопировать файл': 'Could not copy the file',
   'Буфер обмена занят другой программой, попробуйте ещё раз': 'Another program is using the clipboard, try again',
   'Hivo Space заблокирован': 'Hivo Space is locked',
+  'Закройте открытое окно Hivo Space и нажмите ещё раз': 'Close the open Hivo Space window and click again',
+  'Не удалось вставить текст в поле': 'Could not insert the text into the field',
   'Сначала откройте аккаунт': 'Open an account first',
   'Откройте чат, в который вставить шаблон': 'Open the chat to insert the text into',
   'Аккаунт ещё занят предыдущим сообщением': 'The account is still busy with the previous message',

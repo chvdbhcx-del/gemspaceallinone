@@ -374,6 +374,17 @@ async function main() {
   assert.deepStrictEqual(await send(v, '__gemspaceSend', 'Ирина Морозова', 'Привет', 'v1'), { token: 'v1', ok: true, error: '' }, 'visible fallback answer');
   assert.strictEqual(await v.evaluate(() => window.__typed), 'Привет', 'typed into the message field and sent with Enter');
   console.log('ok  without the services: E_NOBG, the visible way still sends');
+  // ---- a template or a note of «Черновик» goes into the open chat and stays there ----
+  const into = (text) => v.evaluate(([t, names]) => new Promise((ok) => window.__gemspaceInsert(null, t, names, (done, error) => ok({ done, error }))), [text, NAMES]);
+  const inField = () => v.evaluate(() => document.querySelector('[role="textbox"]').innerText);
+  assert.deepStrictEqual(await into('{имя}, добрый день!\nЗаказ <b>собран</b> & ждёт'), { done: true, error: '' }, 'insert answer');
+  assert.strictEqual(await inField(), 'Ирина, добрый день!\nЗаказ <b>собран</b> & ждёт', 'both lines as typed, the name filled in');
+  await into('Ещё');
+  assert.match(await inField(), /ждёт\sЕщё$/, 'after what is already there');
+  assert.strictEqual(await v.evaluate(() => window.__typed), 'Привет', 'nothing was sent');
+  await v.evaluate(() => { document.querySelector('[role="textbox"]').hidden = true; });
+  assert.deepStrictEqual(await into('Ещё'), { done: false, error: 'Откройте чат, в который вставить шаблон' }, 'no chat is open');
+  console.log('ok  a text goes into the open chat with its lines and name, unsent; without a chat it is refused');
   const extra = await Promise.all([b, a, v].map((pg) => pg.evaluate(() => window.__calls.map((x) => x[0]))));
 
   const r = await p.evaluate(() => ({ calls: window.__calls.map((x) => x[0]), inject: window.__injectErrors || [] }));
