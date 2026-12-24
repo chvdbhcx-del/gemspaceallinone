@@ -341,6 +341,7 @@
   };
   // the account's own picture for its rail tile (shared/chats.js): a small JPEG, its https address, or '' for none
   window.__gemspaceSendAvatar = function (v) { invoke('acc_avatar', { avatar: String(v || '') }); };
+  window.__gemspaceSendOwn = function (name, phone) { invoke('acc_own', { name: String(name || ''), phone: String(phone || '') }); };
   // the result of one message of a broadcast the user started (shared/chats.js, __gemspaceSend)
   window.__gemspaceSent = function (r) { invoke('acc_sent', { token: String(r.token || ''), ok: !!r.ok, error: String(r.error || '') }); };
   // a status, reminder, note or template changed in Gem Space's own menus (shared/crm.js), or the page asks for them

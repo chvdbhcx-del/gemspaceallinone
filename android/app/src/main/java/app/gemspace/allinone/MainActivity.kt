@@ -3878,6 +3878,7 @@ class MainActivity : AppCompatActivity() {
     private fun accountMenu(anchor: View, a: Account) {
         // androidx PopupMenu, styled by the theme's popupMenuStyle: card fill, R_MD corners, a hairline
         val m = PopupMenu(this, anchor)
+        if (a.phone.isNotEmpty()) m.menu.add(0, 10, 0, "Скопировать ${a.phoneText()}")
         m.menu.add(0, 1, 0, "Изменить…")
         m.menu.add(0, 2, 1, "Перезагрузить")
         if (views.containsKey(a.id) && a.id != store.active) m.menu.add(0, 3, 2, "Усыпить сейчас")
@@ -3917,6 +3918,12 @@ class MainActivity : AppCompatActivity() {
                 7 -> confirmRemove(a)
                 8 -> { a.personalOnly = !a.personalOnly; store.save(); render() }
                 9 -> pickGroup(a)
+                10 -> {
+                    getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Номер", a.phoneText()))
+                    // Android 13 and later says itself that it was copied
+                    if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Номер скопирован", Toast.LENGTH_SHORT).show()
+                }
             }
             true
         }
@@ -4858,7 +4865,9 @@ class MainActivity : AppCompatActivity() {
         card.removeAllViews()
         for (a in store.accounts) {
             val up = views.containsKey(a.id) && a.id !in patrolVisits
-            val r = sheet.row(card, accountFace(a), a.name, if (up) "загружен" else "спит", sheet.chevron())
+            val sub = listOf(if (up) "загружен" else "спит", if (a.gemName.isEmpty()) "" else "В Gem Space: ${a.gemName}",
+                a.phoneText().ifEmpty { "Откройте, чтобы увидеть номер" }).filter { it.isNotEmpty() }.joinToString("\n")
+            val r = sheet.row(card, accountFace(a), a.name, sub, sheet.chevron())
             r.setOnClickListener { accountMenu(r, a) }
             pressable(r, R_MD)
         }
@@ -5407,6 +5416,13 @@ class MainActivity : AppCompatActivity() {
             account.avatar = v
             store.save()
             render()
+            return
+        }
+        if (o.optString("t") == "own") {
+            if (store.find(id)?.setOwn(o.optString("name"), o.optString("phone")) == true) {
+                store.save()
+                settingsAccounts?.invoke()
+            }
             return
         }
         if (o.optString("t") == "ai") { aiHelp(id, o.optString("nonce"), o.optJSONObject("job")); return }

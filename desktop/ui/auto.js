@@ -4,7 +4,6 @@
 // Uses app.js globals (state, invoke, icon, esc, nb, toast, alertErr, saveOnDismiss…).
 'use strict';
 
-const MODULE_KINDS = new Set(['auto', 'repeat']);
 const NIGHT_TEXT = 'Здравствуйте! Спасибо за сообщение. Сейчас нерабочее время — менеджер ответит вам после {до}.';
 const DAY_TEXT = 'Здравствуйте! Спасибо за сообщение. Менеджер скоро ответит вам.';
 const HOURS_KEY = 'hv-night-hours'; // the hours to come back to from «Круглосуточно»

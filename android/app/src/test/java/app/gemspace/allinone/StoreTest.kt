@@ -54,6 +54,16 @@ class StoreTest {
     }
 
     @Test
+    fun ownNameAndNumberAreTakenOnlyAsSuch() {
+        val a = Account("a1", "Работа", 1)
+        assertTrue(a.setOwn(" Нина К. ", "79990001001"))
+        assertEquals(listOf("Работа", "Нина К.", "+7 999 000-10-01"), listOf(a.name, a.gemName, a.phoneText()))
+        assertFalse(a.setOwn("Нина К.", "79990001001"))
+        assertFalse(a.setOwn("а\nб", "+7999"))
+        assertEquals("79990001001", a.phone)
+    }
+
+    @Test
     fun brokenAccountLosesOnlyItself() {
         val raw = """{"accounts":[{"id":"a1","name":"Продажи","color":-16776961,"pinned":true,"personal_only":true},{"id":"a2","name":"Сломан"},
             {"id":"a3","name":"Опт","color":-65536,"avatar":"https://example.com/x.jpg"},{"id":"a1","name":"Дубль","color":1}],

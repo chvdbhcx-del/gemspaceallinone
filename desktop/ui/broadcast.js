@@ -7,7 +7,6 @@
 
 const MEGA_PATH = 'M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z';
 const WARN_PATH = 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z';
-const SEARCH_PATH = 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z';
 const DONE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
 const CLOCK_PATH = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7z';
 
@@ -83,6 +82,44 @@ function bcPersonal(text, name) {
   return text.replace(/\{имя\}/gi, first);
 }
 
+// a card's heading, as in Hivo WA and Hivo Max: a round number, the name, what is chosen on the right
+const bcH = (n, title, right = '') => `<h3 class="bc-h"><i>${n}</i><span>${title}</span>${right}</h3>`;
+const BC_CLIP = 'M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9', BC_BOLT = 'M13 2L4 14h7l-1 8 9-12h-7z';
+
+// The top of the screen and the pill in its title bar: where the broadcast is now
+function bcTop(line) {
+  const has = (st) => (bc ? bc.items.filter((x) => st.includes(x.status)).length : 0);
+  const run = bcRunning();
+  const [text, cls] = !bc ? ['Не запущена', ''] : run ? (bc.stop ? ['Останавливается', 'pause'] : bc.paused ? ['Пауза', 'pause'] : ['Идёт рассылка', 'live']) : bc.stop ? ['Остановлена', 'stop'] : ['Завершена', 'live'];
+  const pill = $('#bc-state');
+  pill.className = 'bc-state ' + cls; pill.lastElementChild.textContent = text;
+  if (!$('#bc-tiles')) return;
+  const vals = [run ? has(['wait', 'sending']) : bcDraft.picked.size, has(['ok']), has(['skip']), has(['err'])];
+  [...$('#bc-tiles').children].forEach((el, i) => {
+    const b = el.querySelector('b'), v = String(vals[i]);
+    if (b.textContent === v) return;
+    const first = !b.textContent; b.textContent = v;
+    if (!first && motionOk()) b.animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 250 });
+  });
+  const st = $('#bc-status'), say = bc ? [line, bc.done ? bc.reason : ''].filter(Boolean).join('. ') : '';
+  st.textContent = say; st.hidden = !say; st.classList.toggle('warn', !!(bc && bc.done && bc.reason));
+  $('#bc-halt').hidden = !run; $('#bc-halt').disabled = !!(bc && bc.stop);
+  const done = [bcDraft.picked.size > 0, !!bcDraft.text.trim(), bcDraft.files.length > 0, true];
+  [...$('#bc-steps').children].forEach((li, i) => li.classList.toggle('on', done[i]));
+}
+
+// «Так увидит …»: the message as the first picked chat gets it
+function bcPreview() {
+  const box = $('#bc-preview'); if (!box) return;
+  const text = bcDraft.text.trim(), files = bcDraft.files;
+  box.hidden = !text && !files.length;
+  if (box.hidden) return;
+  const first = [...bcDraft.picked][0], name = first ? bcSplit(first).name : 'Анна';
+  box.innerHTML = `<small>Так увидит ${esc(name)}</small><div class="msg">${files.slice(0, 3).map((x) => `<div class="pdoc"><span class="bc-ext" aria-hidden="true">${bcExt(x)}</span><span><b>${esc(x.name)}</b><small>${bcSize(x.size)}</small></span></div>`).join('')}${files.length > 3 ? `<small>и ещё ${files.length - 3}</small>` : ''}<div class="txt"></div><time>${bcClock(0)}</time></div>`;
+  box.querySelector('.txt').textContent = bcPersonal(text, name);
+}
+const bcExt = (x) => esc((/\.([^.]{1,4})$/.exec(x.name) || [0, 'файл'])[1]);
+
 function bcForm(body) {
   const s = state.settings;
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
@@ -95,33 +132,40 @@ function bcForm(body) {
   const r = bcDraft.range || { min: s.bc_pause_min, max: s.bc_pause_max, limit: s.bc_limit }; // kept when "Назад" leaves the warning
   const used = state.accounts.filter((a) => today[a.id]).map((a) => `${esc(a.name)} ${today[a.id]} из ${s.bc_limit}`).join(', ');
   body.innerHTML = `<div class="acc-form settings-form mod-form bc-form bc-page">
-    ${mCard('', '', '<p class="set-note bc-lead">Одно сообщение уйдёт в выбранные чаты по очереди, с паузой между ними. Только в чаты, которые уже есть в ваших аккаунтах.</p>')}
+    ${mCard('', '', `
+      <div class="bc-intro"><span class="bc-plane">${icon(MEGA_PATH)}</span><span><b>Одно сообщение каждому из списка</b><small>Только в чаты, которые уже есть в ваших аккаунтах. Сообщения уходят по очереди, с паузой между ними.</small></span></div>
+      <div class="bc-tiles" id="bc-tiles">${[['в очереди', 'var(--muted)'], ['отправлено', 'var(--ok)'], ['пропущено', '#e09f3e'], ['не отправлено', 'var(--danger)']].map(([t, c]) => `<div class="bc-cnt" style="--c:${c}"><b></b><span>${t}</span></div>`).join('')}</div>
+      <div class="bc-status" id="bc-status" role="status" hidden></div>
+      <button type="button" class="btn bc-big" id="bc-halt" hidden>Остановить</button>
+      <ol class="bc-steps" id="bc-steps">${['Кому', 'Текст', 'Фото', 'Пауза'].map((t, i) => `<li><button type="button" data-go="${i + 1}"><i>${i + 1}</i>${t}</button></li>`).join('')}</ol>`, ' data-bc="0"')}
     <div class="bc-cols"><div class="bc-col">
-    ${mCard('<span class="bc-step">1</span>Кому отправить<b id="bc-n" class="bc-n"></b>', '', `
+    ${mCard('', '', `${bcH(1, 'Кому отправить', '<b id="bc-n" class="bc-n"></b>')}
         <div class="chips bc-chips" role="tablist" aria-label="Показать чаты">
           <button type="button" class="chip" data-f="all">Все чаты <b></b></button>
           ${(state.statuses || []).map((x) => `<button type="button" class="chip" data-f="s:${esc(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)} <b></b></button>`).join('')}
           ${(state.labels || []).map((l) => `<button type="button" class="chip" data-f="l:${esc(l.id)}"><i class="sq" style="background:${esc(l.color)}"></i>${esc(l.name)} <b></b></button>`).join('')}
         </div>
-        <label class="bc-search">${icon(SEARCH_PATH)}<input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
+        <label class="bc-search"><input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
         <div class="bc-sel"><span class="hint" id="bc-shown"></span><button type="button" class="link-btn" id="bc-allin"></button><button type="button" class="link-btn" id="bc-none" hidden>Снять все</button></div>
         <div class="bc-list" id="bc-list"></div>
-        <div class="hint bad" id="bc-list-err" role="alert"></div>`)}
+        <div class="hint bad" id="bc-list-err" role="alert"></div>`, ' data-bc="1"')}
     </div><div class="bc-col">
-    ${mCard('<span class="bc-step">2</span>Текст сообщения<button type="button" class="link-btn bc-tpl" id="bc-tpl" aria-haspopup="menu">Шаблоны</button>', '', `
+    ${mCard('', '', `${bcH(2, 'Текст сообщения')}
       <textarea id="bc-text" maxlength="4000" rows="5" placeholder="Здравствуйте, {имя}! …" aria-label="Текст сообщения" aria-describedby="bc-text-err">${esc(bcDraft.text)}</textarea>
       <div class="hint bad" id="bc-text-err" role="alert"></div>
-      <small class="mod-help"><b>{имя}</b> заменится на имя из чата, например «Ирина».</small>`)}
-    ${mCard(`<span class="bc-step">3</span>Фото и документы<small class="bc-n" id="bc-files-n"></small>`, '', `
+      <div class="bc-tools"><button type="button" class="bc-chip accent" id="bc-name" title="Заменится на имя из чата, например «Ирина»">{имя}</button>
+        <button type="button" class="bc-chip" id="bc-tpl" aria-haspopup="menu">${icon(BC_BOLT)}шаблон</button></div>
+      <div class="bc-preview" id="bc-preview" hidden></div>`, ' data-bc="2"')}
+    ${mCard('', '', `${bcH(3, 'Фото и документы', '<small class="bc-n" id="bc-files-n"></small>')}
       <div class="bc-files" id="bc-files"></div>
-      <button type="button" class="btn small bc-attach" id="bc-attach">Добавить фото или файл</button>
+      <button type="button" class="bc-zone" id="bc-attach"><span class="bc-zone-ic">${icon(BC_CLIP)}</span><span><b>Прикрепить файлы</b><small>До ${BC_FILES} файлов, каждый до 30 МБ</small></span></button>
       <div class="hint" id="bc-files-hint"></div>
-      <div class="hint bad" id="bc-files-err" role="alert"></div>`)}
-    ${mCard('<span class="bc-step">4</span>Пауза и лимит', '', `
+      <div class="hint bad" id="bc-files-err" role="alert"></div>`, ' data-bc="3"')}
+    ${mCard('', '', `${bcH(4, 'Пауза и лимит')}
       <div class="set-row"><span class="af-txt"><b>Пауза между сообщениями</b><small>Случайная, от 20 с. Советуем от 30</small></span>
         <span class="bc-range"><input type="number" id="bc-min" min="20" max="600" value="${r.min}" aria-label="Пауза от, секунд"><i>–</i><input type="number" id="bc-max" min="20" max="900" value="${r.max}" aria-label="Пауза до, секунд"><i class="bc-unit">с</i></span></div>
       <div class="set-row"><span class="af-txt"><b>Сообщений в сутки на аккаунт</b><small>И не больше ${BC_HOUR} в час${used ? `. Сегодня: ${used}` : ''}</small></span>
-        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в сутки на аккаунт"></span></div>`)}
+        <span class="bc-range"><input type="number" id="bc-limit" min="1" max="150" value="${r.limit}" aria-label="Сообщений в сутки на аккаунт"></span></div>`, ' data-bc="4"')}
     </div></div>
     <div class="err"></div>
     <div class="bc-go"><button class="btn primary big" id="f-ok" disabled>Выберите чаты</button></div>
@@ -133,7 +177,8 @@ function bcForm(body) {
   const inF = (f, x) => f === 'all' || (f.startsWith('s:') ? (state.chat_status || {})[bcKey(x.account, x.name)] === f.slice(2) : labelIds(x.account, x.name).includes(f.slice(2)));
   const chipEls = [...body.querySelectorAll('.bc-chips .chip')];
   if (!chipEls.some((c) => c.dataset.f === bcDraft.f)) bcDraft.f = 'all';
-  chipEls.forEach((c) => { const n = chats.filter((x) => inF(c.dataset.f, x)).length; c.querySelector('b').textContent = n || ''; c.hidden = !n && c.dataset.f !== 'all' && c.dataset.f !== bcDraft.f; });
+  chipEls.forEach((c) => { const n = chats.filter((x) => inF(c.dataset.f, x)).length; c.querySelector('b').textContent = n; c.classList.toggle('zero', !n);
+    c.hidden = !n && c.dataset.f.startsWith('l:') && c.dataset.f !== bcDraft.f; }); // every status shows, a label only with chats
   let shown = [];
   const draw = () => {
     const q = bcDraft.q.trim().toLowerCase();
@@ -143,7 +188,7 @@ function bcForm(body) {
       const k = bcKey(c.account, c.name);
       const st = statusOf(k);
       return `<label class="bc-row"><input type="checkbox" data-k="${esc(k)}" ${bcDraft.picked.has(k) ? 'checked' : ''}>
-        <span class="bc-dot" style="background:${esc(a.color)}"></span><span class="bc-name">${esc(c.name)}</span>${st ? `<span class="st" style="--c:${esc(st.color)}"><i></i><span>${esc(st.name)}</span></span>` : ''}${tagsHtml(c.account, c.name)}<span class="bc-acc">${esc(a.name)}</span></label>`;
+        <span class="bc-who"><b class="bc-name">${esc(c.name)}</b><small><i style="background:${esc(a.color)}"></i>${esc(a.name)}</small></span><span class="bc-tags">${st ? `<span class="st" style="--c:${esc(st.color)}"><i></i><span>${esc(st.name)}</span></span>` : ''}${tagsHtml(c.account, c.name)}</span></label>`;
     }).join('') : `<div class="hint bc-empty">${chats.length ? (bcDraft.f !== 'all' && !q ? 'Здесь чатов нет' : 'Ничего не найдено') : 'Список чатов ещё не загрузился. Откройте аккаунты и подождите немного.'}</div>`;
     list.querySelectorAll('input').forEach((cb) => { cb.onchange = () => { cb.checked ? bcDraft.picked.add(cb.dataset.k) : bcDraft.picked.delete(cb.dataset.k); count(); }; });
     chipEls.forEach((c) => { const on = c.dataset.f === bcDraft.f; c.classList.toggle('on', on); c.setAttribute('aria-selected', on); });
@@ -152,6 +197,7 @@ function bcForm(body) {
   const count = () => {
     const n = bcDraft.picked.size;
     $('#bc-n').textContent = n ? `выбрано ${n}` : '';
+    bcTop(bcLine()); bcPreview();
     $('#bc-none').hidden = !n;
     $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Выберите чаты';
     $('#f-ok').disabled = !n;
@@ -175,7 +221,7 @@ function bcForm(body) {
   // «Шаблоны»: a saved text goes into the field; the field's text can be kept as a new template (crm.js)
   $('#bc-tpl').onclick = async () => {
     const cur = $('#bc-text').value.trim();
-    const put = (t) => { $('#bc-text').value = t.text; bcDraft.text = t.text; textErr(''); $('#bc-text').focus(); };
+    const put = (t) => { $('#bc-text').value = t.text; bcDraft.text = t.text; textErr(''); changed(); $('#bc-text').focus(); };
     const items = (state.templates || []).slice(0, 30).map((t) => ({ id: 'bt-' + t.id, text: t.title || t.text.split('\n')[0].slice(0, 40), action: () => put(t) }));
     if (items.length) items.push({ item: 'Separator' });
     items.push({ id: 'bt-save', text: 'Сохранить текст как шаблон', enabled: !!cur && (state.templates || []).length < 60, action: async () => {
@@ -185,9 +231,20 @@ function bcForm(body) {
     } });
     try { const menu = await Menu.new({ items }); await menu.popup(); } catch (e) {}
   };
+  const changed = () => { bcTop(bcLine()); bcPreview(); };
+  $('#bc-name').onclick = () => {
+    const t = $('#bc-text'), at = t.selectionStart;
+    t.setRangeText('{имя}', at, t.selectionEnd, 'end'); bcDraft.text = t.value; textErr(''); changed(); t.focus();
+  };
+  $('#bc-steps').onclick = (e) => {
+    const b = e.target.closest('[data-go]'); if (!b) return;
+    body.querySelector(`[data-bc="${b.dataset.go}"]`).scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
+    const f = $({ 1: '#bc-q', 2: '#bc-text', 3: '#bc-attach', 4: '#bc-min' }[b.dataset.go]); f.focus({ preventScroll: true });
+  };
+  $('#bc-halt').onclick = () => { if (bcRunning()) $('#bc-stop').click(); };
   const drawFiles = () => {
     const fs = bcDraft.files || (bcDraft.files = []);
-    $('#bc-files').innerHTML = fs.map((x, i) => `<div class="bc-file"><span class="bc-ext" aria-hidden="true">${esc((/\.([^.]{1,4})$/.exec(x.name) || [0, 'файл'])[1])}</span><span class="bc-name">${esc(x.name)}</span><small>${bcSize(x.size)}</small>
+    $('#bc-files').innerHTML = fs.map((x, i) => `<div class="bc-file"><span class="bc-ext" aria-hidden="true">${bcExt(x)}</span><span class="bc-name">${esc(x.name)}</span><small>${bcSize(x.size)}</small>
       <button type="button" class="btn ghost small" data-drop="${i}" aria-label="Убрать «${esc(x.name)}»">Убрать</button></div>`).join('');
     $('#bc-files').querySelectorAll('[data-drop]').forEach((b) => { b.onclick = () => { fs.splice(+b.dataset.drop, 1); $('#bc-files-err').textContent = ''; drawFiles(); $('#bc-attach').focus(); }; });
     const n = fs.length;
@@ -195,6 +252,7 @@ function bcForm(body) {
     $('#bc-files-hint').textContent = !n ? '' : n === 1 ? 'Текст уйдёт подписью к файлу.'
       : `Сначала уйдёт текст, потом ${n} ${bcWord(n, 'файл', 'файла', 'файлов')}. В лимитах это ${n + 1} ${bcWord(n + 1, 'сообщение', 'сообщения', 'сообщений')} на чат.`;
     $('#bc-attach').disabled = n >= BC_FILES;
+    changed();
   };
   drawFiles();
   $('#bc-attach').onclick = async () => {
@@ -213,7 +271,7 @@ function bcForm(body) {
   };
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
   const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
-  $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); };
+  $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); changed(); };
   draw();
 
   $('#f-ok').onclick = async () => {
@@ -359,13 +417,25 @@ async function runBroadcast() {
   renderBc();
 }
 
+const bcCount = (st) => bc.items.filter((x) => x.status === st).length;
+const bcLeft = () => (bc.nextAt ? Math.max(0, Math.ceil((bc.nextAt - Date.now()) / 1000)) : 0);
+function bcLine() {
+  if (!bc) return '';
+  const ok = bcCount('ok'), bad = bcCount('err'), skip = bcCount('skip'), total = bc.items.length;
+  return bc.done
+    ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
+    : bc.stop ? `Останавливаю… отправлено ${ok} из ${total}`
+    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.paused ? ` · пауза: закройте ${qsOpen ? 'поиск' : 'окно'}, и рассылка продолжится`
+      : `${bc.note ? ` · ${bc.note}` : ''}${bcLeft() ? '' : ' · отправляется…'}`}`;
+}
+
 let bcTimer = null;
 // The card is built once per broadcast and then only updated: it is redrawn every second while waiting, and a
 // rebuilt «Стоп» would lose a click pressed across the redraw and the keyboard focus.
 function renderBc() {
   const box = $('#bc-bar');
   clearTimeout(bcTimer);
-  if (!bc) { box.hidden = true; box.innerHTML = ''; return; }
+  if (!bc) { box.hidden = true; box.innerHTML = ''; bcTop(''); return; }
   box.hidden = false;
   if (!box.querySelector('.bc-head')) {
     box.innerHTML = `<div class="bc-head"><span class="bc-ic">${icon(MEGA_PATH)}</span><span class="bc-txt"><b>Рассылка</b><small role="status"><span class="bc-line"></span><span class="bc-left" aria-hidden="true"></span></small></span>
@@ -388,17 +458,11 @@ function renderBc() {
     };
     $('#bc-more').onclick = () => { if (bc) { bc.open = !bc.open; renderBc(); } };
   }
-  const ok = bc.items.filter((x) => x.status === 'ok').length;
-  const bad = bc.items.filter((x) => x.status === 'err').length;
-  const skip = bc.items.filter((x) => x.status === 'skip').length;
-  const total = bc.items.length;
+  const ok = bcCount('ok'), bad = bcCount('err'), skip = bcCount('skip'), total = bc.items.length;
   const accounts = new Map(state.accounts.map((a) => [a.id, a]));
-  const left = bc.nextAt ? Math.max(0, Math.ceil((bc.nextAt - Date.now()) / 1000)) : 0;
-  const line = bc.done
-    ? `Готово: отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${skip ? `, пропущено ${skip}` : ''}`
-    : bc.stop ? `Останавливаю… отправлено ${ok} из ${total}`
-    : `Отправлено ${ok} из ${total}${bad ? `, ошибок ${bad}` : ''}${bc.paused ? ` · пауза: закройте ${qsOpen ? 'поиск' : 'окно'}, и рассылка продолжится`
-      : `${bc.note ? ` · ${bc.note}` : ''}${left ? '' : ' · отправляется…'}`}`;
+  const left = bcLeft();
+  const line = bcLine();
+  bcTop(line);
   // the countdown changes every second: it is left out of what a screen reader reads aloud
   const ticking = !bc.done && !bc.stop && !bc.paused && left ? ` · следующее через ${left >= 120 ? `${Math.ceil(left / 60)} мин` : `${left} с`}` : '';
   const ln = box.querySelector('.bc-line'); if (ln.textContent !== line) ln.textContent = line;

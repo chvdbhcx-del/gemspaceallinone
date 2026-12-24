@@ -47,7 +47,7 @@ use tauri_plugin_dialog::DialogExt;
 pub const GEM_URL: &str = "https://web.gemspace.com/";
 const MAIN: &str = "main";
 pub(crate) const RAIL: &str = "rail";
-const RAIL_WIDTH: f64 = 76.0;
+const RAIL_WIDTH: f64 = 72.0;
 /// the rail as a wide list of accounts with their names (settings, rail_view "list")
 const RAIL_LIST_WIDTH: f64 = 272.0;
 /// "Все чаты": the chat list column next to the rail, the open chat stays visible on the right
@@ -3877,6 +3877,22 @@ async fn acc_avatar(app: AppHandle, webview: Webview, avatar: String) {
     }
 }
 
+/// The account's own name in Gem Space and its number (shared/chats.js), shown under the user's caption in the
+/// settings. The caption itself never goes to Gem Space.
+#[tauri::command]
+async fn acc_own(app: AppHandle, webview: Webview, name: String, phone: String) {
+    let Some(id) = id_of(webview.label()).map(str::to_string) else { return };
+    let changed = {
+        let st = app.state::<AppState>();
+        let mut store = st.store.lock().unwrap();
+        store.accounts.iter_mut().find(|a| a.id == id).is_some_and(|a| a.set_own(&name, &phone))
+    };
+    if changed {
+        save(&app);
+        publish(&app);
+    }
+}
+
 /// The page an account shows a while after it loaded (inject.js), to see whether a sign-in moved to the shared
 /// browser is still there. On Gem Space's sign-in page it is not: the account goes back to its own browser,
 /// where its sign-in still is, and stays there.
@@ -4083,6 +4099,7 @@ pub fn run() {
             acc_notify,
             acc_chats,
             acc_avatar,
+            acc_own,
             acc_hotkey,
             set_labels,
             backup_export,

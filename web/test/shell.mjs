@@ -268,6 +268,16 @@ try {
   same(await p.st(() => JSON.parse(localStorage.getItem('hovi-shell')).bcRun), null, 'broadcast: nothing is left to restore when it is over');
   await p.context().close();
 
+  // the account's own number and name in Gem Space, under its caption in the settings
+  p = await shell({});
+  await p.say('a1', { t: 'own', name: 'Нина <b>', phone: '79990001001' });
+  await p.say('a1', { t: 'own', name: '', phone: '+7999' });
+  await p.evaluate(() => document.querySelector('#dock [data-act="settings"]').click());
+  const mine = await p.textContent('.mi[data-acc="a1"]');
+  same([mine.includes('В Gem Space: Нина <b>'), mine.includes('+7 999 000-10-01'), (await p.textContent('.mi[data-acc="a2"]')).includes('Откройте, чтобы увидеть номер')], [true, true, true], 'settings: the own number and name');
+  if (process.env.SHOT) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOT });
+  await p.context().close();
+
   // «Блокировка» (hovi/lock.js): the password, the closed screen, the menu, the wait after wrong passwords, the auto-lock
   p = await shell({});
   await p.evaluate(() => { document.querySelector('#dock [data-act="settings"]').click(); document.querySelector('[data-go="lock"]').click(); document.querySelector('[data-lk="set"]').click(); });
