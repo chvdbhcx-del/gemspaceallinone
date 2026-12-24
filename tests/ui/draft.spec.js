@@ -169,11 +169,11 @@ const TAURI = () => {
     }
     for (const id of ['head', 'foot', 'form']) assert.equal(await f.evaluate((x) => getComputedStyle(document.getElementById(x)).backgroundColor, id), 'rgba(0, 0, 0, 0)');
     const gap = () => f.evaluate(() => document.querySelector('#text').getBoundingClientRect().top - [...document.querySelectorAll('.note')].pop().getBoundingClientRect().bottom);
-    assert(await gap() >= 8, 'above one line');
+    assert(await gap() >= 15.5, 'above one line: ' + await gap());
     await f.locator('#text').fill('1\n2\n3\n4\n5');
     await f.waitForFunction(() => document.getElementById('foot').offsetHeight > 100);
     await f.waitForTimeout(100);
-    assert(await gap() >= 8, 'above five lines');
+    assert(await gap() >= 15.5, 'above five lines: ' + await gap());
   });
   await step('English on a system in another language: nothing Russian is left but the notes', async () => {
     const e = await page('draft.html', 396, 576, 'dark', 'en-US');

@@ -52,7 +52,7 @@ header::before, #foot::before { content: ''; position: absolute; z-index: -1; in
 .tab.add { width: 34px; padding: 0; display: grid; place-items: center; } .tab.add svg { width: 17px; height: 17px; stroke-width: 2.2; }
 #tabs input { width: 150px; border: 1px solid var(--hv-honey); color: var(--fg); outline: none; font-family: inherit; }
 
-main { flex: 1; min-height: 0; overflow-y: scroll; padding: 60px 0 calc(var(--foot, 60px) + 10px) 10px; display: flex; flex-direction: column; gap: 8px; outline: none; }
+main { flex: 1; min-height: 0; overflow-y: scroll; padding: 60px 0 calc(var(--foot, 60px) + 16px) 10px; display: flex; flex-direction: column; gap: 8px; outline: none; }
 /* a thin scroll bar between the capsules, in the margin the notes have anyway */
 main::-webkit-scrollbar { width: 10px; } main::-webkit-scrollbar-track { background: none; margin-block: 58px var(--foot, 60px); }
 main::-webkit-scrollbar-thumb { border: 3px solid #0000; border-radius: 99px; background: color-mix(in srgb, var(--muted) 60%, #0000) content-box; }
