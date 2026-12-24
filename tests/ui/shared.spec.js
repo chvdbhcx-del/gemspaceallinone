@@ -380,7 +380,7 @@ async function main() {
   });
   const kept = async (payload) => {
     await a.evaluate((p) => { window.__calls.length = 0; window.__openMenu({ id: 'm', groupId: 'g2', payload: p }); }, payload);
-    await a.click('[data-hovi-keep]');
+    await a.click('#mm [data-hovi-keep]');
     await a.waitForFunction(() => /^(Сохранено|Не сохранено)/.test(document.querySelector('.hovi-toast')?.textContent || ''));
     const toast = await a.evaluate(() => { const t = document.querySelector('.hovi-toast'), x = t.textContent; t.remove(); return x; });
     return [toast, JSON.parse(await a.evaluate(() => JSON.stringify(window.__calls.filter((x) => x[0] === 'acc_draft').map(({ 1: { item } }) => ({ ...item, key: item.key && 'k', part: item.part && item.part.length })))))];
@@ -392,7 +392,7 @@ async function main() {
   for (const none of [{ payloadType: 'Sticker' }, { payloadType: 'RichText', text: ' ' }, { payloadType: 'RichText', text: 'x', isSystem: true }, null]) {
     await a.evaluate((p) => window.__openMenu(p && { id: 'm', groupId: 'g2', payload: p }), none);
     await a.waitForSelector('#mm [data-hovi-fwd]');
-    assert.strictEqual(await a.locator('[data-hovi-keep]').count(), 0, 'nothing to keep: no item');
+    assert.strictEqual(await a.locator('#mm [data-hovi-keep]').count(), 0, 'nothing to keep: no item for ' + JSON.stringify(none));
   }
   await a.evaluate(() => document.getElementById('mm').remove());
   console.log('ok  «В черновик»: a text, a photo in parts, a file too big, nothing to keep');
