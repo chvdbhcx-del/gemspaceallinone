@@ -1004,8 +1004,8 @@
       Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('sel', x === b); x.innerHTML = x === b ? ico('check') : ''; });
     });
   }
-  // at most this many accounts, as in Hivo WA, Hivo Max and the other Hivo Space versions (store.rs MAX_ACCOUNTS)
-  var MAX_ACCOUNTS = 30;
+  // at most this many accounts, as in the other Hivo Space versions (store.rs MAX_ACCOUNTS)
+  var MAX_ACCOUNTS = 50;
   function editSheet(id) {
     var a = id ? acc(id) : null;
     if (!a && S.accounts.length >= MAX_ACCOUNTS) return note('Не больше ' + MAX_ACCOUNTS + ' аккаунтов');

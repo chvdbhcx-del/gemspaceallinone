@@ -417,9 +417,9 @@ impl Default for Store {
     }
 }
 
-/// At most this many accounts (as in Hivo WA and Hivo Max): each one is a page with its own memory, and the
-/// patrol, the watchdog and the broadcast are made for this many.
-pub const MAX_ACCOUNTS: usize = 30;
+/// At most this many accounts (the same on Android, Guard.kt, and iPhone, web/hovi/app.js): each one is a
+/// page with its own memory, and the patrol, the watchdog and the broadcast are made for this many.
+pub const MAX_ACCOUNTS: usize = 50;
 
 fn state_file(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(app.path().app_config_dir()?.join("state.json"))
