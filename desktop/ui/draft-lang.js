@@ -1,0 +1,89 @@
+// The languages of «Черновик»: Russian is the text in the code, English is looked up here. The system's language
+// decides until the user picks one in the button's right-click menu; both windows keep the choice together.
+const DRAFT_EN = {
+  'Черновик': 'Drafts',
+  'Перетащить окно': 'Move the window',
+  'Закрыть': 'Close',
+  'Закрыть (Esc)': 'Close (Esc)',
+  'Темы': 'Topics',
+  'Изменение заметки': 'Editing a note',
+  'Не изменять': 'Cancel editing',
+  'Не изменять (Esc)': 'Cancel editing (Esc)',
+  'Прикрепить файл': 'Attach a file',
+  'Написать заметку…': 'Write a note…',
+  'Текст заметки': 'Note text',
+  'Сохранить заметку': 'Save note',
+  'Сохранить (Enter)': 'Save (Enter)',
+  'Черновик: открыть или закрыть': 'Drafts: open or close',
+  'Черновик. Перетащите куда удобно': 'Drafts. Drag it anywhere',
+  'Открыть или закрыть черновик': 'Open or close drafts',
+  'Скрыть значок (вернуть: Настройки → Общие)': 'Hide the button (bring it back: Настройки → Общие)',
+  '⚡ Заряды': '⚡ Ready texts',
+  '📌 Разное': '📌 Other',
+  'Название темы': 'Topic name',
+  'Новая тема': 'New topic',
+  'Правая кнопка: переименовать или удалить': 'Right-click to rename or delete',
+  'Переименовать': 'Rename',
+  'Удалить тему': 'Delete topic',
+  'Тема удалена': 'Topic deleted',
+  'Заметка удалена': 'Note deleted',
+  'Вернуть': 'Undo',
+  'Скопировано': 'Copied',
+  'Файл скопирован, вставьте его в чат: Ctrl+V': 'File copied, paste it into the chat with Ctrl+V',
+  'Здесь пока пусто': 'Nothing here yet',
+  'Напишите заметку или готовый текст. Его можно скопировать или вставить в открытый чат одним нажатием.':
+    'Write a note or a ready text. One click copies it or puts it into the open chat.',
+  'Копировать файл': 'Copy file',
+  'Копировать': 'Copy',
+  'Вставить в открытый чат': 'Insert into the open chat',
+  'Изменить': 'Edit',
+  'Удалить': 'Delete',
+  'КБ': 'KB',
+  'МБ': 'MB',
+  // what the app answers (draft.rs, lib.rs template_insert, shared/chats.js)
+  'Не удалось скопировать': 'Could not copy',
+  'Не удалось скопировать файл': 'Could not copy the file',
+  'Буфер обмена занят другой программой, попробуйте ещё раз': 'Another program is using the clipboard, try again',
+  'Hivo Space заблокирован': 'Hivo Space is locked',
+  'Сначала откройте аккаунт': 'Open an account first',
+  'Откройте чат, в который вставить шаблон': 'Open the chat to insert the text into',
+  'Аккаунт ещё занят предыдущим сообщением': 'The account is still busy with the previous message',
+  'Подождите, предыдущий текст ещё вставляется': 'Wait, the previous text is still being inserted',
+  'Страница ещё не загрузилась': 'The page has not loaded yet',
+  'Страница аккаунта не загрузилась': 'The account’s page did not load',
+  'Страница аккаунта не на Gem Space': 'The account’s page is not on Gem Space',
+  'Аккаунт не загружен': 'The account is not loaded',
+  'Страница не ответила': 'The page did not answer',
+  'Не вставлено': 'Not inserted',
+  'У заметки нет файла': 'The note has no file',
+  'Файл черновика draft.json повреждён, изменения не сохраняются': 'The file draft.json is damaged, changes are not saved',
+};
+const DRAFT_EN_PARTS = [
+  [/^Файл «(.+)» больше 30 МБ$/, 'The file “$1” is larger than 30 MB'],
+  [/^Файл «(.+)» пустой$/, 'The file “$1” is empty'],
+  [/^Файл «(.+)» не найден на этом компьютере$/, 'The file “$1” is not on this computer'],
+  [/^Не подходит имя файла «(.+)»$/, 'The file name “$1” cannot be used'],
+  [/^Не удалось прочитать «(.+?)»: /, 'Could not read “$1”: '],
+  [/^Не удалось скопировать «(.+?)»: /, 'Could not copy “$1”: '],
+  [/^Не удалось сохранить черновик: (.+)\. Проверьте место на диске\.$/, 'Could not save the drafts: $1. Check the free disk space.'],
+];
+const DRAFT_LANG = (() => {
+  let chosen = null;
+  try { chosen = localStorage.getItem('draft-lang'); } catch (e) {}
+  return chosen === 'ru' || chosen === 'en' ? chosen : /^(ru|uk|be|kk)\b/i.test(navigator.language) ? 'ru' : 'en';
+})();
+
+function t(text) {
+  if (DRAFT_LANG === 'ru') return text;
+  if (Object.hasOwn(DRAFT_EN, text)) return DRAFT_EN[text];
+  const part = DRAFT_EN_PARTS.find(([re]) => re.test(text));
+  return part ? text.replace(part[0], part[1]) : text;
+}
+
+// the texts of the page itself
+document.documentElement.lang = DRAFT_LANG;
+document.title = t(document.title);
+for (const el of document.body.querySelectorAll('*')) {
+  for (const a of ['title', 'aria-label', 'placeholder']) if (el.hasAttribute(a)) el.setAttribute(a, t(el.getAttribute(a)));
+  if (!el.children.length && el.textContent.trim() && el.tagName !== 'SCRIPT') el.textContent = t(el.textContent);
+}
