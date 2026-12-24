@@ -20,6 +20,7 @@ const topicName = (tp) => (['texts', 'other', 'chats'].includes(tp.id) ? t(tp.na
 const newId = () => crypto.randomUUID();
 
 let doc = { topics: [], notes: [] };
+let faces = {};        // account -> its picture
 let topic = null;      // the open topic
 let editing = null;    // the note whose text is in the field
 let naming = null;     // the topic being named: its id, or 'new'
@@ -251,9 +252,9 @@ function drawNotes(bottom) {
     if (n.text) card.append(make('p', '', n.text));
     if (n.from) {
       const who = make('div', 'who');
-      const dot = make('i');
-      dot.style.background = n.from.color;
-      who.append(dot, make('b', '', n.from.name));
+      const face = make('i', '', faces[n.from.acc] ? '' : [...n.from.name][0].toUpperCase());
+      face.style.background = faces[n.from.acc] ? `center / cover url("${faces[n.from.acc]}")` : n.from.color;
+      who.append(face, make('b', '', n.from.name));
       if (n.from.chat) who.append(make('span', '', n.from.chat));
       who.title = `${t('Сохранено с аккаунта')} «${n.from.name}»` + (n.from.chat ? `, ${t('чат')} «${n.from.chat}»` : '');
       card.prepend(who);
@@ -351,7 +352,9 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('textarea, input, p')) e.preventDefault(); });
 window.addEventListener('focus', () => { if (!naming) field.focus(); });
 
+async function loadFaces() { try { faces = await invoke('draft_faces') || {}; } catch (e) { /* the letters stay */ } }
 async function load() {
+  await loadFaces();
   doc = await invoke('draft_get');
   editing = null;
   $('editing').hidden = true;
@@ -370,7 +373,8 @@ window.addEventListener('storage', (e) => {
   location.reload();
 });
 // «В черновик» in a chat: only the new note comes, so nothing being written here is lost
-listen('draft-add', ({ payload: { topic: tp, note } }) => {
+listen('draft-add', async ({ payload: { topic: tp, note } }) => {
+  if (note.from && !faces[note.from.acc]) await loadFaces();
   if (doc.notes.some((n) => n.id === note.id)) return;
   if (!doc.topics.some((x) => x.id === tp.id)) doc.topics.push(tp);
   doc.notes.push(note);

@@ -11,6 +11,7 @@
     "core:window:allow-start-resize-dragging",
     "allow-draft-get",
     "allow-draft-save",
+    "allow-draft-faces",
     "allow-draft-hide",
     "allow-draft-pick",
     "allow-draft-copy-file",

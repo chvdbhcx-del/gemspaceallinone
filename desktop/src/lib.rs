@@ -4162,6 +4162,7 @@ pub fn run() {
             lock::lock_auto,
             draft::draft_get,
             draft::draft_save,
+            draft::draft_faces,
             draft::draft_toggle,
             draft::draft_open,
             draft::draft_hide,

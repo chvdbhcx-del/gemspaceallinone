@@ -663,6 +663,16 @@ pub async fn draft_get(app: AppHandle) -> Doc {
     doc
 }
 
+/// The pictures of the accounts the notes came from (data URLs), by account; never kept with the notes.
+#[tauri::command]
+pub async fn draft_faces(app: AppHandle) -> HashMap<String, String> {
+    let st = app.state::<AppState>();
+    let from: std::collections::HashSet<String> =
+        st.draft.saved.lock().unwrap().doc.notes.iter().filter_map(|n| Some(n.from.as_ref()?.acc.clone())).collect();
+    let store = st.store.lock().unwrap();
+    store.accounts.iter().filter(|a| from.contains(&a.id)).filter_map(|a| Some((a.id.clone(), a.avatar.clone()?))).collect()
+}
+
 #[tauri::command]
 pub async fn draft_save(app: AppHandle, doc: Doc) -> Result<(), String> {
     let files = files_dir(&app)?;

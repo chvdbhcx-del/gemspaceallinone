@@ -75,6 +75,7 @@ fn main() {
         "lock_auto",
         "draft_get",
         "draft_save",
+        "draft_faces",
         "draft_toggle",
         "draft_open",
         "draft_hide",

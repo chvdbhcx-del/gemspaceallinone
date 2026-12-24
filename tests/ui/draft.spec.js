@@ -26,6 +26,7 @@ const TAURI = () => {
     window.__calls.push([cmd, args]);
     if (window.__fail[cmd]) return Promise.reject(window.__fail[cmd]);
     if (cmd === 'draft_get') return Promise.resolve(JSON.parse(JSON.stringify(window.__doc)));
+    if (cmd === 'draft_faces') return Promise.resolve({ a2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=' });
     if (cmd === 'draft_menu') return Promise.resolve({ open: false, here: false, esc: false });
     if (cmd === 'draft_save') window.__doc = args.doc;
     if (cmd === 'draft_pick') return Promise.resolve([{ id: 'f2', name: 'Договор.docx', mime: '', size: 20480, path: 'y' }]);
@@ -266,6 +267,9 @@ const TAURI = () => {
     await s.locator('.tab', { hasText: 'Из чатов' }).click();
     await add('c2');
     assert.equal(await s.locator('.note').count(), 2);
+    assert.equal(await s.locator('.who i').first().textContent(), 'А', 'no picture: the first letter');
+    await s.evaluate((from) => window.__on['draft-add']({ payload: { topic: { id: 'chats' }, note: { id: 'c3', topic: 'chats', text: 'x', at: Date.now(), from: { ...from, acc: 'a2' } } } }), from);
+    assert.match(await s.locator('.who i').last().evaluate((i) => getComputedStyle(i).backgroundImage + i.textContent), /^url\("data:image\/png;base64,[^)]+"\)$/, 'the picture of the account');
     assert.equal(await s.locator('.who b').first().textContent(), 'Анна <b>');
     assert.equal(await s.locator('.who').first().getAttribute('title'), `Сохранено с аккаунта «${from.name}», чат «${from.chat}»`);
     assert(await s.evaluate(() => { const w = document.querySelector('.who'); return w.scrollWidth <= w.clientWidth; }), 'a long name is cut');
