@@ -70,8 +70,8 @@ fun netUp(context: Context): Boolean {
     }
 }
 
-/** At most this many accounts, as in Hivo WA and Hivo Max and on Windows (store.rs MAX_ACCOUNTS). */
-const val MAX_ACCOUNTS = 30
+/** At most this many accounts, as on Windows (store.rs MAX_ACCOUNTS). */
+const val MAX_ACCOUNTS = 50
 
 /**
  * The watchdog of blank and stuck pages (as on Windows, lib.rs stuck_reason): why a page is loaded again, or

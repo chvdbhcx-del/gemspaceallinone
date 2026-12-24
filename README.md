@@ -5,7 +5,7 @@
 <h1 align="center">Hivo Space</h1>
 
 <p align="center"><b>Все ваши аккаунты Gem Space в одном окне.</b><br>
-5, 10, 30 аккаунтов: все чаты одним списком, «Входящие», автоответы и автоповтор, свой прокси на каждый аккаунт, статусы, шаблоны и рассылки.</p>
+5, 10, 50 аккаунтов: все чаты одним списком, «Входящие», автоответы и автоповтор, свой прокси на каждый аккаунт, статусы, шаблоны и рассылки.</p>
 
 <p align="center">
 <a href="https://github.com/chvdbhcx-del/gemspaceallinone/releases/latest"><img src="https://img.shields.io/github/v/release/chvdbhcx-del/gemspaceallinone?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=e5484d&labelColor=3a3f47" alt="Версия"></a>

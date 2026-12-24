@@ -5,7 +5,7 @@
 <h1 align="center">Hivo Space</h1>
 
 <p align="center"><b>All your Gem Space accounts in one window.</b><br>
-5, 10, 30 accounts: all chats in one list, an Inbox, auto-replies and auto-repeat, a separate proxy for each account, statuses, templates and broadcasts.</p>
+5, 10, 50 accounts: all chats in one list, an Inbox, auto-replies and auto-repeat, a separate proxy for each account, statuses, templates and broadcasts.</p>
 
 <p align="center">
 <a href="https://github.com/chvdbhcx-del/gemspaceallinone/releases/latest"><img src="https://img.shields.io/github/v/release/chvdbhcx-del/gemspaceallinone?label=version&color=e5484d&labelColor=3a3f47" alt="Version"></a>
