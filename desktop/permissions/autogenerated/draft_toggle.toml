@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-toggle"
+description = "Enables the draft_toggle command without any pre-configured scope."
+commands.allow = ["draft_toggle"]
+
+[[permission]]
+identifier = "deny-draft-toggle"
+description = "Denies the draft_toggle command without any pre-configured scope."
+commands.deny = ["draft_toggle"]

@@ -62,6 +62,7 @@
     "allow-lock-now",
     "allow-lock-set",
     "allow-lock-off",
-    "allow-lock-auto"
+    "allow-lock-auto",
+    "allow-draft-open"
   ]
 }

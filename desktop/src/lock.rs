@@ -213,7 +213,10 @@ pub fn enter(app: &AppHandle) {
     }
     crate::layout(app);
     let app = app.clone();
-    std::thread::spawn(move || cover(&app));
+    std::thread::spawn(move || {
+        cover(&app);
+        crate::draft::sync(&app);
+    });
 }
 
 fn leave(app: &AppHandle) {
@@ -231,6 +234,7 @@ fn leave(app: &AppHandle) {
     }
     crate::seen(app);
     crate::publish(app);
+    crate::draft::sync(app);
 }
 
 /// The window is the one the user works in.

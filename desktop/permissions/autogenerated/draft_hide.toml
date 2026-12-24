@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-hide"
+description = "Enables the draft_hide command without any pre-configured scope."
+commands.allow = ["draft_hide"]
+
+[[permission]]
+identifier = "deny-draft-hide"
+description = "Denies the draft_hide command without any pre-configured scope."
+commands.deny = ["draft_hide"]

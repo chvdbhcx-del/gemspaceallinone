@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-bubble-off"
+description = "Enables the draft_bubble_off command without any pre-configured scope."
+commands.allow = ["draft_bubble_off"]
+
+[[permission]]
+identifier = "deny-draft-bubble-off"
+description = "Denies the draft_bubble_off command without any pre-configured scope."
+commands.deny = ["draft_bubble_off"]

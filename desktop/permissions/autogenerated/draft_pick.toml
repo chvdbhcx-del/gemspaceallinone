@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-pick"
+description = "Enables the draft_pick command without any pre-configured scope."
+commands.allow = ["draft_pick"]
+
+[[permission]]
+identifier = "deny-draft-pick"
+description = "Denies the draft_pick command without any pre-configured scope."
+commands.deny = ["draft_pick"]
