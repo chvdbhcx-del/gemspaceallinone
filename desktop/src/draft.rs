@@ -510,6 +510,7 @@ pub async fn draft_insert(app: AppHandle, text: String) -> Result<(), String> {
         return Err("Hivo Space заблокирован".into());
     }
     crate::show_main(&app);
+    crate::uncover_chat(&app).await?;
     crate::template_insert(app, None, None, text).await
 }
 

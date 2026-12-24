@@ -2790,6 +2790,30 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
     }
 }
 
+/// The open chat may be behind the settings, a module or the search: the rail closes them, so that a text put into
+/// the chat is seen at once. A sheet with a form stays open (app.js `uncover`), and then nothing is put in.
+async fn uncover_chat(app: &AppHandle) -> Result<(), String> {
+    if app.state::<AppState>().store.lock().unwrap().active.is_none() {
+        return Err("Сначала откройте аккаунт".into());
+    }
+    let covered = || {
+        let st = app.state::<AppState>();
+        let live = st.live.lock().unwrap();
+        live.overlay || live.search
+    };
+    if covered() {
+        let _ = app.emit_to(RAIL, "uncover", ());
+        let started = std::time::Instant::now();
+        while covered() {
+            if started.elapsed() > std::time::Duration::from_secs(2) {
+                return Err("Закройте открытое окно Hivo Space и нажмите ещё раз".into());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    Ok(())
+}
+
 /// «Прочитано» / «Прочитать все» of "Все чаты": the account's page marks these chats read through Gem Space itself
 /// (shared/forward.js, `__hoviRead`). A sleeping account is left alone: its list is not fresh anyway.
 #[tauri::command]
