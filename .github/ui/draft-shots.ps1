@@ -112,7 +112,8 @@ Check ($null -eq (Panel)) 'Esc closes the window'
 
 Drag ($b[0] + 34) ($b[1] + 34) -300 -250
 $c = Bubble
-Check ($c -and [Math]::Abs($c[0] - $b[0] + 300) -lt 12) "the button is dragged ($($c -join ','))"
+# (the first step of the mouse, 25 pixels here, only tells a drag from a click)
+Check ($c -and [Math]::Abs($c[0] - $b[0] + 300) -le 30 -and [Math]::Abs($c[1] - $b[1] + 250) -le 30) "the button is dragged ($($c -join ','))"
 Check ($null -eq (Panel)) 'a drag does not open the notes'
 Click ($c[0] + 34) ($c[1] + 34); Start-Sleep 1
 $r = Panel
