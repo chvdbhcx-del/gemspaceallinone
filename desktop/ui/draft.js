@@ -319,6 +319,12 @@ $('attach').onclick = async () => {
 $('head').addEventListener('mousedown', (e) => {
   if (e.button === 0 && !e.target.closest('button, input')) { e.preventDefault(); getCurrentWindow().startDragging(); }
 });
+// the notes end above the capsules at the bottom, which grow with the text
+new ResizeObserver(() => {
+  const list = $('notes'), last = list.scrollHeight - list.scrollTop - list.clientHeight < 4;
+  document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px');
+  if (last) list.scrollTop = list.scrollHeight;
+}).observe($('foot'));
 // the edges and corners resize the window, which has no frame of its own
 for (const side of ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']) {
   const edge = make('div', 'edge ' + side.replace(/(?!^)([A-Z])/, ' $1'));

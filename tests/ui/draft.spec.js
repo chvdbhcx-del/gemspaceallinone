@@ -159,6 +159,22 @@ const TAURI = () => {
   });
   await seen(p, allowed('draft.json'));
 
+  await step('the capsules float over the notes; the last note ends above a field that grew', async () => {
+    const f = await page('draft.html', 396, 420);
+    await f.waitForSelector('.note');
+    if (shots) {
+      await f.evaluate(() => { document.getElementById('notes').scrollTop = 60; });
+      await f.screenshot({ path: path.join(shots, 'float.png'), omitBackground: true });
+      await f.evaluate(() => { const n = document.getElementById('notes'); n.scrollTop = n.scrollHeight; });
+    }
+    for (const id of ['head', 'foot', 'form']) assert.equal(await f.evaluate((x) => getComputedStyle(document.getElementById(x)).backgroundColor, id), 'rgba(0, 0, 0, 0)');
+    const gap = () => f.evaluate(() => document.querySelector('#text').getBoundingClientRect().top - [...document.querySelectorAll('.note')].pop().getBoundingClientRect().bottom);
+    assert(await gap() >= 8, 'above one line');
+    await f.locator('#text').fill('1\n2\n3\n4\n5');
+    await f.waitForFunction(() => document.getElementById('foot').offsetHeight > 100);
+    await f.waitForTimeout(100);
+    assert(await gap() >= 8, 'above five lines');
+  });
   await step('English on a system in another language: nothing Russian is left but the notes', async () => {
     const e = await page('draft.html', 396, 576, 'dark', 'en-US');
     await e.waitForSelector('.note');
