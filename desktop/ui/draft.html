@@ -8,20 +8,20 @@
 </head>
 <body class="dr">
   <header id="head">
-    <svg class="grip" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h3v3H7zm7 0h3v3h-3zM7 10.500h3v3H7zm7 0h3v3h-3zM7 17h3v3H7zm7 0h3v3h-3z"/></svg>
+    <svg class="grip" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>
     <span class="hv-mark" aria-hidden="true"></span>
     <h1>Черновик</h1><small>для всех аккаунтов</small>
     <kbd aria-hidden="true">Esc</kbd>
-    <button type="button" class="ib" id="close" aria-label="Закрыть" title="Закрыть (Esc)"><svg viewBox="0 0 24 24"><path d="M19 6.410 17.590 5 12 10.590 6.410 5 5 6.410 10.590 12 5 17.590 6.410 19 12 13.410 17.590 19 19 17.590 13.410 12z"/></svg></button>
+    <button type="button" class="ib" id="close" aria-label="Закрыть" title="Закрыть (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </header>
   <nav id="tabs" aria-label="Темы"></nav>
   <main id="notes" tabindex="-1"></main>
   <div id="toast" role="status" hidden><span></span><button type="button" hidden></button></div>
-  <div id="editing" hidden><span>Изменение заметки</span><button type="button" class="ib" id="editOff" aria-label="Не изменять" title="Не изменять (Esc)"><svg viewBox="0 0 24 24"><path d="M19 6.410 17.590 5 12 10.590 6.410 5 5 6.410 10.590 12 5 17.590 6.410 19 12 13.410 17.590 19 19 17.590 13.410 12z"/></svg></button></div>
+  <div id="editing" hidden><span>Изменение заметки</span><button type="button" class="ib" id="editOff" aria-label="Не изменять" title="Не изменять (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
   <form id="form">
-    <button type="button" class="ib" id="attach" aria-label="Прикрепить файл" title="Прикрепить файл"><svg viewBox="0 0 24 24"><path d="M16.500 6v11.500a4 4 0 0 1-8 0V5a2.500 2.500 0 0 1 5 0v10.500a1 1 0 0 1-2 0V6H10v9.500a2.500 2.500 0 0 0 5 0V5a4 4 0 0 0-8 0v12.500a5.500 5.500 0 0 0 11 0V6z"/></svg></button>
+    <button type="button" class="ib" id="attach" aria-label="Прикрепить файл" title="Прикрепить файл"><svg viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></button>
     <textarea id="text" rows="1" maxlength="4000" placeholder="Написать заметку…" aria-label="Текст заметки"></textarea>
-    <button type="submit" id="send" aria-label="Сохранить заметку" title="Сохранить (Enter)"><svg viewBox="0 0 24 24"><path d="M2 21 23 12 2 3v7l15 2-15 2z"/></svg></button>
+    <button type="submit" id="send" aria-label="Сохранить заметку" title="Сохранить (Enter)"><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
   </form>
   <script src="draft.js"></script>
 </body>

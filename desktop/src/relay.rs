@@ -588,8 +588,9 @@ mod tests {
     #[test]
     fn unreachable_proxy() {
         rt().block_on(async {
-            let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-            let u = Url::parse(&format!("socks5://u:p@127.0.0.1:{free}")).unwrap();
+            // port 1, where nothing listens: a port just given back by the system may be taken by the fake proxy
+            // of another test running at the same time
+            let u = Url::parse("socks5://u:p@127.0.0.1:1").unwrap();
             assert_eq!(open(&u, "site.test", 443).await.unwrap_err(), Fail::Unreachable);
         });
     }

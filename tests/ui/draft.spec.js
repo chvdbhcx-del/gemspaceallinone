@@ -33,7 +33,7 @@ const TAURI = () => {
   window.__TAURI__ = {
     core: { invoke },
     event: { listen: () => Promise.resolve(() => {}) },
-    window: { getCurrentWindow: () => ({ startDragging: () => { window.__calls.push(['drag']); return Promise.resolve(); } }) },
+    window: { getCurrentWindow: () => ({ startResizeDragging: (side) => { window.__calls.push(['resize', side]); return Promise.resolve(); }, startDragging: () => { window.__calls.push(['drag']); return Promise.resolve(); } }) },
     menu: { Menu: { new: (o) => { window.__menu = o.items; return Promise.resolve({ popup: () => Promise.resolve() }); } } },
   };
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__copied.push(t); return Promise.resolve(); } } });
@@ -54,7 +54,7 @@ const TAURI = () => {
   };
   const seen = async (p, may) => {
     for (const cmd of await p.evaluate(() => window.__calls.map((c) => c[0]))) {
-      if (cmd !== 'drag') assert(may.includes('allow-' + cmd.replace(/_/g, '-')), `${cmd} is not allowed`);
+      if (!['drag', 'resize'].includes(cmd)) assert(may.includes('allow-' + cmd.replace(/_/g, '-')), `${cmd} is not allowed`);
     }
   };
   const step = async (name, fn) => { await fn(); console.log('ok  ' + name); };
@@ -120,14 +120,20 @@ const TAURI = () => {
     await p.getByText('Здесь пока пусто').waitFor();
     await p.locator('#attach').click();
     await p.getByText('Договор.docx').waitFor();
-    await p.getByLabel('Переименовать тему').click();
+    assert.equal(await p.locator('#tabs svg').count(), 1, 'only the plus: a topic is changed from its right-click menu');
+    const menu = async (name, item) => { await p.locator('.tab', { hasText: name }).click({ button: 'right' }); await p.getByRole('menuitem', { name: item }).click(); };
+    await p.locator('.tab.on').click({ button: 'right' });
+    if (shots) await p.screenshot({ path: path.join(shots, 'menu.png') });
     await p.keyboard.press('Escape');
-    assert.equal((await p.calls('draft_hide')).length, 1, 'Esc in the name closes only the name');
-    await p.getByLabel('Переименовать тему').click();
+    assert.equal(await p.locator('#menu').count(), 0);
+    await menu('Доставка', 'Переименовать');
+    await p.keyboard.press('Escape');
+    assert.equal((await p.calls('draft_hide')).length, 1, 'Esc closes only the menu and the name');
+    await menu('Доставка', 'Переименовать');
     await p.keyboard.type('Курьеры');
     await p.keyboard.press('Enter');
     assert.equal((await p.doc()).topics.at(-1).name, 'Курьеры');
-    await p.getByLabel('Удалить тему').click();
+    await menu('Курьеры', 'Удалить');
     assert.equal((await p.doc()).topics.length, 2);
     assert.equal(await p.locator('#text').inputValue(), 'недописано');
     await p.getByRole('button', { name: 'Вернуть' }).click();
@@ -137,6 +143,12 @@ const TAURI = () => {
   await step('the header drags the window', async () => {
     await p.mouse.move(120, 24); await p.mouse.down(); await p.mouse.up();
     assert.equal((await p.calls('drag')).length, 1);
+  });
+  await step('every edge and corner resizes it', async () => {
+    for (const [x, y] of [[190, 1], [190, 559], [1, 280], [379, 280], [2, 2], [378, 2], [2, 558], [378, 558]]) { await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.up(); }
+    assert.deepEqual(await p.calls('resize'), ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']);
+    assert.equal((await p.calls('drag')).length, 1, 'an edge never moves the window');
+    assert(allowed('draft.json').includes('core:window:allow-start-resize-dragging'));
   });
   await seen(p, allowed('draft.json'));
 

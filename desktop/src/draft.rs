@@ -19,6 +19,7 @@ pub const BUBBLE: &str = "draft-bubble";
 pub const PANEL: &str = "draft";
 const BUBBLE_SIZE: f64 = 68.0;
 const PANEL_SIZE: (f64, f64) = (380.0, 560.0);
+const PANEL_MIN: f64 = 320.0;
 const GAP: f64 = 8.0;
 const MAX_TOPICS: usize = 50;
 const MAX_NOTES: usize = 2000;
@@ -128,6 +129,15 @@ struct Saved {
     bubble: Option<Place>,
     /// None: next to the button, until the user drags the window
     panel: Option<Place>,
+    /// the size the user gave the window, in logical pixels
+    size: Option<(f64, f64)>,
+}
+
+impl Saved {
+    fn panel_size(&self) -> (f64, f64) {
+        let side = |v: f64, usual: f64| if v.is_finite() { v.clamp(PANEL_MIN, 4000.0) } else { usual };
+        self.size.map_or(PANEL_SIZE, |(w, h)| (side(w, PANEL_SIZE.0), side(h, PANEL_SIZE.1)))
+    }
 }
 
 #[derive(Default)]
@@ -135,7 +145,7 @@ pub struct Engine {
     saved: Mutex<Saved>,
     /// draft.json is there and could not be read: it is left alone
     broken: AtomicBool,
-    /// a window was dragged since the last write
+    /// a window was dragged or resized since the last write
     moved: AtomicBool,
     /// where the app itself has just put the panel: not a place the user chose
     put: Mutex<Option<Place>>,
@@ -307,10 +317,11 @@ fn panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(w) = app.get_webview_window(PANEL) {
         return Ok(w);
     }
+    let size = engine.saved.lock().unwrap().panel_size();
     let w = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("draft.html".into()))
         .title("Черновик Hivo Space")
-        .inner_size(PANEL_SIZE.0, PANEL_SIZE.1)
-        .min_inner_size(320.0, 320.0)
+        .inner_size(size.0, size.1)
+        .min_inner_size(PANEL_MIN, PANEL_MIN)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
@@ -329,6 +340,13 @@ fn panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 engine.saved.lock().unwrap().panel = Some(p);
                 engine.moved.store(true, Ordering::SeqCst);
             }
+        }
+        WindowEvent::Resized(px) => {
+            let Some(w) = handle.get_webview_window(PANEL).filter(|w| w.is_visible().unwrap_or(false)) else { return };
+            let to = px.to_logical::<f64>(w.scale_factor().unwrap_or(1.0));
+            let engine = &handle.state::<AppState>().draft;
+            engine.saved.lock().unwrap().size = Some((to.width, to.height));
+            engine.moved.store(true, Ordering::SeqCst);
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -353,23 +371,23 @@ fn open(app: &AppHandle) -> Result<(), String> {
     let engine = &app.state::<AppState>().draft;
     let screens = screens(app);
     let all: Vec<Area> = screens.iter().map(|s| s.0).collect();
-    let (chosen, button) = {
+    let (chosen, button, size) = {
         let saved = engine.saved.lock().unwrap();
-        (saved.panel, saved.bubble)
+        (saved.panel, saved.bubble, saved.panel_size())
     };
-    let chosen = chosen.filter(|p| on_screen(*p, size_of(&w, 1.0, PANEL_SIZE), &all));
+    let chosen = chosen.filter(|p| on_screen(*p, size_of(&w, 1.0, size), &all));
     if chosen.is_none() {
         // the screen the button is on
         let at = button.and_then(|b| screens.iter().find(|s| on_screen(b, (BUBBLE_SIZE as i32, BUBBLE_SIZE as i32), &[s.0])).map(|s| (b, *s)));
         if let Some((b, (screen, k))) = at {
             let px = |v: f64| (v * k).round() as i32;
-            let p = beside((b.x, b.y, px(BUBBLE_SIZE), px(BUBBLE_SIZE)), (px(PANEL_SIZE.0), px(PANEL_SIZE.1)), px(GAP), screen);
+            let p = beside((b.x, b.y, px(BUBBLE_SIZE), px(BUBBLE_SIZE)), (px(size.0), px(size.1)), px(GAP), screen);
             *engine.put.lock().unwrap() = Some(p);
             put(&w, p);
         } else {
             // no button on the screen: the middle of the first one
             if let Some((s, k)) = screens.first() {
-                let p = Place { x: s.0 + (s.2 - (PANEL_SIZE.0 * k) as i32) / 2, y: s.1 + (s.3 - (PANEL_SIZE.1 * k) as i32) / 2 };
+                let p = Place { x: s.0 + (s.2 - (size.0 * k) as i32) / 2, y: s.1 + (s.3 - (size.1 * k) as i32) / 2 };
                 *engine.put.lock().unwrap() = Some(p);
                 put(&w, p);
             }
@@ -604,6 +622,17 @@ mod tests {
         assert_eq!(beside((10, 20, 68, 68), (380, 560), 8, screen), Place { x: 0, y: 96 });
         // no room either way: inside the screen
         assert_eq!(beside((1800, 500, 68, 68), (380, 560), 8, screen).y, 480);
+    }
+
+    #[test]
+    fn size_is_kept_in_bounds() {
+        assert_eq!(Saved::default().panel_size(), PANEL_SIZE);
+        let of = |w, h| Saved { size: Some((w, h)), ..Saved::default() }.panel_size();
+        assert_eq!(of(700.0, 650.0), (700.0, 650.0));
+        assert_eq!(of(5.0, 99999.0), (PANEL_MIN, 4000.0));
+        // a file from before sizes
+        let old: Saved = serde_json::from_str(r#"{"bubble":{"x":1,"y":2},"panel":null}"#).unwrap();
+        assert_eq!(old.panel_size(), PANEL_SIZE);
     }
 
     #[test]

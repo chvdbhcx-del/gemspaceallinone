@@ -8,6 +8,7 @@
   "permissions": [
     "core:event:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
     "allow-draft-get",
     "allow-draft-save",
     "allow-draft-hide",
