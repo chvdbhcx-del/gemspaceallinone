@@ -84,11 +84,14 @@ Shot '5-notes' (Around $p)
 Check ([Math]::Abs($p[0] + $p[2] - $b[0] - $b[2]) -lt 3 -and [Math]::Abs($p[1] + $p[3] - $b[1]) -lt 3) "the notes open next to the button ($($p -join ',') and $($b -join ','))"
 Check ($p[2] -eq 396 -and $p[3] -eq 576) "the window of notes is 396x576 (it is $($p[2])x$($p[3]))"
 
-Click ($p[0] + 46) ($p[1] + 482)
+# the buttons of a note come when the mouse is on it
+Move-To ($p[0] + 150) ($p[1] + 460); Start-Sleep -Milliseconds 500
+Click ($p[0] + 274) ($p[1] + 448)
 $text = [Windows.Forms.Clipboard]::GetText()
 Check ($text -like 'Добрый день!*') "a note is copied (the clipboard: $($text.Length) characters)"
 Shot '6-copied' (Around $p)
-Click ($p[0] + 46) ($p[1] + 353)
+Move-To ($p[0] + 150) ($p[1] + 385); Start-Sleep -Milliseconds 500
+Click ($p[0] + 328) ($p[1] + 381)
 $files = [Windows.Forms.Clipboard]::GetFileDropList()
 Check ($files.Count -eq 1 -and (Test-Path -LiteralPath $files[0]) -and $files[0].EndsWith('Прайс декабрь.pdf')) "a file is copied as a file ($($files.Count))"
 

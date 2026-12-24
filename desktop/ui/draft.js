@@ -250,6 +250,7 @@ function drawNotes(bottom) {
       card.append(f);
     }
     if (n.text) card.append(make('p', '', n.text));
+    const time = make('time', '', when(n.at));
     if (n.from) {
       const who = make('div', 'who');
       const face = make('i', '', faces[n.from.acc] ? '' : [...n.from.name][0].toUpperCase());
@@ -257,13 +258,14 @@ function drawNotes(bottom) {
       who.append(face, make('b', '', n.from.name));
       if (n.from.chat) who.append(make('span', '', n.from.chat));
       who.title = `${t('Сохранено с аккаунта')} «${n.from.name}»` + (n.from.chat ? `, ${t('чат')} «${n.from.chat}»` : '');
+      who.append(time);
       card.prepend(who);
-    }
+    } else card.prepend(time);
     const foot = make('footer');
     foot.append(small('copy', n.file ? 'Копировать файл' : 'Копировать', (b) => copy(n, b)));
     if (n.text) foot.append(small('insert', 'Вставить в открытый чат', (b) => insert(n, b)));
     if (!n.file) foot.append(small('edit', 'Изменить', () => edit(n)));
-    foot.append(small('del', 'Удалить', () => remove(n)), make('time', '', when(n.at)));
+    foot.append(small('del', 'Удалить', () => remove(n)));
     card.append(foot);
     notes.append(card);
   }
