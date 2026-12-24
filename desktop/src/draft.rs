@@ -26,7 +26,7 @@ const BUBBLE_SIZE: f64 = 68.0;
 const PANEL_SIZE: (f64, f64) = (396.0, 576.0);
 const PANEL_MIN: f64 = 336.0;
 /// the menu's card, with the same 8 pixels around it
-const MENU_SIZE: (f64, f64) = (352.0, 269.0);
+const MENU_SIZE: (f64, f64) = (362.0, 269.0);
 const GAP: f64 = 0.0;
 const MAX_TOPICS: usize = 50;
 const MAX_NOTES: usize = 2000;

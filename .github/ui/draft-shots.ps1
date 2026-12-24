@@ -48,7 +48,7 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
 }
 function Bubble { , ([W]::Of($app.Id) | Where-Object { $_[2] -lt 150 -and $_[3] -lt 150 } | Select-Object -First 1) }
 function Panel { , ([W]::Of($app.Id) | Where-Object { $_[2] -ge 330 -and $_[2] -lt 700 -and $_[3] -ge 330 -and $_[3] -lt 760 } | Select-Object -First 1) }
-function Menu { , ([W]::Of($app.Id) | Where-Object { $_[2] -eq 352 -and $_[3] -lt 330 } | Select-Object -First 1) }
+function Menu { , ([W]::Of($app.Id) | Where-Object { $_[2] -eq 362 -and $_[3] -lt 330 } | Select-Object -First 1) }
 function Around($r, $m = 14) { , @(($r[0] - $m), ($r[1] - $m), ($r[2] + 2 * $m), ($r[3] + 2 * $m)) }
 
 $data = "$env:APPDATA/app.gemspace.allinone"
