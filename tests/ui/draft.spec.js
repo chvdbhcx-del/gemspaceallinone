@@ -58,6 +58,8 @@ const TAURI = () => {
       if (!['drag', 'resize'].includes(cmd)) assert(may.includes('allow-' + cmd.replace(/_/g, '-')), `${cmd} is not allowed`);
     }
   };
+  // the buttons of a note are there only under the mouse
+  const press = async (note, label) => { await note.hover(); await note.getByLabel(label).click(); };
   const step = async (name, fn) => { await fn(); console.log('ok  ' + name); };
   const shots = process.argv[2];
 
@@ -69,19 +71,19 @@ const TAURI = () => {
     await light.waitForSelector('.note');
     await light.screenshot({ path: path.join(shots, 'light.png'), omitBackground: true });
   }
-  await step('every note has its own copy button, in sight without hovering', async () => {
+  await step('every note has its own copy button', async () => {
     assert.equal(await p.locator('.note').count(), 3);
-    for (const b of await p.locator('.note [aria-label^="Копировать"]').all()) assert(await b.isVisible());
-    await p.locator('.note').nth(2).getByLabel('Копировать').click();
+    assert.equal(await p.locator('.note [aria-label^="Копировать"]').count(), 3);
+    await press(p.locator('.note').nth(2), 'Копировать');
     assert.deepEqual(await p.evaluate(() => window.__copied), ['Добрый день! Ваш заказ собран, доставка завтра с 10 до 14.\nПодскажите, кто будет принимать?']);
-    await p.locator('.note').nth(1).getByLabel('Копировать файл').click();
+    await press(p.locator('.note').nth(1), 'Копировать файл');
     assert.deepEqual(await p.calls('draft_copy_file'), [{ note: 'n2' }]);
   });
   await step('a note goes into the open chat; a refusal is shown', async () => {
-    await p.locator('.note').first().getByLabel('Вставить в открытый чат').click();
+    await press(p.locator('.note').first(), 'Вставить в открытый чат');
     assert.match((await p.calls('draft_insert'))[0].text, /^Напоминание/);
     await p.evaluate(() => { window.__fail.draft_insert = 'Сначала откройте аккаунт'; });
-    await p.locator('.note').first().getByLabel('Вставить в открытый чат').click();
+    await press(p.locator('.note').first(), 'Вставить в открытый чат');
     await p.getByText('Сначала откройте аккаунт').waitFor();
   });
   await step('Enter saves, Shift+Enter is a new line, markup stays text', async () => {
@@ -95,19 +97,19 @@ const TAURI = () => {
   });
   await step('editing keeps the unsaved text; Esc leaves the editing first, then closes', async () => {
     await p.locator('#text').fill('недописано');
-    await p.locator('.note').last().getByLabel('Изменить').click();
+    await press(p.locator('.note').last(), 'Изменить');
     await p.locator('#text').fill('новый текст');
     await p.keyboard.press('Enter');
     assert.equal((await p.doc()).notes.at(-1).text, 'новый текст');
     assert.equal(await p.locator('#text').inputValue(), 'недописано');
-    await p.locator('.note').last().getByLabel('Изменить').click();
+    await press(p.locator('.note').last(), 'Изменить');
     await p.keyboard.press('Escape');
     assert.equal((await p.calls('draft_hide')).length, 0);
     await p.keyboard.press('Escape');
     assert.equal((await p.calls('draft_hide')).length, 1);
   });
   await step('a deleted note comes back', async () => {
-    await p.locator('.note').first().getByLabel('Удалить').click();
+    await press(p.locator('.note').first(), 'Удалить');
     assert.equal((await p.doc()).notes.length, 3);
     await p.getByRole('button', { name: 'Вернуть' }).click();
     assert.equal((await p.doc()).notes[0].id, 'n1');
@@ -190,7 +192,7 @@ const TAURI = () => {
     await e.keyboard.press('Enter');
     assert.equal((await e.calls('draft_save')).length, 0, 'a name left as it was is not a change');
     await e.evaluate(() => { window.__fail.draft_insert = 'E_X: Сначала откройте аккаунт'; });
-    await e.getByLabel('Insert into the open chat').first().click();
+    await press(e.locator('.note').first(), 'Insert into the open chat');
     await e.getByText('Open an account first').waitFor();
     await e.evaluate(() => { window.__fail.draft_pick = 'Файл «a.zip» больше 30 МБ'; });
     await e.getByLabel('Attach a file').click();
@@ -272,7 +274,19 @@ const TAURI = () => {
     assert.equal(await s.locator('.who').first().getAttribute('title'), `Сохранено с аккаунта «${from.name}», чат «${from.chat}»`);
     assert(await s.evaluate(() => { const w = document.querySelector('.who'); return w.scrollWidth <= w.clientWidth; }), 'a long name is cut');
     if (shots) await s.screenshot({ path: path.join(shots, 'from-chat.png'), omitBackground: true });
-    await s.locator('.note').first().getByLabel('Изменить').click();
+    const bar = s.locator('.note footer').first(), shown = () => bar.evaluate((f) => getComputedStyle(f).pointerEvents + ' ' + getComputedStyle(f).opacity);
+    await s.mouse.move(1, 1);
+    await s.waitForFunction(() => getComputedStyle(document.querySelector('.note footer')).opacity === '0');
+    assert.equal(await shown(), 'none 0', 'no buttons until the mouse is on the note');
+    assert(await s.evaluate(() => document.querySelector('.note').offsetHeight) < 70, 'a short note is low');
+    await s.locator('.note').first().hover();
+    await s.waitForFunction(() => getComputedStyle(document.querySelector('.note footer')).opacity === '1');
+    if (shots) await s.screenshot({ path: path.join(shots, 'hover.png'), omitBackground: true });
+    await s.mouse.move(1, 1);
+    await s.locator('.note').first().getByLabel('Копировать').focus();
+    await s.keyboard.press('Tab');
+    await s.waitForFunction(() => getComputedStyle(document.querySelector('.note footer')).opacity === '1');
+    await press(s.locator('.note').first(), 'Изменить');
     await s.locator('#text').fill('исправлено');
     await s.keyboard.press('Enter');
     assert.deepEqual((await s.doc()).notes.find((n) => n.id === 'c1').from, from);
