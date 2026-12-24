@@ -9,13 +9,10 @@
 <body>
 <div class="dr">
   <header id="head">
-    <svg class="grip" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>
-    <span class="hv-mark" aria-hidden="true"></span>
-    <h1>Черновик</h1><small>для всех аккаунтов</small>
-    <kbd aria-hidden="true">Esc</kbd>
+    <span class="grip" title="Перетащить окно"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></span>
+    <nav id="tabs" aria-label="Темы"></nav>
     <button type="button" class="ib" id="close" aria-label="Закрыть" title="Закрыть (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </header>
-  <nav id="tabs" aria-label="Темы"></nav>
   <main id="notes" tabindex="-1"></main>
   <div id="toast" role="status" hidden><span></span><button type="button" hidden></button></div>
   <div id="editing" hidden><span>Изменение заметки</span><button type="button" class="ib" id="editOff" aria-label="Не изменять" title="Не изменять (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>

@@ -2,7 +2,7 @@
 // decides until the user picks one in the button's right-click menu; both windows keep the choice together.
 const DRAFT_EN = {
   'Черновик': 'Drafts',
-  'для всех аккаунтов': 'for all accounts',
+  'Перетащить окно': 'Move the window',
   'Закрыть': 'Close',
   'Закрыть (Esc)': 'Close (Esc)',
   'Темы': 'Topics',

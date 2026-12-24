@@ -141,13 +141,20 @@ const TAURI = () => {
     assert.equal((await p.doc()).notes.at(-1).file.name, 'Договор.docx');
   });
   await step('the header drags the window', async () => {
-    await p.mouse.move(128, 32); await p.mouse.down(); await p.mouse.up();
+    await p.locator('.grip').hover(); await p.mouse.down(); await p.mouse.up();
     assert.equal((await p.calls('drag')).length, 1);
+    await p.setViewportSize({ width: 640, height: 576 });
+    const bar = await p.locator('#tabs').boundingBox();
+    await p.mouse.move(bar.x + bar.width - 4, bar.y + bar.height / 2); await p.mouse.down(); await p.mouse.up();
+    assert.equal((await p.calls('drag')).length, 2, 'the free place after the tabs drags too');
+    await p.locator('.tab.on').click();
+    assert.equal((await p.calls('drag')).length, 2, 'a tab does not');
+    await p.setViewportSize({ width: 396, height: 576 });
   });
   await step('every edge and corner resizes it', async () => {
     for (const [x, y] of [[190, 9], [190, 567], [9, 280], [387, 280], [10, 10], [386, 10], [10, 566], [386, 566]]) { await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.up(); }
     assert.deepEqual(await p.calls('resize'), ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']);
-    assert.equal((await p.calls('drag')).length, 1, 'an edge never moves the window');
+    assert.equal((await p.calls('drag')).length, 2, 'an edge never moves the window');
     assert(allowed('draft.json').includes('core:window:allow-start-resize-dragging'));
   });
   await seen(p, allowed('draft.json'));

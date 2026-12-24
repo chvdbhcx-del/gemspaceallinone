@@ -24,11 +24,9 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.9; strok
 /* the window itself is transparent: the card has round corners, and its shadow lies on the margin around it */
 .dr { position: fixed; inset: 8px; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); border-radius: 18px;
   box-shadow: 0 0 0 1px var(--line), 0 2px 8px #0006; }
-header { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 10px; flex: none; border-bottom: 1px solid var(--line); cursor: move; }
-header h1 { margin: 0; font-size: 16px; font-weight: 800; }
-header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.grip { width: 16px; height: 18px; color: var(--muted); flex: none; }
-kbd { font: 700 11px var(--hv-font); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 2px 6px; }
+header { display: flex; align-items: center; gap: 0; height: 52px; padding: 0 8px; flex: none; border-bottom: 1px solid var(--line); cursor: move; }
+.grip { width: 30px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.grip svg { width: 18px; height: 18px; } .grip:hover { background: var(--hover); color: var(--fg); }
 .ib { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--muted); }
 .ib svg { width: 20px; height: 20px; } .ib:hover { background: var(--hover); color: var(--fg); }
 
@@ -40,7 +38,8 @@ kbd { font: 700 11px var(--hv-font); color: var(--muted); border: 1px solid var(
 .edge.North.West, .edge.North.East { bottom: auto; } .edge.South.West, .edge.South.East { top: auto; }
 .edge.North.East, .edge.South.West { cursor: nesw-resize; }
 
-#tabs { display: flex; align-items: center; gap: 4px; padding: 9px 10px; flex: none; overflow-x: auto; scrollbar-width: none; }
+#tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; align-self: stretch; padding: 0 8px; overflow-x: auto; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #0000, #000 10px calc(100% - 10px), #0000); } /* long rows fade at the ends */
 .tab, #tabs input { height: 32px; padding: 0 12px; border-radius: 99px; background: var(--hover); font-size: 13px; font-weight: 700; white-space: nowrap; flex: none; }
 .tab.on { background: var(--hv-honey-tint); color: var(--tab-on); }
 .tab.add { width: 32px; padding: 0; display: grid; place-items: center; } .tab.add svg { width: 16px; height: 16px; stroke-width: 2.2; }

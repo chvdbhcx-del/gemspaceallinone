@@ -317,7 +317,7 @@ $('attach').onclick = async () => {
 
 // ---------- the window ----------
 $('head').addEventListener('mousedown', (e) => {
-  if (e.button === 0 && !e.target.closest('button')) { e.preventDefault(); getCurrentWindow().startDragging(); }
+  if (e.button === 0 && !e.target.closest('button, input')) { e.preventDefault(); getCurrentWindow().startDragging(); }
 });
 // the edges and corners resize the window, which has no frame of its own
 for (const side of ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']) {
