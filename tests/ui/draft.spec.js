@@ -39,7 +39,6 @@ const TAURI = () => {
   window.__TAURI__ = {
     core: { invoke },
     event: { listen: (name, fn) => { (window.__on = window.__on || {})[name] = fn; return Promise.resolve(() => {}); } },
-    window: { getCurrentWindow: () => ({ startResizeDragging: (side) => { window.__calls.push(['resize', side]); return Promise.resolve(); }, startDragging: () => { window.__calls.push(['drag']); return Promise.resolve(); } }) },
   };
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__copied.push(t); return Promise.resolve(); } } });
 };
@@ -59,7 +58,7 @@ const TAURI = () => {
   };
   const seen = async (p, may) => {
     for (const cmd of await p.evaluate(() => window.__calls.map((c) => c[0]))) {
-      if (!['drag', 'resize'].includes(cmd)) assert(may.includes('allow-' + cmd.replace(/_/g, '-')), `${cmd} is not allowed`);
+      assert(may.includes('allow-' + cmd.replace(/_/g, '-')), `${cmd} is not allowed`);
     }
   };
   // the buttons of a note are there only under the mouse
@@ -149,20 +148,18 @@ const TAURI = () => {
   });
   await step('the header drags the window', async () => {
     await p.locator('.grip').hover(); await p.mouse.down(); await p.mouse.up();
-    assert.equal((await p.calls('drag')).length, 1);
+    assert.equal((await p.calls('draft_drag')).length, 1);
     await p.setViewportSize({ width: 640, height: 576 });
     const bar = await p.locator('#tabs').boundingBox();
     await p.mouse.move(bar.x + bar.width - 4, bar.y + bar.height / 2); await p.mouse.down(); await p.mouse.up();
-    assert.equal((await p.calls('drag')).length, 2, 'the free place after the tabs drags too');
+    assert.equal((await p.calls('draft_drag')).length, 2, 'the free place after the tabs drags too');
     await p.locator('.tab.on').click();
-    assert.equal((await p.calls('drag')).length, 2, 'a tab does not');
+    assert.equal((await p.calls('draft_drag')).length, 2, 'a tab does not');
     await p.setViewportSize({ width: 396, height: 576 });
   });
   await step('every edge and corner resizes it', async () => {
     for (const [x, y] of [[190, 9], [190, 567], [9, 280], [387, 280], [10, 10], [386, 10], [10, 566], [386, 566]]) { await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.up(); }
-    assert.deepEqual(await p.calls('resize'), ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']);
-    assert.equal((await p.calls('drag')).length, 2, 'an edge never moves the window');
-    assert(allowed('draft.json').includes('core:window:allow-start-resize-dragging'));
+    assert.deepEqual((await p.calls('draft_drag')).slice(2).map((c) => c.side), ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']);
   });
   await seen(p, allowed('draft.json'));
 
@@ -216,10 +213,10 @@ const TAURI = () => {
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(48, 40); await b.mouse.up();
-    assert.equal((await b.calls('drag')).length, 1);
+    assert.equal((await b.calls('draft_drag')).length, 1);
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.move(34, 34); await b.mouse.down(); await b.mouse.move(2, 2); await b.mouse.up();
-    assert.equal((await b.calls('drag')).length, 2, 'a quick drag, off the round button at once');
+    assert.equal((await b.calls('draft_drag')).length, 2, 'a quick drag, off the round button at once');
     assert.equal((await b.calls('draft_toggle')).length, 1);
     await b.mouse.click(34, 34);
     assert.equal((await b.calls('draft_toggle')).length, 2);

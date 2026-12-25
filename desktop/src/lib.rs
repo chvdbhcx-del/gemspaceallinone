@@ -4166,6 +4166,7 @@ pub fn run() {
             draft::draft_toggle,
             draft::draft_open,
             draft::draft_hide,
+            draft::draft_drag,
             draft::draft_bubble_off,
             draft::draft_set,
             draft::draft_menu,

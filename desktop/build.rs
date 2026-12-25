@@ -79,6 +79,7 @@ fn main() {
         "draft_toggle",
         "draft_open",
         "draft_hide",
+        "draft_drag",
         "draft_bubble_off",
         "draft_set",
         "draft_menu",

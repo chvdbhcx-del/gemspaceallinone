@@ -46,6 +46,11 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
   1..12 | ForEach-Object { [W]::SetCursorPos($x + [int]($dx * $_ / 12), $y + [int]($dy * $_ / 12)) | Out-Null; Start-Sleep -Milliseconds 40 }
   [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
 }
+# down and up at once, before Windows can begin to move a window: after it 0.1.329 ignored every drag and resize
+function Tap($x, $y) {
+  Move-To $x $y; Start-Sleep -Milliseconds 300
+  [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
+}
 function Bubble { , ([W]::Of($app.Id) | Where-Object { $_[2] -lt 150 -and $_[3] -lt 150 } | Select-Object -First 1) }
 function Panel { , ([W]::Of($app.Id) | Where-Object { $_[2] -ge 330 -and $_[2] -lt 700 -and $_[3] -ge 330 -and $_[3] -lt 760 } | Select-Object -First 1) }
 function Menu { , ([W]::Of($app.Id) | Where-Object { $_[2] -eq 362 -and $_[3] -lt 330 } | Select-Object -First 1) }
@@ -111,9 +116,12 @@ Shot '8b-note-account' (Around $p)
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 500
 Check ($null -ne (Panel)) 'Esc in the menu of a note closes only the menu'
 
+1..3 | ForEach-Object { Tap ($p[0] + 27) ($p[1] + 35); Tap ($p[0] + 10) ($p[1] + 10) }
+$t = Panel
+Check ($t -and ($t -join ',') -eq ($p -join ',')) "quick clicks on the dots and the corner leave the window as it is ($($t -join ','))"
 Drag ($p[0] + 10) ($p[1] + 10) -140 -60
 $q = Panel
-Check ($q -and $q[2] -gt $p[2] + 60 -and $q[3] -gt $p[3] + 20) "the corner resizes the window ($($q -join ','))"
+Check ($q -and $q[2] -gt $p[2] + 60 -and $q[3] -gt $p[3] + 20) "the corner resizes the window after them ($($q -join ','))"
 Shot '9-resized' (Around $q)
 Drag ($q[0] + 27) ($q[1] + 35) -160 -20
 $m = Panel

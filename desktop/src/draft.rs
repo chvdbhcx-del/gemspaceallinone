@@ -571,6 +571,11 @@ mod front {
         fn UnregisterHotKey(h: isize, id: i32) -> i32;
         fn MsgWaitForMultipleObjects(n: u32, handles: *const isize, all: i32, ms: u32, wake: u32) -> u32;
         fn PeekMessageW(msg: *mut Msg, h: isize, from: u32, to: u32, remove: u32) -> i32;
+        fn PostMessageW(h: isize, message: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+        fn ReleaseCapture() -> i32;
     }
 
     #[repr(C)]
@@ -611,6 +616,25 @@ mod front {
             }
         }
         pressed
+    }
+
+    /// Hands the mouse, whose button is down, to Windows: it moves the window, or resizes it by the edge `part` (HT*).
+    /// Not while the button is up: the user has let go already. For the window's own thread.
+    pub fn grab(h: isize, part: usize) {
+        const SM_SWAPBUTTON: i32 = 23;
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        let mut at = [0i32; 2];
+        // SAFETY: plain Win32 calls; `at` is a POINT that outlives them, a stale handle only makes them fail.
+        unsafe {
+            // the key's state is that of the button itself, whichever the user made the main one
+            let main_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { 2 } else { 1 };
+            if GetAsyncKeyState(main_button) >= 0 || GetCursorPos(&mut at) == 0 {
+                return;
+            }
+            ReleaseCapture();
+            let point = (at[0] as u16 as u32) | ((at[1] as u16 as u32) << 16);
+            PostMessageW(h, WM_NCLBUTTONDOWN, part, point as i32 as isize);
+        }
     }
 
     pub fn has_keyboard(h: isize) -> bool {
@@ -707,6 +731,36 @@ pub async fn draft_open(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn draft_hide(app: AppHandle) {
     hide(&app);
+}
+
+/// What Windows calls the part of a window the mouse took (HT*): its title, or the edge of this name.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn part_of(side: Option<&str>) -> Option<usize> {
+    Some(match side {
+        None => 2,
+        Some("West") => 10,
+        Some("East") => 11,
+        Some("North") => 12,
+        Some("NorthWest") => 13,
+        Some("NorthEast") => 14,
+        Some("South") => 15,
+        Some("SouthWest") => 16,
+        Some("SouthEast") => 17,
+        Some(_) => return None,
+    })
+}
+
+/// The button or the notes, taken by the mouse: moves its window, or resizes it by the edge `side`. Not Tauri's
+/// startDragging: when the mouse is let go before Windows begins, Tauri's (tao 0.37) goes on believing the window is
+/// being dragged and ignores every later drag and resize until a restart. Not async: it has to be on the main thread.
+#[tauri::command]
+pub fn draft_drag(window: WebviewWindow, side: Option<String>) -> Result<(), String> {
+    let part = part_of(side.as_deref()).ok_or("no such edge")?;
+    #[cfg(windows)]
+    front::grab(window.hwnd().map_err(|e| e.to_string())?.0 as isize, part);
+    #[cfg(not(windows))]
+    let _ = (window, part);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1041,6 +1095,17 @@ mod tests {
         assert_eq!(beside((10, 20, 68, 68), (380, 560), 8, screen), Place { x: 0, y: 96 });
         // no room either way: inside the screen
         assert_eq!(beside((1800, 500, 68, 68), (380, 560), 8, screen).y, 480);
+    }
+
+    #[test]
+    fn parts_of_a_window() {
+        assert_eq!(part_of(None), Some(2));
+        // every edge draft.js makes is known, each its own
+        let js = include_str!("../ui/draft.js");
+        let sides = js.split("for (const side of [").nth(1).unwrap().split(']').next().unwrap();
+        let parts: std::collections::BTreeSet<_> = sides.split(',').map(|s| part_of(Some(s.trim().trim_matches('\''))).expect(s)).collect();
+        assert_eq!(parts.into_iter().collect::<Vec<_>>(), (10..=17).collect::<Vec<_>>());
+        assert_eq!(part_of(Some("x")), None);
     }
 
     #[test]
