@@ -707,7 +707,7 @@
   }
 
   // the forward dialog (shared/forward.js) is drawn with the same styles, dialogs and toasts
-  window.__hoviUi = { css: css, modal: modal, buttons: buttons, toast: toast, esc: esc, svg: svg, item: nativeItem };
+  window.__hoviUi = { css: css, modal: modal, buttons: buttons, toast: toast, esc: esc, svg: svg, item: nativeItem, place: placeAgain };
 
   // ---------- Gem Space's own menus: our items at their end, made like their own items ----------
 
@@ -744,6 +744,12 @@
       onClick(b, e);
     });
     return b;
+  }
+
+  // Gem Space (Popper) places a menu by its size before our items are in it: the taller menu would hang below the
+  // window's edge, its last items («Удалить») out of reach. On the window's resize Popper places it again.
+  function placeAgain() {
+    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
   }
 
   // ---------- leaving a group and deleting a chat (done by shared/forward.js through Gem Space itself) ----------
@@ -849,6 +855,7 @@
       var b = e.target.closest && e.target.closest('button');
       if (b && subs.indexOf(b) < 0 && pop && subs.indexOf(pop.source) >= 0) closePop();
     });
+    placeAgain();
   }
   // Gem Space closes its menu on a click outside it
   function closeNative() {
