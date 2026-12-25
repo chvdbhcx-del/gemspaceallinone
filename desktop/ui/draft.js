@@ -1,7 +1,6 @@
 // «Черновик»: notes and ready texts shared by all accounts, in a window above all programs (draft.rs).
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const { getCurrentWindow } = window.__TAURI__.window;
 const $ = (id) => document.getElementById(id);
 
 // Lucide icons (ISC licence, lucide.dev), like those in draft.html
@@ -329,7 +328,7 @@ $('attach').onclick = async () => {
 
 // ---------- the window ----------
 $('head').addEventListener('mousedown', (e) => {
-  if (e.button === 0 && !e.target.closest('button, input')) { e.preventDefault(); getCurrentWindow().startDragging(); }
+  if (e.button === 0 && !e.target.closest('button, input')) { e.preventDefault(); invoke('draft_drag').catch(console.error); }
 });
 // the notes end above the capsules at the bottom, which grow with the text
 new ResizeObserver(() => {
@@ -341,7 +340,7 @@ new ResizeObserver(() => {
 for (const side of ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']) {
   const edge = make('div', 'edge ' + side.replace(/(?!^)([A-Z])/, ' $1'));
   edge.addEventListener('mousedown', (e) => {
-    if (e.button === 0) { e.preventDefault(); getCurrentWindow().startResizeDragging(side); }
+    if (e.button === 0) { e.preventDefault(); invoke('draft_drag', { side }).catch(console.error); }
   });
   document.body.append(edge);
 }
