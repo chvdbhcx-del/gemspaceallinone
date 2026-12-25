@@ -11,6 +11,9 @@ const ICONS = {
   insert: '<path d="M12 3H4a2 2 0 0 0-2 2v16.286a.71.71 0 0 0 1.212.502l2.202-2.202A2 2 0 0 1 6.828 19H20a2 2 0 0 0 2-2v-4"/><path d="M16 3h6v6"/><path d="m16 9 6-6"/>',
   edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
   del: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  next: '<path d="m9 18 6-6-6-6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -20,7 +23,7 @@ const topicName = (tp) => (['texts', 'other', 'chats'].includes(tp.id) ? t(tp.na
 const newId = () => crypto.randomUUID();
 
 let doc = { topics: [], notes: [] };
-let faces = {};        // account -> its picture
+let accounts = [];     // of Hivo Space, in its order: { acc, name, color, avatar }
 let topic = null;      // the open topic
 let editing = null;    // the note whose text is in the field
 let naming = null;     // the topic being named: its id, or 'new'
@@ -103,7 +106,7 @@ function removeTopic(tp) {
   });
 }
 
-// the right-click menu of a topic
+// the right-click menu of a topic or a note
 function closeMenu(focus) {
   const m = $('menu');
   if (!m) return false;
@@ -111,31 +114,107 @@ function closeMenu(focus) {
   if (focus) field.focus();
   return true;
 }
-function topicMenu(tp, tab) {
+function menuItem(ic, text, run) {
+  const b = make('button', ic);
+  b.type = 'button';
+  b.setAttribute('role', 'menuitem');
+  b.innerHTML = icon(ic);
+  b.append(make('span', '', t(text)));
+  b.onclick = () => { closeMenu(); run(); };
+  return b;
+}
+// at x, y of the window, moved so that all of it is inside
+function openMenu(items, x, y) {
   closeMenu();
   const m = make('div');
   m.id = 'menu';
   m.setAttribute('role', 'menu');
-  const item = (ic, text, run) => {
-    const b = make('button', ic);
-    b.type = 'button';
-    b.setAttribute('role', 'menuitem');
-    b.innerHTML = icon(ic);
-    b.append(t(text));
-    b.onclick = () => { closeMenu(); run(); };
-    m.append(b);
-  };
-  item('edit', 'Переименовать', () => rename(tp));
-  if (doc.topics.length > 1) item('del', 'Удалить тему', () => removeTopic(tp));
+  m.append(...items);
   m.addEventListener('keydown', (e) => {
-    const all = [...m.children], i = all.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...m.querySelectorAll('button, input')].filter((b) => !b.hidden), i = all.indexOf(document.activeElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
   });
   document.body.append(m);
+  m.style.left = Math.max(16, Math.min(x, innerWidth - m.offsetWidth - 16)) + 'px';
+  m.style.top = Math.max(16, Math.min(y, innerHeight - m.offsetHeight - 16)) + 'px';
+  (m.querySelector('input') || m.querySelector('button')).focus({ focusVisible: false });
+}
+function topicMenu(tp, tab) {
+  const items = [menuItem('edit', 'Переименовать', () => rename(tp))];
+  if (doc.topics.length > 1) items.push(menuItem('del', 'Удалить тему', () => removeTopic(tp)));
   const at = tab.getBoundingClientRect();
-  m.style.left = Math.max(16, Math.min(at.left, innerWidth - m.offsetWidth - 16)) + 'px';
-  m.style.top = at.bottom + 6 + 'px';
-  m.firstChild.focus({ focusVisible: false });
+  openMenu(items, at.left, at.bottom + 6);
+}
+function noteMenu(n, x, y) {
+  const items = [menuItem('copy', n.file ? 'Копировать файл' : 'Копировать', () => copy(n))];
+  if (n.text) items.push(menuItem('insert', 'Вставить в открытый чат', () => insert(n)));
+  if (!n.file) items.push(menuItem('edit', 'Изменить', () => edit(n)));
+  const whose = menuItem('user', 'Аккаунт', () => accountMenu(n, x, y));
+  const now = make('small', '', n.from ? n.from.name : t('не выбран'));
+  whose.append(now);
+  whose.insertAdjacentHTML('beforeend', icon('next'));
+  items.push(whose, menuItem('del', 'Удалить', () => remove(n)));
+  openMenu(items, x, y);
+}
+// whose note it is: any account of Hivo Space, or none
+async function accountMenu(n, x, y) {
+  await loadAccounts();
+  if (!doc.notes.includes(n)) return;
+  const back = make('button', 'back');
+  back.type = 'button';
+  back.innerHTML = icon('back');
+  back.append(make('span', '', t('Аккаунт записи')));
+  back.onclick = () => noteMenu(n, x, y);
+  const list = make('div', 'accs');
+  const row = (a) => {
+    const on = (n.from ? n.from.acc : '') === (a ? a.acc : '');
+    const b = make('button', 'acc');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-checked', on);
+    if (a) b.append(face(a)); else b.insertAdjacentHTML('beforeend', `<i class="none">${icon('user')}</i>`);
+    b.append(make('span', '', a ? a.name : t('Без аккаунта')));
+    if (on) b.insertAdjacentHTML('beforeend', icon('done'));
+    b.onclick = () => { closeMenu(true); if (!on) setAccount(n, a); };
+    list.append(b);
+  };
+  row(null);
+  accounts.forEach(row);
+  const items = [back, list];
+  if (accounts.length > 6) {
+    const find = make('input');
+    find.placeholder = t('Найти аккаунт');
+    find.setAttribute('aria-label', t('Найти аккаунт'));
+    find.oninput = () => {
+      const q = find.value.trim().toLowerCase();
+      for (const b of list.children) b.hidden = !b.textContent.toLowerCase().includes(q);
+    };
+    find.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      const first = find.value.trim() && [...list.children].find((b) => !b.hidden);
+      if (first) first.click();
+    };
+    items.splice(1, 0, find);
+  }
+  openMenu(items, x, y);
+  const on = list.querySelector('[aria-checked=true]');
+  if (on) on.scrollIntoView({ block: 'nearest' });
+}
+function setAccount(n, a) {
+  const before = n.from;
+  // the chat was one of the account before
+  n.from = a ? { acc: a.acc, name: a.name, color: a.color, chat: '' } : undefined;
+  save();
+  drawNotes();
+  toast(a ? 'Аккаунт записи изменён' : 'Аккаунт убран', 'Вернуть', () => {
+    if (!doc.notes.includes(n)) return;
+    n.from = before;
+    save();
+    drawNotes();
+  });
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#menu')) closeMenu(); });
 window.addEventListener('blur', () => closeMenu());
@@ -201,15 +280,17 @@ async function copy(n, b) {
   try {
     if (n.file) await invoke('draft_copy_file', { note: n.id }); else await copyText(n.text);
   } catch (e) { return fail(e.message || e); }
-  b.innerHTML = icon('done');
-  b.classList.add('ok');
-  setTimeout(() => { b.innerHTML = icon('copy'); b.classList.remove('ok'); }, 1200);
+  if (b) {
+    b.innerHTML = icon('done');
+    b.classList.add('ok');
+    setTimeout(() => { b.innerHTML = icon('copy'); b.classList.remove('ok'); }, 1200);
+  }
   toast(n.file ? 'Файл скопирован, вставьте его в чат: Ctrl+V' : 'Скопировано');
 }
 async function insert(n, b) {
-  b.disabled = true;
+  if (b) b.disabled = true;
   try { await invoke('draft_insert', { text: n.text }); } catch (e) { fail(String(e).replace(/^E_\w+: /, '')); }
-  b.disabled = false;
+  if (b) b.disabled = false;
 }
 function remove(n) {
   if (editing === n) stopEdit();
@@ -228,6 +309,14 @@ const size = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} ${t('К
 function when(at) {
   const d = new Date(at), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString(DRAFT_LANG, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(DRAFT_LANG, { day: 'numeric', month: 'short' });
+}
+
+// the picture of an account, or the first letter of its name on its colour
+function face(from) {
+  const a = accounts.find((x) => x.acc === from.acc), pic = a && a.avatar;
+  const i = make('i', '', pic ? '' : [...from.name][0].toUpperCase());
+  i.style.background = pic ? `center / cover url("${pic}")` : from.color;
+  return i;
 }
 
 function drawNotes(bottom) {
@@ -253,11 +342,9 @@ function drawNotes(bottom) {
     const time = make('time', '', when(n.at));
     if (n.from) {
       const who = make('div', 'who');
-      const face = make('i', '', faces[n.from.acc] ? '' : [...n.from.name][0].toUpperCase());
-      face.style.background = faces[n.from.acc] ? `center / cover url("${faces[n.from.acc]}")` : n.from.color;
-      who.append(face, make('b', '', n.from.name));
+      who.append(face(n.from), make('b', '', n.from.name));
       if (n.from.chat) who.append(make('span', '', n.from.chat));
-      who.title = `${t('Сохранено с аккаунта')} «${n.from.name}»` + (n.from.chat ? `, ${t('чат')} «${n.from.chat}»` : '');
+      who.title = n.from.chat ? `${t('Сохранено с аккаунта')} «${n.from.name}», ${t('чат')} «${n.from.chat}»` : `${t('Аккаунт')} «${n.from.name}»`;
       who.append(time);
       card.prepend(who);
     } else card.prepend(time);
@@ -267,6 +354,11 @@ function drawNotes(bottom) {
     if (!n.file) foot.append(small('edit', 'Изменить', () => edit(n)));
     foot.append(small('del', 'Удалить', () => remove(n)));
     card.append(foot);
+    card.oncontextmenu = (e) => {
+      if (String(getSelection()) && getSelection().containsNode(e.target, true)) return; // a selected part: the usual menu copies it
+      e.preventDefault();
+      noteMenu(n, e.clientX, e.clientY);
+    };
     notes.append(card);
   }
   notes.scrollTop = bottom ? notes.scrollHeight : at;
@@ -354,10 +446,11 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('textarea, input, p')) e.preventDefault(); });
 window.addEventListener('focus', () => { if (!naming) field.focus(); });
 
-async function loadFaces() { try { faces = await invoke('draft_faces') || {}; } catch (e) { /* the letters stay */ } }
+async function loadAccounts() { try { accounts = await invoke('draft_accounts') || []; } catch (e) { /* the letters stay */ } }
 async function load() {
-  await loadFaces();
+  await loadAccounts();
   doc = await invoke('draft_get');
+  closeMenu(); // it is of a note that was
   editing = null;
   $('editing').hidden = true;
   let last = topic;
@@ -368,7 +461,7 @@ async function load() {
 }
 // «В черновик» in a chat: only the new note comes, so nothing being written here is lost
 listen('draft-add', async ({ payload: { topic: tp, note } }) => {
-  if (note.from && !faces[note.from.acc]) await loadFaces();
+  if (note.from && !accounts.some((a) => a.acc === note.from.acc && a.avatar)) await loadAccounts();
   if (doc.notes.some((n) => n.id === note.id)) return;
   if (!doc.topics.some((x) => x.id === tp.id)) doc.topics.push(tp);
   doc.notes.push(note);

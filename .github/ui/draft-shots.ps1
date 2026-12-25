@@ -103,6 +103,13 @@ Click ($p[0] + 119) ($p[1] + 35) -Right
 Shot '8-topic-menu' (Around $p)
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 500
 Check ($null -ne (Panel)) 'Esc in the menu closes only the menu'
+# a note's menu: «Аккаунт» is its fourth item
+Click ($p[0] + 60) ($p[1] + 460) -Right
+Shot '8a-note-menu' (Around $p)
+[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+Shot '8b-note-account' (Around $p)
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 500
+Check ($null -ne (Panel)) 'Esc in the menu of a note closes only the menu'
 
 Drag ($p[0] + 10) ($p[1] + 10) -140 -60
 $q = Panel

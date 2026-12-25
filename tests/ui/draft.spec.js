@@ -14,6 +14,10 @@ const TAURI = () => {
   window.__calls = [];
   window.__copied = [];
   window.__fail = {};
+  window.__accounts = [
+    { acc: 'a1', name: 'Анна', color: '#1e88e5', avatar: null },
+    { acc: 'a2', name: 'Рабочий', color: '#43a047', avatar: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=' },
+  ];
   window.__doc = {
     topics: [{ id: 'texts', name: '⚡ Заряды' }, { id: 'pay', name: '💳 Реквизиты' }],
     notes: [
@@ -26,7 +30,7 @@ const TAURI = () => {
     window.__calls.push([cmd, args]);
     if (window.__fail[cmd]) return Promise.reject(window.__fail[cmd]);
     if (cmd === 'draft_get') return Promise.resolve(JSON.parse(JSON.stringify(window.__doc)));
-    if (cmd === 'draft_faces') return Promise.resolve({ a2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=' });
+    if (cmd === 'draft_accounts') return Promise.resolve(window.__accounts);
     if (cmd === 'draft_menu') return Promise.resolve({ open: false, here: false, esc: false });
     if (cmd === 'draft_save') window.__doc = args.doc;
     if (cmd === 'draft_pick') return Promise.resolve([{ id: 'f2', name: 'Договор.docx', mime: '', size: 20480, path: 'y' }]);
@@ -290,6 +294,61 @@ const TAURI = () => {
     await s.locator('#text').fill('исправлено');
     await s.keyboard.press('Enter');
     assert.deepEqual((await s.doc()).notes.find((n) => n.id === 'c1').from, from);
+  });
+  await step('a right click on a note: its menu, and any account for it', async () => {
+    const a = await page('draft.html', 396, 576);
+    await a.waitForSelector('.note');
+    const note = a.locator('.note').last(), item = (name) => a.locator('#menu').getByRole('menuitem', { name });
+    const inside = () => a.evaluate(() => { const r = document.getElementById('menu').getBoundingClientRect(); return r.left >= 15 && r.top >= 15 && r.right <= innerWidth - 15 && r.bottom <= innerHeight - 15; });
+    await note.locator('p').click({ button: 'right' });
+    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать', 'Вставить в открытый чат', 'Изменить', 'Аккаунт', 'Удалить']);
+    assert(await inside());
+    if (shots) await a.screenshot({ path: path.join(shots, 'note-menu.png'), omitBackground: true });
+    await item('Аккаунт').click();
+    await a.locator('.accs').waitFor();
+    assert(await inside());
+    assert.deepEqual(await a.locator('.accs button').allTextContents(), ['Без аккаунта', 'ААнна', 'Рабочий']);
+    assert.equal(await a.locator('#menu input').count(), 0, 'no search for a few accounts');
+    if (shots) await a.screenshot({ path: path.join(shots, 'note-account.png'), omitBackground: true });
+    await a.locator('.acc', { hasText: 'Рабочий' }).click();
+    assert.deepEqual((await a.doc()).notes.at(-1).from, { acc: 'a2', name: 'Рабочий', color: '#43a047', chat: '' });
+    assert.equal(await note.locator('.who').getAttribute('title'), 'Аккаунт «Рабочий»');
+    if (shots) await a.screenshot({ path: path.join(shots, 'note-owned.png'), omitBackground: true });
+    // the one it has is ticked, and choosing it again changes nothing
+    const saves = (await a.calls('draft_save')).length;
+    await note.click({ button: 'right' }); await item('Аккаунт').click();
+    await a.locator('.acc[aria-checked=true]', { hasText: 'Рабочий' }).click();
+    assert.equal((await a.calls('draft_save')).length, saves);
+    // none, and back
+    await note.click({ button: 'right' }); await item('Аккаунт').click();
+    await a.locator('.acc', { hasText: 'Без аккаунта' }).click();
+    assert.equal((await a.doc()).notes.at(-1).from, undefined);
+    await a.getByRole('button', { name: 'Вернуть' }).click();
+    assert.equal((await a.doc()).notes.at(-1).from.acc, 'a2');
+    // a file, the other items, Esc
+    await a.locator('.note').nth(1).click({ button: 'right' });
+    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать файл', 'Аккаунт', 'Удалить']);
+    await item('Копировать файл').click();
+    assert.equal((await a.calls('draft_copy_file')).length, 1);
+    await note.click({ button: 'right' }); await item('Аккаунт').click(); await a.locator('.back').click(); await item('Изменить').click();
+    assert.match(await a.locator('#text').inputValue(), /^Добрый день/);
+    await note.click({ button: 'right' }); await a.keyboard.press('Escape');
+    assert.equal(await a.locator('#menu').count(), 0);
+    assert(await a.locator('#editing').isVisible(), 'Esc closes only the menu');
+    // fifty accounts in the smallest window: a search, Enter takes the first found
+    await a.setViewportSize({ width: 336, height: 336 });
+    await a.evaluate(() => { window.__accounts = Array.from({ length: 50 }, (_, i) => ({ acc: 'm' + i, name: `Менеджер ${i} с длинным названием аккаунта`, color: '#8e24aa', avatar: null })); });
+    await note.click({ button: 'right' }); await item('Аккаунт').click();
+    await a.locator('#menu input').waitFor();
+    assert(await inside());
+    await a.keyboard.type('менеджер 37'); await a.keyboard.press('Enter');
+    assert.equal((await a.doc()).notes.at(-1).from.acc, 'm37');
+    await seen(a, allowed('draft.json'));
+    // selected text keeps the usual menu, which copies the selection
+    await a.keyboard.press('Escape');
+    await a.evaluate(() => getSelection().selectAllChildren(document.querySelector('.note:last-child p')));
+    await note.locator('p').click({ button: 'right' });
+    assert.equal(await a.locator('#menu').count(), 0);
   });
   assert.deepEqual(errors, []);
   await browser.close();

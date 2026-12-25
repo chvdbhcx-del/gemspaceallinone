@@ -39,7 +39,7 @@ pub struct Topic {
     pub name: String,
 }
 
-/// The account and the chat a message was taken from, as they were called then (`draft_get` brings the account's
+/// The account and the chat a message was taken from, or the account the user chose for the note, as they were called then (`draft_get` brings the account's
 /// caption up to date while it is still here).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Source {
@@ -663,14 +663,22 @@ pub async fn draft_get(app: AppHandle) -> Doc {
     doc
 }
 
-/// The pictures of the accounts the notes came from (data URLs), by account; never kept with the notes.
+/// An account a note can be given to, with its picture (a data URL).
+#[derive(Serialize)]
+pub struct Owner {
+    acc: String,
+    name: String,
+    color: String,
+    avatar: Option<String>,
+}
+
+/// Every account, in the order of the rail; the pictures are never kept with the notes.
 #[tauri::command]
-pub async fn draft_faces(app: AppHandle) -> HashMap<String, String> {
+pub async fn draft_accounts(app: AppHandle) -> Vec<Owner> {
     let st = app.state::<AppState>();
-    let from: std::collections::HashSet<String> =
-        st.draft.saved.lock().unwrap().doc.notes.iter().filter_map(|n| Some(n.from.as_ref()?.acc.clone())).collect();
     let store = st.store.lock().unwrap();
-    store.accounts.iter().filter(|a| from.contains(&a.id)).filter_map(|a| Some((a.id.clone(), a.avatar.clone()?))).collect()
+    let owner = |a: &crate::store::Account| Owner { acc: a.id.clone(), name: a.name.clone(), color: a.color.clone(), avatar: a.avatar.clone() };
+    store.accounts.iter().map(owner).collect()
 }
 
 #[tauri::command]
