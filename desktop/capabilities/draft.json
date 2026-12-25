@@ -9,7 +9,7 @@
     "core:event:default",
     "allow-draft-get",
     "allow-draft-save",
-    "allow-draft-faces",
+    "allow-draft-accounts",
     "allow-draft-hide",
     "allow-draft-drag",
     "allow-draft-pick",
