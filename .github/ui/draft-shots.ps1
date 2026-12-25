@@ -169,4 +169,27 @@ Click 800 830; Start-Sleep 1
 Check ($null -ne (Panel)) 'the notes are open, Hivo Space has the keyboard'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Check ($null -eq (Panel)) 'with the setting Esc in Hivo Space closes the notes'
+
+# with accounts: the app again, two of them in its file, and one is given to the last note
+Stop-Process -Id $app.Id -Force; Start-Sleep 3
+$st = Get-Content "$data/state.json" -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+$st.accounts = @(@{ id = 'shot1'; name = 'Анна'; color = '#1e88e5' }, @{ id = 'shot2'; name = 'Продажи'; color = '#8e24aa' })
+$st.settings.draft_here = $false
+[IO.File]::WriteAllText("$data/state.json", ($st | ConvertTo-Json -Depth 20))
+$app = Start-Process $Exe -PassThru
+$b = $null
+foreach ($i in 1..60) { Start-Sleep 1; $b = Bubble; if ($b) { break } }
+Start-Sleep 8
+if ($b) { Click ($b[0] + 34) ($b[1] + 34); Start-Sleep 3 }
+$p = Panel
+Check ($null -ne $p) 'the notes open with accounts in the app'
+if ($p) {
+  Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+  Shot '14-accounts' (Around $p)
+  # «back», «no account», the first, the second
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
+  Shot '15-account-chosen' (Around $p)
+  Check (((Get-Content "$data/draft.json" -Raw -Encoding utf8 | ConvertFrom-Json).doc.notes | Where-Object { $_.from.acc -eq 'shot2' }).Count -eq 1) 'the note keeps the account chosen for it'
+}
 exit [int]($script:bad -gt 0)
