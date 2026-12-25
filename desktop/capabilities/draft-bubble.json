@@ -7,8 +7,8 @@
   ],
   "permissions": [
     "core:event:default",
-    "core:window:allow-start-dragging",
     "allow-draft-toggle",
+    "allow-draft-drag",
     "allow-draft-menu"
   ]
 }
