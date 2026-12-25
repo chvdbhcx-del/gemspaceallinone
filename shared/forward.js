@@ -1411,6 +1411,12 @@
     out.sort(function (a, b) { return (Number(a.expectedServerTime) || 0) - (Number(b.expectedServerTime) || 0); });
     return out;
   }
+  // A message's menu with our items in it: all of it in sight, «Удалить» at its end too. Gem Space cuts it to 60 % of
+  // the window's height, and has placed it by its size without our items.
+  function fit(box) {
+    box.style.maxHeight = 'calc(100vh - 20px)';
+    if (ui() && ui().place) ui().place();
+  }
   // `fwd` is Gem Space's own "Переслать": a message's menu item, or the button of the bar shown while several
   // messages are selected. Our copy next to it clicks it with the hook armed, so Gem Space itself says which
   // messages it is about; its window never opens.
@@ -1454,6 +1460,7 @@
       }, 400);
     });
     fwd.after(b);
+    if (!multi) fit(box);
   }
   // ---------- «В черновик» in a message's menu (Windows: the notes shared by all accounts, draft.rs) ----------
 
@@ -1542,6 +1549,7 @@
     });
     b.setAttribute('data-hovi-keep', '1');
     near.after(b);
+    fit(box);
   }
 
   var dirty = false;

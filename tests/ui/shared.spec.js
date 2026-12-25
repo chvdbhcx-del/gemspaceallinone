@@ -374,6 +374,8 @@ async function main() {
       for (const b of m.children) b['__reactFiber$x1'] = { memoizedProps: {}, return: { memoizedProps: message ? { message } : null, return: null } };
       document.body.append(m);
     };
+    window.__placed = 0;
+    window.addEventListener('resize', () => { window.__placed++; });
     const invoke = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = (cmd, args) => (invoke(cmd, args), Promise.resolve(cmd === 'acc_draft' ? '💬 Из чатов' : null));
     window.fetch = async () => new Response(new Blob([new Uint8Array(1500001)], { type: 'image/jpeg' }));
@@ -381,6 +383,8 @@ async function main() {
   const kept = async (payload) => {
     await a.evaluate((p) => { window.__calls.length = 0; window.__openMenu({ id: 'm', groupId: 'g2', payload: p }); }, payload);
     await a.click('#mm [data-hovi-keep]');
+    // Gem Space places its menu before our items are in it: it is asked to place it again, and may be as tall as the window
+    assert.ok(await a.evaluate(() => window.__placed > 0 && /100vh/.test(document.getElementById('mm').style.maxHeight)), 'the menu is placed again with our items');
     await a.waitForFunction(() => /^(Сохранено|Не сохранено)/.test(document.querySelector('.hovi-toast')?.textContent || ''));
     const toast = await a.evaluate(() => { const t = document.querySelector('.hovi-toast'), x = t.textContent; t.remove(); return x; });
     return [toast, JSON.parse(await a.evaluate(() => JSON.stringify(window.__calls.filter((x) => x[0] === 'acc_draft').map(({ 1: { item } }) => ({ ...item, key: item.key && 'k', part: item.part && item.part.length })))))];
