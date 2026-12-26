@@ -90,13 +90,40 @@ function fakeGemSpace() {
     if (/сбой/.test(name)) throw new Error('Upload failed with status 500');
     return { publicUrl: 'https://cdn.gemspace.invalid/' + name };
   } };
-  const mods = { 101: { default: GD }, 102: { default: stores }, 103: { default: up } };
+  // «По номерам»: 501 is new to the account, 502 is a contact with a hidden number; the contacts are kept as the server would
+  const tel = window.__gs.tel = { contacts: { 502: { id: '502', contactName: 'Мой Пётр', userName: 'petr' }, 503: { id: '503', contactName: 'Ольга', phone: '79990001003' } }, log: [], made: [], fail: '', made_fail: '' };
+  const people = { 79990001001: { id: '501', userName: 'Анна\u00A0П.' }, 79990001002: { id: '502', userName: 'petr' }, 79990001009: { id: 'me', userName: 'Я' } };
+  const relationships = {
+    getFriendsData: async () => ({ users: Object.values(tel.contacts) }),
+    updatePhoneBook: async ({ added }) => {
+      if (tel.fail) throw new Error(tel.fail);
+      const u = people[added[0].contactPhone];
+      tel.log.push('add ' + added[0].contactPhone);
+      if (u) tel.contacts[u.id] = { ...u, contactName: added[0].contactName };
+      return u ? [u] : [];
+    },
+    removeContact: async ({ contactUserId }) => { tel.log.push('remove ' + contactUserId); delete tel.contacts[contactUserId]; },
+    updateContactName: async ({ contactUserId, contactName }) => { tel.log.push('name ' + contactUserId + ' ' + contactName); tel.contacts[contactUserId].contactName = contactName; },
+  };
+  const createGroupAndInvite = async ({ members, type }) => {
+    if (tel.made_fail) throw new Error(tel.made_fail);
+    tel.made.push([members.join(), type]);
+    const id = 'p' + members[1];
+    return { group: { opponent: { id: members[1] }, groupResponse: { id, title: 'Анна П.' } }, counter: { groupId: id } };
+  };
+  stores.GroupsStore.findGroupByUserId = (id) => groups.get('p' + id);
+  stores.GroupsStore.merge = (l) => l.forEach((g) => groups.set(g.groupResponse.id, { ...g.groupResponse, canSendMessages: true, type: 'group.private.single' }));
+  stores.UsersStore.add = () => {};
+  groupSvc.addCounters = async () => {};
+  const mods = { 101: { default: GD }, 102: { default: stores }, 103: { default: up }, 104: { default: { relationships } }, 105: { createGroupAndInvite } };
   const req = (id) => mods[id];
   // module sources as webpack minifies them (forward.js looks for these words and `default:()=>`)
   req.m = {
     101: function(e,t,n){n.d(t,{default:()=>0});/* createNewMessages handleMessageError */},
     102: function(e,t,n){n.d(t,{default:()=>0});/* GroupsStore UsersStore */},
     103: function(e,t,n){n.d(t,{default:()=>0,uploadFileWithUrl:()=>0});},
+    104: function(e,t,n){n.d(t,{updatePhoneBook:()=>0,getFriendsData:()=>0});},
+    105: function(e,t,n){n.d(t,{createGroupAndInvite:()=>0});},
   };
   window.webpackChunkgemspace = { push(c) { c[2](req); } };
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-test="group-link"]')) window.__gs.clicks++; }, true);
@@ -232,6 +259,34 @@ async function main() {
   assert.ok(!upErr.ok && /^Файл «сбой\.pdf» не загрузился/.test(upErr.error), 'a failed upload: ' + upErr.error);
   assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), from + 4, 'nothing goes out when a file did not upload');
   console.log('ok  photos and files: asked for once, uploaded once, sent with the text');
+
+  // ---- «По номерам»: a phone number looked up, then written to (__hoviPhone, __hoviSendBg "tel:…") ----
+  const phone = (num, token) => b.evaluate(([n, k]) => window.__hoviPhone(n, k), [num, token]).then(() => answer(b, token)).then((x) => [x.ok, x.error]);
+  await b.evaluate(() => { window.__gsStores.UsersStore.Me = { id: 'me', phone: '+79990001000' }; });
+  assert.deepStrictEqual(await phone('79990001001', 'ph1'), [true, '{"id":"501","name":"Анна П.","kept":false}'], 'a new person');
+  assert.deepStrictEqual(await phone('79990001002', 'ph2'), [true, '{"id":"502","name":"Мой Пётр","kept":false}'], 'a contact with a hidden number');
+  assert.deepStrictEqual(await phone('79990001003', 'ph3'), [true, '{"id":"503","name":"Ольга"}'], 'a contact with a number is not asked for');
+  assert.deepStrictEqual(await phone('79990001004', 'ph4'), [true, ''], 'nobody');
+  assert.deepStrictEqual([await phone('79990001000', 'ph5'), await phone('79990001009', 'ph6')], [[true, 'me'], [true, 'me']], 'the own number');
+  assert.deepStrictEqual(await b.evaluate(() => window.__gs.tel.log), ['add 79990001001', 'remove 501', 'add 79990001002', 'name 502 Мой Пётр', 'add 79990001004', 'add 79990001009'], 'the contacts end as they were');
+  await b.evaluate(() => { window.__gs.tel.fail = 'E_TOO_MANY_REQUESTS'; });
+  const lim = await phone('79990001005', 'ph7');
+  assert.ok(!lim[0] && /^E_STOP: /.test(lim[1]), 'a limit is an error, not «не найден»: ' + lim[1]);
+  await b.evaluate(() => { window.__gs.tel.fail = 'network'; });
+  assert.deepStrictEqual(await phone('79990001005', 'ph8'), [false, 'Ошибка Gem Space: network']);
+  const n0 = await b.evaluate(() => window.__gs.sent.length);
+  assert.deepStrictEqual(await send(b, '__hoviSendBg', 'tel:79990001001#501#Анна', 'Привет', 'tl1'), { token: 'tl1', ok: true, error: 'Анна П.' }, 'a chat is made, its name is told');
+  assert.ok((await send(b, '__hoviSendBg', 'tel:79990001001#501#Анна', 'Ещё', 'tl2')).ok);
+  assert.deepStrictEqual(await b.evaluate((n) => [window.__gs.tel.made, window.__gs.sent.slice(n).map((x) => x.groupId)], n0), [[['me,501', 'group.private.single']], ['p501', 'p501']], 'one chat, both messages in it');
+  for (const [code, want] of [['E_DAILY_CREATED_P2P_GROUP_LIMIT_EXCEEDED', /^E_NEWCHATS: /], ['NO_RIGHTS', /^E_CLOSED: /], ['E_OTHER', /^E_OTHER: /]]) {
+    await b.evaluate((c) => { window.__gs.tel.made_fail = c; }, code);
+    const no = await send(b, '__hoviSendBg', 'tel:79990001007#507#', 'Привет', 'tl' + code);
+    assert.ok(!no.ok && want.test(no.error), code + ': ' + no.error);
+  }
+  assert.strictEqual((await send(b, '__hoviSendBg', 'tel:79990001007##', 'Привет', 'tl9')).error, 'Номер не проверен');
+  assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), n0 + 2, 'nothing else is sent');
+  await b.evaluate(() => { delete window.__gsStores.UsersStore.Me; window.__gsStores.GroupsStore.data.delete('p501'); });
+  console.log('ok  a number is looked up without a trace in the contacts, a new chat is made and written to');
 
   // ---- the account's own name and number, for the list in the settings ----
   const own = await b.evaluate(() => {

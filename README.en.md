@@ -114,7 +114,8 @@ They work from the page notifications while Hivo Space is running (on iPhone, wh
 
 ### Broadcasts
 
-- **A broadcast** of one text to selected chats of all accounts: by labels, by unread, or with checkmarks. `{name}` is replaced with the name from the chat. It goes only to chats that already have a conversation, and nothing is sent to new contacts.
+- **A broadcast** of one text to selected chats of all accounts: by labels, by unread, or with checkmarks. `{name}` is replaced with the name from the chat.
+- **A broadcast by phone number**: paste a list of numbers or a file, Hivo Space checks which of them have a Gem Space account and writes to those found. The check goes one number at a time with pauses and leaves nobody in the contacts; a number is never written to twice. Gem Space has a daily limit on new chats: once it is reached, that account's remaining numbers are skipped.
 - **"Forward without name"** in the message menu, like "hide sender" in Telegram: the message goes to the selected chats of the account as a new message, without "Forwarded from". Up to 10 messages at once, photos and files without re-uploading.
 - **It protects the account from a ban**: a random pause of 25–70 seconds (never less than 20), a 3–6 minute break after every 10 messages, no more than 30 per hour and 50 per day per account (up to 150). The limits are shared by broadcasts and forwarding. After a restriction from Gem Space or three errors in a row, sending stops. The progress and a "Stop" button are visible at the top.
 

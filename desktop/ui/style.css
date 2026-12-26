@@ -1307,6 +1307,13 @@ body.lock { display: grid; place-items: center; min-height: 100%; padding: 16px;
 .bc-tags .st { color: #fff; background: color-mix(in srgb, var(--c) 74%, #000); }
 .bc-tags .st i { display: none; }
 .bc-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.bc-page #bc-src { margin-bottom: 14px; }
+label.bc-chip { cursor: pointer; }
+#bc-ntold { margin-top: 8px; } .bc-nacc { margin: 14px 0 0; font-size: 14px; } .bc-nacc b { display: block; margin-bottom: 8px; font-weight: 600; }
+.bc-nst { flex: none; max-width: 45%; color: var(--muted); font-size: 13px; text-align: right; }
+.bc-nst.yes { color: var(--ok); } .bc-nst.err { color: var(--danger-text); }
+.bc-row.off { cursor: default; } .bc-row.off .bc-name { color: var(--muted); }
+.bc-page #bc-ncheck { margin: 4px 0 12px; } .bc-page #bc-nwhy:empty { display: none; }
 .bc-chip { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--plate); font-size: 14px; white-space: nowrap; transition: background var(--fast) var(--hv-ease-standard), transform var(--fast) var(--ease); }
 .bc-chip:hover { background: var(--plate-over); } .bc-chip:active { transform: scale(.97); }
 .bc-chip.accent { color: var(--accent-text); background: var(--accent-soft); }

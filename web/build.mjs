@@ -16,5 +16,7 @@ if (!app.includes("var VERSION = 'dev'")) throw new Error('hovi/app.js: VERSION 
 writeFileSync(dist + 'hovi/app.js', app.replace("var VERSION = 'dev'", "var VERSION = '" + version + "'"));
 mkdirSync(dist + 'hovi/fonts', { recursive: true });
 copyFileSync(here + '../desktop/ui/fonts/Nunito.woff2', dist + 'hovi/fonts/Nunito.woff2');
+// «По номерам»: the same rules as in the Windows rail
+copyFileSync(here + '../desktop/ui/numbers.js', dist + 'hovi/numbers.js');
 for (const f of readdirSync(here + '../shared')) if (f.endsWith('.js')) copyFileSync(here + '../shared/' + f, dist + 'hovi/shared/' + f);
 console.log('built', dist);

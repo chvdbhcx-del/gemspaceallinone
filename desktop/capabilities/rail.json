@@ -42,6 +42,7 @@
     "allow-backup-import",
     "allow-login-report",
     "allow-broadcast-send",
+    "allow-phone-check",
     "allow-send-wait",
     "allow-bc-save",
     "allow-bc-saved",
