@@ -22,18 +22,30 @@ const TAURI = () => {
     topics: [{ id: 'texts', name: '⚡ Заряды' }, { id: 'pay', name: '💳 Реквизиты' }],
     notes: [
       { id: 'n1', topic: 'texts', text: 'Напоминание об оплате: счёт действует до пятницы, потом цена может измениться.', at: now - 9e7 },
-      { id: 'n2', topic: 'texts', text: '', at: now - 9e6, file: { id: 'f1', name: 'Прайс декабрь.pdf', mime: 'application/pdf', size: 1258291, path: 'x' } },
+      { id: 'n2', topic: 'texts', text: '', at: now - 9e6, files: [{ id: 'f1', name: 'Прайс декабрь.pdf', mime: 'application/pdf', size: 1258291, path: 'x' }] },
       { id: 'n3', topic: 'texts', text: 'Добрый день! Ваш заказ собран, доставка завтра с 10 до 14.\nПодскажите, кто будет принимать?', at: now - 6e5 },
     ],
   };
-  const invoke = (cmd, args) => {
+  // a picture of its own for each file
+  const picture = async (id) => {
+    const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 }), g = c.getContext('2d'), n = [...id].reduce((s, x) => s * 7 + x.charCodeAt(0), 0);
+    g.fillStyle = `hsl(${(n * 47) % 360} 55% 55%)`; g.fillRect(0, 0, 300, 200);
+    g.fillStyle = `hsl(${(n * 47 + 60) % 360} 70% 75%)`; g.beginPath(); g.arc(120 + (n % 60), 110, 60, 0, 7); g.fill();
+    return (await new Promise((ok) => c.toBlob(ok))).arrayBuffer();
+  };
+  const invoke = (cmd, args, opts) => {
     window.__calls.push([cmd, args]);
     if (window.__fail[cmd]) return Promise.reject(window.__fail[cmd]);
     if (cmd === 'draft_get') return Promise.resolve(JSON.parse(JSON.stringify(window.__doc)));
     if (cmd === 'draft_accounts') return Promise.resolve(window.__accounts);
     if (cmd === 'draft_menu') return Promise.resolve({ open: false, here: false, esc: false });
     if (cmd === 'draft_save') window.__doc = args.doc;
-    if (cmd === 'draft_pick') return Promise.resolve([{ id: 'f2', name: 'Договор.docx', mime: '', size: 20480, path: 'y' }]);
+    if (cmd === 'draft_pick') return Promise.resolve(window.__pick || [{ id: 'f2', name: 'Договор.docx', mime: '', size: 20480, path: 'y' }]);
+    if (cmd === 'draft_put') {
+      const name = new TextDecoder().decode(Uint8Array.from(atob(opts.headers.name), (c) => c.charCodeAt(0)));
+      return Promise.resolve({ id: 'p' + window.__calls.length, name, mime: /png$/.test(name) ? 'image/png' : 'image/jpeg', size: args.length, path: 'z' });
+    }
+    if (cmd === 'draft_file') return picture(args.id);
     return Promise.resolve(null);
   };
   window.__TAURI__ = {
@@ -85,6 +97,8 @@ const TAURI = () => {
   await step('a note goes into the open chat; a refusal is shown', async () => {
     await press(p.locator('.note').first(), 'Вставить в открытый чат');
     assert.match((await p.calls('draft_insert'))[0].text, /^Напоминание/);
+    await press(p.locator('.note').nth(1), 'Вставить в открытый чат');
+    assert.deepEqual((await p.calls('draft_insert'))[1], { text: '', notes: ['n2'] }, 'a file goes there too');
     await p.evaluate(() => { window.__fail.draft_insert = 'Сначала откройте аккаунт'; });
     await press(p.locator('.note').first(), 'Вставить в открытый чат');
     await p.getByText('Сначала откройте аккаунт').waitFor();
@@ -144,7 +158,7 @@ const TAURI = () => {
     assert.equal(await p.locator('#text').inputValue(), 'недописано');
     await p.getByRole('button', { name: 'Вернуть' }).click();
     assert.equal((await p.doc()).topics.length, 3);
-    assert.equal((await p.doc()).notes.at(-1).file.name, 'Договор.docx');
+    assert.equal((await p.doc()).notes.at(-1).files[0].name, 'Договор.docx');
   });
   await step('the header drags the window', async () => {
     await p.locator('.grip').hover(); await p.mouse.down(); await p.mouse.up();
@@ -292,13 +306,102 @@ const TAURI = () => {
     await s.keyboard.press('Enter');
     assert.deepEqual((await s.doc()).notes.find((n) => n.id === 'c1').from, from);
   });
+  // what Ctrl+V gives the page: a copied picture is image.png, files have their names
+  const paste = (pg, files, text = '') => pg.evaluate(([files, text]) => {
+    const d = new DataTransfer();
+    if (text) d.setData('text/plain', text);
+    for (const [name, type] of files) d.items.add(new File(['x'.repeat(5000)], name, { type }));
+    const e = new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true });
+    document.querySelector('#text').dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [files, text]);
+  await step('a pasted picture is kept at once, several together are one pack; a text is left to the field', async () => {
+    const s = await page('draft.html', 396, 576);
+    await s.waitForSelector('.note');
+    await s.locator('#text').fill('недописано');
+    assert(await paste(s, [['image.png', 'image/png']]));
+    await s.waitForFunction(() => window.__doc.notes.length === 4);
+    assert.match((await s.doc()).notes.at(-1).files[0].name, /^Фото \d\d\.\d\d \d\d-\d\d-\d\d\.png$/);
+    assert(await paste(s, [1, 2, 3, 4].map((i) => [`photo_${i}.jpg`, 'image/jpeg'])));
+    await s.waitForFunction(() => window.__doc.notes.length === 5);
+    const pack = (await s.doc()).notes.at(-1);
+    assert.deepEqual(pack.files.map((f) => f.name), ['photo_1.jpg', 'photo_2.jpg', 'photo_3.jpg', 'photo_4.jpg']);
+    assert.equal(await s.locator('.note').last().locator('.pics span').count(), 4);
+    await s.waitForFunction(() => [...document.querySelectorAll('.pic, .pics span')].every((x) => /^url/.test(getComputedStyle(x).backgroundImage)));
+    assert.equal(await s.locator('#text').inputValue(), 'недописано');
+    if (shots) await s.screenshot({ path: path.join(shots, 'pack.png'), omitBackground: true });
+    await press(s.locator('.note').last(), 'Вставить в открытый чат');
+    assert.deepEqual((await s.calls('draft_insert')).at(-1), { text: '', notes: [pack.id] });
+    await press(s.locator('.note').last(), 'Копировать файлы');
+    assert.deepEqual((await s.calls('draft_copy_file')).at(-1), { note: pack.id });
+    assert.equal(await paste(s, [['image.png', 'image/png']], 'ячейка'), false, 'a table cell comes as a picture too: its text wins');
+    await s.evaluate(() => { window.__pick = Array.from({ length: 31 }, (_, i) => ({ id: 'k' + i, name: `${i}.jpg`, mime: 'image/jpeg', size: 9, path: 'x' })); });
+    await s.locator('#attach').click();
+    await s.waitForFunction(() => window.__doc.notes.length === 7);
+    assert.deepEqual((await s.doc()).notes.slice(-2).map((n) => n.files.length), [30, 1]);
+    await s.evaluate(() => { window.__fail.draft_put = 'Файл «a.png» больше 30 МБ'; });
+    await paste(s, [['a.png', 'image/png']]);
+    await s.getByText('больше 30 МБ').waitFor();
+    assert.equal((await s.doc()).notes.length, 7);
+    await seen(s, allowed('draft.json'));
+  });
+  await step('several notes: one account for all, all into the chat, deleted and back', async () => {
+    const s = await page('draft.html', 396, 576);
+    await s.waitForSelector('.note');
+    const note = s.locator('.note');
+    await note.last().click({ button: 'right' }); await s.getByRole('menuitem', { name: 'Выбрать' }).click();
+    assert.equal(await s.locator('#count').textContent(), 'Выбрано: 1');
+    assert(await s.locator('#form').isHidden());
+    await note.first().click();
+    assert.equal(await s.locator('#count').textContent(), 'Выбрано: 2');
+    if (shots) await s.screenshot({ path: path.join(shots, 'picked.png'), omitBackground: true });
+    await s.locator('#pickAcc').click();
+    await s.locator('.acc', { hasText: 'Рабочий' }).waitFor();
+    if (shots) await s.screenshot({ path: path.join(shots, 'picked-account.png'), omitBackground: true });
+    await s.locator('.acc', { hasText: 'Рабочий' }).click();
+    assert.deepEqual((await s.doc()).notes.map((n) => n.from && n.from.acc), ['a2', undefined, 'a2']);
+    assert(await s.locator('#picked').isHidden(), 'done: the field is back');
+    await s.getByRole('button', { name: 'Вернуть' }).click();
+    assert.deepEqual((await s.doc()).notes.map((n) => n.from), [undefined, undefined, undefined]);
+    // Ctrl+click begins too; all of them; Esc leaves only the selecting
+    await note.nth(1).click({ modifiers: ['Control'] });
+    await s.locator('#pickAll').click();
+    assert.equal(await s.locator('.check[aria-checked=true]').count(), 3);
+    await s.keyboard.press('Escape');
+    assert.equal(await s.locator('.check').count(), 0);
+    assert.equal((await s.calls('draft_hide')).length, 0);
+    await note.nth(1).click({ modifiers: ['Control'] });
+    await note.nth(1).click();
+    assert(await s.locator('#pickAcc').isDisabled(), 'nothing is selected');
+    await s.locator('#pickAll').click();
+    await s.locator('#pickInsert').click();
+    const sent = (await s.calls('draft_insert')).at(-1);
+    assert.deepEqual(sent.notes, ['n2']);
+    assert.match(sent.text, /^Напоминание[^]*\n\nДобрый день/);
+    await s.waitForSelector('#picked', { state: 'hidden' });
+    await note.first().click({ modifiers: ['Control'] }); await note.last().click();
+    await s.locator('#pickDel').click();
+    assert.deepEqual((await s.doc()).notes.map((n) => n.id), ['n2']);
+    await s.getByRole('button', { name: 'Вернуть' }).click();
+    assert.deepEqual((await s.doc()).notes.map((n) => n.id), ['n1', 'n2', 'n3']);
+    // the smallest window
+    await s.setViewportSize({ width: 336, height: 336 });
+    await note.last().click({ modifiers: ['Control'] });
+    assert.deepEqual(await s.evaluate(() => [...document.querySelectorAll('.acts, .acts button, .bar')].filter((x) => x.scrollWidth > x.clientWidth).length), 0);
+    const e = await page('draft.html', 336, 336, 'light', 'en-US');
+    await e.waitForSelector('.note');
+    await e.locator('.note').last().click({ modifiers: ['Control'] });
+    assert.deepEqual(await e.evaluate(() => [...document.querySelectorAll('.acts, .acts button, .bar')].filter((x) => x.scrollWidth > x.clientWidth).length), 0);
+    assert(!/[а-яё]/i.test(await e.locator('#picked').innerText()));
+    if (shots) await e.screenshot({ path: path.join(shots, 'picked-small.png'), omitBackground: true });
+  });
   await step('a right click on a note: its menu, and any account for it', async () => {
     const a = await page('draft.html', 396, 576);
     await a.waitForSelector('.note');
     const note = a.locator('.note').last(), item = (name) => a.locator('#menu').getByRole('menuitem', { name });
     const inside = () => a.evaluate(() => { const r = document.getElementById('menu').getBoundingClientRect(); return r.left >= 15 && r.top >= 15 && r.right <= innerWidth - 15 && r.bottom <= innerHeight - 15; });
     await note.locator('p').click({ button: 'right' });
-    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать', 'Вставить в открытый чат', 'Изменить', 'Аккаунт', 'Удалить']);
+    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать', 'Вставить в открытый чат', 'Изменить', 'Аккаунт', 'Выбрать', 'Удалить']);
     assert(await inside());
     if (shots) await a.screenshot({ path: path.join(shots, 'note-menu.png'), omitBackground: true });
     await item('Аккаунт').click();
@@ -324,7 +427,7 @@ const TAURI = () => {
     assert.equal((await a.doc()).notes.at(-1).from.acc, 'a2');
     // a file, the other items, Esc
     await a.locator('.note').nth(1).click({ button: 'right' });
-    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать файл', 'Аккаунт', 'Удалить']);
+    assert.deepEqual(await a.locator('#menu button > span').allTextContents(), ['Копировать файл', 'Вставить в открытый чат', 'Аккаунт', 'Выбрать', 'Удалить']);
     await item('Копировать файл').click();
     assert.equal((await a.calls('draft_copy_file')).length, 1);
     await note.click({ button: 'right' }); await item('Аккаунт').click(); await a.locator('.back').click(); await item('Изменить').click();

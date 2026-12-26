@@ -84,6 +84,8 @@ fn main() {
         "draft_set",
         "draft_menu",
         "draft_pick",
+        "draft_put",
+        "draft_file",
         "draft_copy_file",
         "draft_insert",
     ])))

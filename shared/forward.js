@@ -1146,6 +1146,31 @@
     return (body ? [textPayload(body)] : []).concat(ups.map(function (u) { return Object.assign({}, u, { comment: '' }); }));
   }
 
+  // Files of «Черновик» (Windows, lib.rs files_insert) for the open chat: into Gem Space's own window for sending
+  // files, as if they were dropped on the chat, so that several photos go as one album. What is in the message field
+  // becomes their caption there. The user sends them. "E_FILES" = this page has not got their bytes yet.
+  window.__hoviPutFiles = function (files, token) {
+    function answer(ok, error) {
+      try { if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' }); } catch (e) {}
+    }
+    try {
+      if (!internals(true) || typeof GD.messaging.sendFiles !== 'function') return answer(false, 'Gem Space изменился, файлы сейчас не вставить. Скопируйте их и вставьте в чат: Ctrl+V');
+      var id = ROOT.GroupsStore.activeGroupId, g = id && ROOT.GroupsStore.getGroupById(id);
+      if (!g || !window.__hoviCanWrite || !window.__hoviCanWrite()) return answer(false, 'Откройте чат, в который вставить файлы');
+      if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return answer(false, 'Нельзя писать в этот чат');
+      var open = function () { var p = get(get(ROOT, 'App'), 'popups'), d = p && get(p, 'data'); return d ? d.length : 0; };
+      if (open()) return answer(false, 'В Gem Space уже открыто окно. Закройте его и нажмите ещё раз');
+      if (files.some(function (f) { return !(bcFiles[f.id] && bcFiles[f.id].ready); })) return answer(false, 'E_FILES');
+      var list = files.map(function (f) {
+        var file = new File(bcFiles[f.id].parts, f.name, { type: f.mime || 'application/octet-stream' });
+        delete bcFiles[f.id];
+        return file;
+      });
+      GD.messaging.sendFiles({ groupId: id, files: list });
+      answer(true, '');
+    } catch (e) { answer(false, 'Ошибка: ' + ((e && e.message) || e)); }
+  };
+
   var bgBusy = false;
   // `files` (may be missing): [{ id, name, mime, size, blob? }]; "E_FILES" = this page has not got their bytes yet
   // `since` (a repeat, may be missing): when our first message went; "E_ANSWERED" = somebody wrote after it

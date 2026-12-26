@@ -2790,6 +2790,55 @@ async fn template_insert(app: AppHandle, account: Option<String>, name: Option<S
     }
 }
 
+/// Hands files over to the chat open in the open account, all together: its page puts them into Gem Space's own
+/// window for sending files (shared/forward.js, `__hoviPutFiles`), and the user presses "Отправить" there.
+async fn files_insert(app: &AppHandle, files: &[bcfiles::File]) -> Result<(), String> {
+    let account = app.state::<AppState>().store.lock().unwrap().active.clone().ok_or("Сначала откройте аккаунт")?;
+    let (mut reserved, rx) = Reserved::take(app, &account, None, "Аккаунт ещё занят предыдущим сообщением")?;
+    switch_to(app, &account)?;
+    wait_loaded(app, &account, false).await?;
+    let wv = loaded_page(app, &account)?;
+    let panel = app.state::<AppState>().live.lock().unwrap().panel;
+    let list = bcfiles::for_page(files);
+    let ask = |token: &str| {
+        let jk = serde_json::Value::from(token).to_string();
+        format!(
+            "{}if (window.__hoviPutFiles) window.__hoviPutFiles({list}, {jk}); \
+             else if (window.__gemspaceSent) window.__gemspaceSent({{ token: {jk}, ok: false, error: 'Страница ещё не загрузилась' }});",
+            focus_js(panel)
+        )
+    };
+    let wait = std::time::Duration::from_secs(20);
+    let _ = wv.eval(ask(&reserved.token));
+    let mut answer = tokio::time::timeout(wait, rx).await;
+    // a chat is open and can take them: now their bytes
+    if matches!(&answer, Ok(Ok((false, e))) if e.starts_with("E_FILES")) {
+        let rx = reserved.renew();
+        for f in files {
+            let file = f.clone();
+            let parts = tauri::async_runtime::spawn_blocking(move || bcfiles::parts(&file)).await.map_err(|e| e.to_string())??;
+            for part in parts {
+                let _ = wv.eval(part);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+        let _ = wv.eval(ask(&reserved.token));
+        // the page takes in what it was handed before it answers
+        answer = tokio::time::timeout(wait + std::time::Duration::from_millis(files.iter().map(|f| f.size).sum::<u64>() / 5000), rx).await;
+    }
+    drop(reserved);
+    match answer {
+        Ok(Ok((true, _))) => {
+            if app.state::<AppState>().store.lock().unwrap().active.as_deref() == Some(account.as_str()) {
+                let _ = wv.set_focus();
+            }
+            Ok(())
+        }
+        Ok(Ok((false, error))) => Err(if error.is_empty() { "Не вставлено".into() } else { error.chars().take(200).collect() }),
+        _ => Err("Страница не ответила".into()),
+    }
+}
+
 /// The open chat may be behind the settings, a module or the search: the rail closes them, so that a text put into
 /// the chat is seen at once. A sheet with a form stays open (app.js `uncover`), and then nothing is put in.
 async fn uncover_chat(app: &AppHandle) -> Result<(), String> {
@@ -4172,6 +4221,8 @@ pub fn run() {
             draft::draft_menu,
             draft::acc_draft,
             draft::draft_pick,
+            draft::draft_put,
+            draft::draft_file,
             draft::draft_copy_file,
             draft::draft_insert,
             restart_app

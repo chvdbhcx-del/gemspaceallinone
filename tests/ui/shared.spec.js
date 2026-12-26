@@ -78,11 +78,12 @@ function fakeGemSpace() {
       updateOldOrFakeMessages() {},
       handleMessageError() {},
       canSendMessage() { return { result: true }; },
+      sendFiles({ groupId, files }) { window.__gs.window = { groupId, files: files.map((f) => [f.name, f.type, f.size]) }; stores.App.popups.data.push({}); },
     },
     app: { openPopup() { return { close() {} }; } },
     group: groupSvc,
   };
-  const stores = window.__gsStores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {} };
+  const stores = window.__gsStores = { GroupsStore: { data: groups, isLoading: false, activeGroupId: 'g1', getGroupById: (id) => groups.get(id) }, UsersStore: {}, App: { popups: { data: [] } } };
   // the uploader: a file named «сбой» is refused, any other gets an address
   const up = { uploadFileWithUrl: async (file, name, type) => {
     window.__gs.up = (window.__gs.up || []).concat([[name, type, file.size]]);
@@ -209,6 +210,22 @@ async function main() {
   assert.deepStrictEqual(files.up, [['фото.png', 'image/png', PNG.length], ['прайс.pdf', 'application/pdf', 6]], 'each file is uploaded once');
   assert.deepStrictEqual(files.sent.map((x) => [x.payloadType, x.text || x.comment, x.fileSize || 0]), [['Image', 'Смотрите', PNG.length], ['RichText', 'Прайс', 0], ['Image', '', PNG.length], ['File', '', 6]], 'caption with one file, text first with several');
   assert.ok(files.sent[0].graphicSize.width > 0 && files.sent[0].uploaded && /фото\.png$/.test(files.sent[0].url), 'the photo carries its size and address');
+  // ---- files of «Черновик» go together into Gem Space's own window, unsent ----
+  const putF = (token, files) => b.evaluate(([k, f]) => window.__hoviPutFiles(f, k), [token, files]).then(() => answer(b, token)).then((x) => x.error);
+  const sentBefore = await b.evaluate(() => window.__gs.sent.length);
+  const both = [{ ...pic, id: 'd1' }, { ...doc, id: 'd2' }];
+  assert.strictEqual(await putF('dp1', both), 'E_FILES');
+  await part('d1', PNG64, true, true);
+  await part('d2', Buffer.from('%PDF-1').toString('base64'), true, true);
+  assert.strictEqual(await putF('dp2', both), '');
+  assert.deepStrictEqual(await b.evaluate(() => window.__gs.window), { groupId: 'g1', files: [['фото.png', 'image/png', PNG.length], ['прайс.pdf', 'application/pdf', 6]] });
+  assert.match(await putF('dp3', both), /уже открыто окно/, 'the first is not sent yet');
+  await b.evaluate(() => { window.__gsStores.App.popups.data = []; window.__gsStores.GroupsStore.activeGroupId = null; });
+  assert.match(await putF('dp4', both), /^Откройте чат/);
+  await b.evaluate(() => { window.__gsStores.GroupsStore.activeGroupId = 'g1'; });
+  assert.strictEqual(await putF('dp5', both), 'E_FILES', 'the bytes are not kept');
+  assert.strictEqual(await b.evaluate(() => window.__gs.sent.length), sentBefore, 'nothing is sent');
+  console.log('ok  files of the notes go into the window of the open chat, all at once');
   const bad1 = { id: 'f3', name: 'сбой.pdf', mime: 'application/pdf', size: 3 };
   await part('f3', Buffer.from('abc').toString('base64'), true, true);
   const upErr = await sendF('Кафе «Терраса»', 'Прайс', 'bf5', [bad1]);
