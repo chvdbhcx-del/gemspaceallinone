@@ -224,6 +224,7 @@ if ($p) {
   Shot '15-account-chosen' (Around $p)
   Check (((Get-Content "$data/draft.json" -Raw -Encoding utf8 | ConvertFrom-Json).doc.notes | Where-Object { $_.from.acc -eq 'shot2' }).Count -eq 1) 'the note keeps the account chosen for it'
   # several: «Select» is the fourth item of a note with a file, then «Select all», «Account», the second account
+  Start-Sleep 5 # the message with «Undo» lies over the last note
   Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
   [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
   Click ($p[0] + $p[2] - 95) ($p[1] + $p[3] - 83)

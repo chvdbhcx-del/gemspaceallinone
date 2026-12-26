@@ -384,6 +384,12 @@ const TAURI = () => {
     assert.deepEqual((await s.doc()).notes.map((n) => n.id), ['n2']);
     await s.getByRole('button', { name: 'Вернуть' }).click();
     assert.deepEqual((await s.doc()).notes.map((n) => n.id), ['n1', 'n2', 'n3']);
+    // at the end of a long list the last note stays whole when it gets the line of an account
+    await s.setViewportSize({ width: 396, height: 336 });
+    await s.evaluate(() => { const n = document.getElementById('notes'); n.scrollTop = n.scrollHeight; });
+    await note.last().click({ button: 'right' }); await s.getByRole('menuitem', { name: 'Аккаунт' }).click();
+    await s.locator('.acc', { hasText: 'Анна' }).click();
+    assert(await s.evaluate(() => { const n = document.getElementById('notes'); return n.scrollHeight - n.scrollTop - n.clientHeight < 4; }), 'still at the end');
     // the smallest window
     await s.setViewportSize({ width: 336, height: 336 });
     await s.evaluate(() => { const n = document.getElementById('notes'); n.scrollTop = n.scrollHeight; });

@@ -455,6 +455,8 @@ function drawNotes(bottom) {
     if (!list.length) picked = null;
   }
   const at = notes.scrollTop;
+  // a list at its end stays there when a note grows (an account's line)
+  bottom = bottom || (at > 0 && notes.scrollHeight - at - notes.clientHeight < 4);
   notes.replaceChildren();
   if (!list.length) {
     const empty = make('div', 'hv-empty');
