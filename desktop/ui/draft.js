@@ -340,7 +340,11 @@ function pick(ids) {
   if (ids) stopEdit();
   picked = ids && new Set(ids);
   drawNotes();
-  if (!ids) field.focus();
+  if (!ids) return field.focus();
+  // the rows of buttons are taller than the field: the note they came for stays above them
+  footRoom();
+  const first = notes.querySelector('.note.on');
+  if (first) first.scrollIntoView({ block: 'nearest' });
 }
 function pickOne(n) {
   if (!picked.delete(n.id)) picked.add(n.id);
@@ -560,9 +564,10 @@ $('head').addEventListener('mousedown', (e) => {
   if (e.button === 0 && !e.target.closest('button, input')) { e.preventDefault(); invoke('draft_drag').catch(console.error); }
 });
 // the notes end above the capsules at the bottom, which grow with the text
+function footRoom() { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); }
 new ResizeObserver(() => {
   const list = $('notes'), last = list.scrollHeight - list.scrollTop - list.clientHeight < 4;
-  document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px');
+  footRoom();
   if (last) list.scrollTop = list.scrollHeight;
 }).observe($('foot'));
 // the edges and corners resize the window, which has no frame of its own

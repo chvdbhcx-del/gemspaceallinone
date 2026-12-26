@@ -215,16 +215,17 @@ if ($b) { Click ($b[0] + 34) ($b[1] + 34); Start-Sleep 3 }
 $p = Panel
 Check ($null -ne $p) 'the notes open with accounts in the app'
 if ($p) {
+  # the last note is a picture, its menu has no «Edit»: «Account» is the third item
   Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
-  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
   Shot '14-accounts' (Around $p)
   # «back», «no account», the first, the second
   [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
   Shot '15-account-chosen' (Around $p)
   Check (((Get-Content "$data/draft.json" -Raw -Encoding utf8 | ConvertFrom-Json).doc.notes | Where-Object { $_.from.acc -eq 'shot2' }).Count -eq 1) 'the note keeps the account chosen for it'
-  # several: «Select» is the fifth item, then «Select all», «Account», the second account
+  # several: «Select» is the fourth item of a note with a file, then «Select all», «Account», the second account
   Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
-  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
   Click ($p[0] + $p[2] - 95) ($p[1] + $p[3] - 83)
   Shot '16-selected' (Around $p)
   Click ($p[0] + 80) ($p[1] + $p[3] - 38); Start-Sleep 1

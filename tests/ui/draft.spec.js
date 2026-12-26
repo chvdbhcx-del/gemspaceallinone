@@ -386,7 +386,9 @@ const TAURI = () => {
     assert.deepEqual((await s.doc()).notes.map((n) => n.id), ['n1', 'n2', 'n3']);
     // the smallest window
     await s.setViewportSize({ width: 336, height: 336 });
+    await s.evaluate(() => { const n = document.getElementById('notes'); n.scrollTop = n.scrollHeight; });
     await note.last().click({ modifiers: ['Control'] });
+    assert(await s.evaluate(() => document.querySelector('.note.on').getBoundingClientRect().bottom <= document.querySelector('.bar').getBoundingClientRect().top), 'the note stays above the buttons');
     assert.deepEqual(await s.evaluate(() => [...document.querySelectorAll('.acts, .acts button, .bar')].filter((x) => x.scrollWidth > x.clientWidth).length), 0);
     const e = await page('draft.html', 336, 336, 'light', 'en-US');
     await e.waitForSelector('.note');
