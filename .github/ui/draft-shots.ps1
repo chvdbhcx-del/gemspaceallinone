@@ -96,7 +96,7 @@ $text = [Windows.Forms.Clipboard]::GetText()
 Check ($text -like 'Добрый день!*') "a note is copied (the clipboard: $($text.Length) characters)"
 Shot '6-copied' (Around $p)
 Move-To ($p[0] + 150) ($p[1] + 385); Start-Sleep -Milliseconds 500
-Click ($p[0] + 328) ($p[1] + 381)
+Click ($p[0] + 300) ($p[1] + 381)
 $files = [Windows.Forms.Clipboard]::GetFileDropList()
 Check ($files.Count -eq 1 -and (Test-Path -LiteralPath $files[0]) -and $files[0].EndsWith('Прайс декабрь.pdf')) "a file is copied as a file ($($files.Count))"
 
@@ -131,6 +131,29 @@ Click ($m[0] + 200) ($m[1] + $m[3] - 38)
 [Windows.Forms.Clipboard]::SetText('Новая заметка с Windows'); [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -Milliseconds 400
 [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2
 Check ((Get-Content "$data/draft.json" -Raw -Encoding utf8) -match 'Новая заметка с Windows') 'Enter saves a note'
+# pictures: a copied one, three files copied in Explorer, and «Paste» of the field's own menu
+function Notes { , @((Get-Content "$data/draft.json" -Raw -Encoding utf8 | ConvertFrom-Json).doc.notes) }
+function Picture($color) {
+  $i = New-Object Drawing.Bitmap 640, 420; $g = [Drawing.Graphics]::FromImage($i); $g.Clear($color)
+  $g.FillEllipse([Drawing.Brushes]::White, 220, 110, 200, 200); $g.Dispose(); $i
+}
+$was = (Notes).Count
+[Windows.Forms.Clipboard]::SetImage((Picture 'SteelBlue')); [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep 3
+$n = Notes
+Check ($n.Count -eq $was + 1 -and $n[-1].files.Count -eq 1 -and (Test-Path -LiteralPath $n[-1].files[0].path)) "Ctrl+V of a copied picture makes a note ($($n[-1].files[0].name))"
+$list = New-Object Collections.Specialized.StringCollection
+foreach ($c in 'IndianRed', 'SeaGreen', 'Goldenrod') { $f = "$env:TEMP/$c.png"; (Picture $c).Save($f); $list.Add((Resolve-Path $f).Path) | Out-Null }
+[Windows.Forms.Clipboard]::SetFileDropList($list); [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep 3
+$n = Notes
+Check ($n.Count -eq $was + 2 -and $n[-1].files.Count -eq 3) "three files pasted together are one note ($($n[-1].files.Count))"
+Shot '9a-pasted' (Around $m)
+Move-To ($m[0] + 150) ($m[1] + $m[3] - 110); Start-Sleep -Milliseconds 500
+Shot '9b-pack' (Around $m)
+[Windows.Forms.Clipboard]::SetImage((Picture 'SlateBlue'))
+Click ($m[0] + 200) ($m[1] + $m[3] - 38) -Right
+Start-Sleep 1; Shot '9c-field-menu'
+[Windows.Forms.SendKeys]::SendWait('p'); Start-Sleep 3
+Check ((Notes).Count -eq $was + 3) '«Paste» of the menu of the field takes a picture too'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Check ($null -eq (Panel)) 'Esc closes the window'
 
@@ -192,12 +215,24 @@ if ($b) { Click ($b[0] + 34) ($b[1] + 34); Start-Sleep 3 }
 $p = Panel
 Check ($null -ne $p) 'the notes open with accounts in the app'
 if ($p) {
+  # the last note is a picture, its menu has no «Edit»: «Account» is the third item
   Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
-  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
   Shot '14-accounts' (Around $p)
   # «back», «no account», the first, the second
   [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
   Shot '15-account-chosen' (Around $p)
   Check (((Get-Content "$data/draft.json" -Raw -Encoding utf8 | ConvertFrom-Json).doc.notes | Where-Object { $_.from.acc -eq 'shot2' }).Count -eq 1) 'the note keeps the account chosen for it'
+  # several: «Select» is the fourth item of a note with a file, then «Select all», «Account», the second account
+  Start-Sleep 5 # the message with «Undo» lies over the last note
+  Click ($p[0] + 60) ($p[1] + $p[3] - 100) -Right
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 1
+  Click ($p[0] + $p[2] - 95) ($p[1] + $p[3] - 83)
+  Shot '16-selected' (Around $p)
+  Click ($p[0] + 80) ($p[1] + $p[3] - 38); Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}'); Start-Sleep 2
+  Shot '17-all-with-account' (Around $p)
+  $n = Notes
+  Check ($n.Count -gt 3 -and @($n | Where-Object { $_.from.acc -ne 'shot2' }).Count -eq 0) "one account is given to all $($n.Count) notes"
 }
 exit [int]($script:bad -gt 0)

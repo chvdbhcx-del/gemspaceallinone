@@ -13,6 +13,8 @@
     "allow-draft-hide",
     "allow-draft-drag",
     "allow-draft-pick",
+    "allow-draft-put",
+    "allow-draft-file",
     "allow-draft-copy-file",
     "allow-draft-insert"
   ]

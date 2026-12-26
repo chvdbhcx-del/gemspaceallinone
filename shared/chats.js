@@ -326,6 +326,8 @@
     }
     return best;
   }
+  // the open chat can be written to (shared/forward.js, files of «Черновик»)
+  window.__hoviCanWrite = function () { return !!composer(); };
   function fieldText(el) {
     return String(el.tagName === 'TEXTAREA' ? el.value : (el.innerText || el.textContent || '')).replace(/[\s​]+/g, ' ').trim();
   }

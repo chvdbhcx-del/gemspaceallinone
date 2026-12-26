@@ -60,10 +60,24 @@ pub struct Note {
     /// when it was written, ms
     #[serde(default)]
     pub at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<File>,
+    /// several that were added together are one pack; draft.json of 0.1.334 and older has a single `file`
+    #[serde(default, alias = "file", deserialize_with = "one_or_many", skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
+}
+
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<File>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Files {
+        Many(Vec<File>),
+        One(Option<File>),
+    }
+    Ok(match Files::deserialize(d)? {
+        Files::Many(all) => all,
+        Files::One(one) => one.into_iter().collect(),
+    })
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -99,14 +113,14 @@ impl Doc {
         let mut notes: Vec<Note> = Vec::new();
         for mut n in self.notes {
             n.text = n.text.trim().chars().take(TEMPLATE_MAX).collect();
-            n.file = n.file.and_then(|f| Some(File { path: place_of(files?, &f)?.display().to_string(), ..f }));
+            n.files = n.files.into_iter().filter_map(|f| Some(File { path: place_of(files?, &f)?.display().to_string(), ..f })).collect();
             n.from = n.from.filter(|s| safe_id(&s.acc) && !s.name.trim().is_empty()).map(|s| Source {
                 name: clean_name(&s.name, 80),
                 color: clean_color(&s.color),
                 chat: clean_name(&s.chat, 80),
                 acc: s.acc,
             });
-            if safe_id(&n.id) && (!n.text.is_empty() || n.file.is_some()) && topics.iter().any(|t| t.id == n.topic) && seen.insert(n.id.clone()) {
+            if safe_id(&n.id) && (!n.text.is_empty() || !n.files.is_empty()) && topics.iter().any(|t| t.id == n.topic) && seen.insert(n.id.clone()) {
                 notes.push(n);
             }
         }
@@ -133,7 +147,7 @@ impl Doc {
 
     /// For a backup: a file stays on its computer, so only the texts go.
     fn texts(mut self) -> Doc {
-        self.notes.iter_mut().for_each(|n| n.file = None);
+        self.notes.iter_mut().for_each(|n| n.files.clear());
         self.notes.retain(|n| !n.text.is_empty());
         self
     }
@@ -251,7 +265,7 @@ pub fn load(app: &AppHandle) {
     let doc = saved.doc.clean(Some(&files));
     for entry in std::fs::read_dir(&files).into_iter().flatten().flatten() {
         let id = entry.file_name().to_string_lossy().into_owned();
-        if safe_id(&id) && !doc.notes.iter().any(|n| n.file.as_ref().is_some_and(|f| f.id == id)) {
+        if safe_id(&id) && !doc.notes.iter().flat_map(|n| &n.files).any(|f| f.id == id) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -848,6 +862,15 @@ fn plain_name(name: &str) -> String {
     }
 }
 
+/// Writes a file that came as bytes into the app's folder, where the files of the notes are.
+fn keep_file(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<File, String> {
+    let (id, name) = (crate::store::new_id(), plain_name(name));
+    let dir = files_dir(app)?.join(&id);
+    let to = dir.join(&name);
+    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&to, bytes)).map_err(|e| format!("Не удалось сохранить «{name}»: {e}"))?;
+    Ok(File { id, ..File::at(&to)? })
+}
+
 /// «В черновик» in the menu of a message (shared/forward.js): keeps it in the topic «Из чатов» with the account it
 /// came from. Answers with the topic's name.
 #[tauri::command]
@@ -873,27 +896,21 @@ pub async fn acc_draft(app: AppHandle, webview: Webview, item: Taken) -> Result<
         now.1.extend(bytes);
         return Ok(String::new());
     }
-    let files = files_dir(&app)?;
     let file = if item.name.is_empty() {
         None
     } else {
         let (_, bytes) = st.draft.taking.lock().unwrap().remove(&acc).filter(|t| t.0 == item.key && !t.1.is_empty()).ok_or("Файл не получен")?;
-        let (id, name) = (crate::store::new_id(), plain_name(&item.name));
-        let to = files.join(&id).join(&name);
-        std::fs::create_dir_all(files.join(&id))
-            .and_then(|()| std::fs::write(&to, bytes))
-            .map_err(|e| format!("Не удалось сохранить «{name}»: {e}"))?;
-        Some(File { id, ..File::at(&to)? })
+        Some(keep_file(&app, &item.name, &bytes)?)
     };
     let note = Note {
         id: crate::store::new_id(),
         topic: CHATS.0.into(),
         text: item.text.trim().chars().take(TEMPLATE_MAX).collect(),
         at: crate::feed::now_ms(),
-        file,
+        files: file.into_iter().collect(),
         from: Some(Source { acc, name, color, chat: clean_name(&item.chat, 80) }),
     };
-    if note.text.is_empty() && note.file.is_none() {
+    if note.text.is_empty() && note.files.is_empty() {
         return Err("В сообщении нечего сохранить".into());
     }
     let (topic, note) = st.draft.saved.lock().unwrap().doc.take(note);
@@ -925,48 +942,103 @@ pub async fn draft_pick(app: AppHandle, window: WebviewWindow) -> Result<Vec<Fil
     Ok(out)
 }
 
-/// Copies the file of a note, as «Копировать» in Explorer does: Ctrl+V in a chat attaches it.
+/// A picture or a file pasted into the notes (Ctrl+V): its bytes are the body, its name is in the header `name`
+/// (UTF-8 in base64, as a header has only Latin letters).
 #[tauri::command]
-pub async fn draft_copy_file(app: AppHandle, window: WebviewWindow, note: String) -> Result<(), String> {
-    let file = app.state::<AppState>().draft.saved.lock().unwrap().doc.notes.iter().find(|n| n.id == note).and_then(|n| n.file.clone());
-    let file = file.ok_or("У заметки нет файла")?;
-    if !Path::new(&file.path).is_file() {
-        return Err(format!("Файл «{}» не найден на этом компьютере", file.name));
+pub async fn draft_put(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<File, String> {
+    let name = request.headers().get("name").and_then(|v| base64::engine::general_purpose::STANDARD.decode(v.as_bytes()).ok());
+    let name = name.and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.clone(),
+        // the way Tauri falls back to when its own protocol does not answer
+        tauri::ipc::InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(|_| "Файл не получен")?,
+    };
+    if bytes.is_empty() {
+        return Err(format!("Файл «{name}» пустой"));
     }
-    copy_file(&window, &file.path)
+    if bytes.len() as u64 > crate::bcfiles::MAX_FILE {
+        return Err(format!("Файл «{name}» больше 30 МБ"));
+    }
+    keep_file(&app, &name, &bytes)
 }
 
-/// «Вставить в чат»: puts the text into the message field of the chat open in Hivo Space, never sends it.
+/// The bytes of a note's picture, for its small copy in the list.
 #[tauri::command]
-pub async fn draft_insert(app: AppHandle, text: String) -> Result<(), String> {
+pub async fn draft_file(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+    let file = app.state::<AppState>().draft.saved.lock().unwrap().doc.notes.iter().flat_map(|n| &n.files).find(|f| f.id == id).cloned();
+    let file = file.ok_or("У заметки нет файла")?;
+    std::fs::read(&file.path).map(tauri::ipc::Response::new).map_err(|_| missing(&file))
+}
+
+fn missing(f: &File) -> String {
+    format!("Файл «{}» не найден на этом компьютере", f.name)
+}
+
+/// The files of these notes, in the order given; each is still where it was put.
+fn files_of(app: &AppHandle, notes: &[String]) -> Result<Vec<File>, String> {
+    let st = app.state::<AppState>();
+    let files: Vec<File> = {
+        let saved = st.draft.saved.lock().unwrap();
+        notes.iter().filter_map(|id| saved.doc.notes.iter().find(|n| n.id == *id)).flat_map(|n| n.files.clone()).collect()
+    };
+    match files.iter().find(|f| !Path::new(&f.path).is_file()) {
+        Some(f) => Err(missing(f)),
+        None => Ok(files),
+    }
+}
+
+/// Copies the files of a note, as «Копировать» in Explorer does: Ctrl+V in a chat attaches them.
+#[tauri::command]
+pub async fn draft_copy_file(app: AppHandle, window: WebviewWindow, note: String) -> Result<(), String> {
+    let files = files_of(&app, &[note])?;
+    if files.is_empty() {
+        return Err("У заметки нет файла".into());
+    }
+    copy_files(&window, &files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>())
+}
+
+/// «Вставить в чат»: puts the text into the message field of the chat open in Hivo Space, and the files of `notes`,
+/// all together, into Gem Space's own window for sending files, where the text is their caption. Never sends.
+#[tauri::command]
+pub async fn draft_insert(app: AppHandle, text: String, notes: Vec<String>) -> Result<(), String> {
     if crate::lock::is_locked(&app) {
         return Err("Hivo Space заблокирован".into());
     }
+    let files = files_of(&app, &notes)?;
+    if files.iter().map(|f| f.size).sum::<u64>() > crate::bcfiles::MAX_ALL {
+        return Err("Все файлы вместе больше 100 МБ".into());
+    }
     crate::show_main(&app);
     crate::uncover_chat(&app).await?;
-    crate::template_insert(app, None, None, text).await
+    if !text.trim().is_empty() {
+        crate::template_insert(app.clone(), None, None, text).await?;
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    crate::files_insert(&app, &files).await
 }
 
-/// The clipboard's CF_HDROP: a DROPFILES header (list at byte 20, wide characters), the path, two zeros.
+/// The clipboard's CF_HDROP: a DROPFILES header (list at byte 20, wide characters), each path with a zero after it, one more zero.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn drop_list(path: &str) -> Vec<u8> {
+fn drop_list(paths: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     for v in [20u32, 0, 0, 0, 1] {
         out.extend(v.to_le_bytes());
     }
-    for c in path.encode_utf16().chain([0, 0]) {
+    for c in paths.iter().flat_map(|p| p.encode_utf16().chain([0])).chain([0]) {
         out.extend(c.to_le_bytes());
     }
     out
 }
 
 #[cfg(windows)]
-fn copy_file(window: &WebviewWindow, path: &str) -> Result<(), String> {
+fn copy_files(window: &WebviewWindow, paths: &[&str]) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     const CF_HDROP: u32 = 15;
-    let list = drop_list(path);
+    let list = drop_list(paths);
     let owner = window.hwnd().map_err(|e| e.to_string())?.0;
     // another program may hold the clipboard for a moment
     let opened = (0..10).any(|i| {
@@ -1001,7 +1073,7 @@ fn copy_file(window: &WebviewWindow, path: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn copy_file(_window: &WebviewWindow, _path: &str) -> Result<(), String> {
+fn copy_files(_window: &WebviewWindow, _paths: &[&str]) -> Result<(), String> {
     Err("Файлы копируются только в Windows".into())
 }
 
@@ -1010,7 +1082,7 @@ mod tests {
     use super::*;
 
     fn note(id: &str, topic: &str, text: &str) -> Note {
-        Note { id: id.into(), topic: topic.into(), text: text.into(), at: 0, file: None, from: None }
+        Note { id: id.into(), topic: topic.into(), text: text.into(), at: 0, files: vec![], from: None }
     }
     fn file(id: &str, name: &str) -> File {
         File { id: id.into(), name: name.into(), mime: "application/pdf".into(), size: 1, path: "C:\\Windows\\system.ini".into() }
@@ -1033,12 +1105,27 @@ mod tests {
     #[test]
     fn a_file_is_only_ever_our_copy() {
         let dir = Path::new("files");
-        let with = |f: File| Doc { notes: vec![Note { file: Some(f), ..note("a", "texts", "") }], ..Doc::default() }.clean(Some(dir));
+        let with = |f: File| Doc { notes: vec![Note { files: vec![f], ..note("a", "texts", "") }], ..Doc::default() }.clean(Some(dir));
         let ok = with(file("f1", "Прайс.pdf"));
-        assert_eq!(ok.notes[0].file.as_ref().unwrap().path, dir.join("f1").join("Прайс.pdf").display().to_string());
+        assert_eq!(ok.notes[0].files[0].path, dir.join("f1").join("Прайс.pdf").display().to_string());
         for bad in [file("f1", "..\\..\\x.pdf"), file("f1", ".."), file("../f", "x.pdf"), file("f1", "C:x")] {
             assert!(with(bad).notes.is_empty());
         }
+    }
+
+    #[test]
+    fn one_file_of_before_and_a_pack() {
+        let f = r#"{"id":"f1","name":"a.jpg","mime":"image/jpeg","size":1,"path":"x"}"#;
+        let read = |files: &str| serde_json::from_str::<Note>(&format!(r#"{{"id":"a","topic":"texts"{files}}}"#)).unwrap().files.len();
+        assert_eq!(read(""), 0);
+        assert_eq!(read(r#","file":null"#), 0);
+        assert_eq!(read(&format!(r#","file":{f}"#)), 1);
+        assert_eq!(read(&format!(r#","files":[{f},{f}]"#)), 2);
+        let pack = Note { files: vec![file("f1", "a.jpg"), file("../f", "b.jpg"), file("f3", "c.jpg")], ..note("a", "texts", "") };
+        let back: Note = serde_json::from_str(&serde_json::to_string(&pack).unwrap()).unwrap();
+        assert_eq!(back, pack);
+        let doc = Doc { notes: vec![pack], ..Doc::default() }.clean(Some(Path::new("files")));
+        assert_eq!(doc.notes[0].files.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f1", "f3"]);
     }
 
     #[test]
@@ -1046,7 +1133,7 @@ mod tests {
         let mut here = Doc { notes: vec![note("a", "texts", "мой")], ..Doc::default() };
         let mut from = Doc { notes: vec![note("a", "texts", "старый"), note("b", "new", "ещё")], ..Doc::default() };
         from.topics.push(Topic { id: "new".into(), name: "Новая".into() });
-        from.notes.push(Note { file: Some(file("f", "x.pdf")), ..note("c", "texts", "") });
+        from.notes.push(Note { files: vec![file("f", "x.pdf")], ..note("c", "texts", "") });
         here.merge(from.texts());
         assert_eq!(here.notes, vec![note("a", "texts", "мой"), note("b", "new", "ещё")]);
         assert_eq!(here.topics.len(), 3);
@@ -1121,10 +1208,12 @@ mod tests {
 
     #[test]
     fn clipboard_block() {
-        let b = drop_list("C:\\я");
+        let b = drop_list(&["C:\\я"]);
         assert_eq!(b[..4], [20, 0, 0, 0]);
         assert_eq!(b[16..20], [1, 0, 0, 0]);
         assert_eq!(b.len(), 20 + 2 * (4 + 2));
         assert_eq!(b[b.len() - 4..], [0; 4]);
+        let two = drop_list(&["a", "b"]);
+        assert_eq!(two[20..], [b'a', 0, 0, 0, b'b', 0, 0, 0, 0, 0]);
     }
 }
