@@ -220,6 +220,9 @@ class MainActivity : AppCompatActivity() {
     // «Добавить фото или файл» of a broadcast: the open form takes what was picked
     private var bcPicked: ((List<Uri>) -> Unit)? = null
     private val bcPick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> bcPicked?.invoke(uris) }
+    // «Из файла» of «По номерам»: a list of phone numbers
+    private var numsPicked: ((Uri) -> Unit)? = null
+    private val numsPick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) numsPicked?.invoke(uri) }
 
     private val backupOpen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -773,6 +776,11 @@ class MainActivity : AppCompatActivity() {
             "template" -> editTemplate(meta.templates.firstOrNull())
             "pick" -> pickTemplate(a.id, "Ирина Морозова")
             "broadcast" -> { feedTab = "all"; openList(); broadcastDialog() }
+            "numbers" -> {
+                store.numbers.add("+7 999 000-10-01; Анна\n+7 999 000-10-02; Пётр\n+7 999 000-10-03\n+7 999 000-10-04; Ольга")
+                store.numbers.list.forEachIndexed { i, x -> if (i < 3) store.numbers.answer(x, if (i == 2) "" else "{\"id\":\"50$i\",\"name\":\"user$i\"}") }
+                bcSource = 1; feedTab = "all"; openList(); broadcastDialog()
+            }
             "bcwarn" -> bcWarn { }
             "actions" -> { feedTab = "all"; openList(); chatActions(a, "Ирина Морозова") }
             "labels" -> chatLabelsDialog(a, "Ирина Морозова")
@@ -2795,7 +2803,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Рассылка: the user's text to chats they picked, one by one, with random pauses ----------
-    // Only chats the accounts already list (never new contacts), within a daily limit per account. Each message
+    // To chats the accounts already list or to people found by phone number (Numbers.kt), within a daily limit per account. Each message
     // goes in the background: the account's page is loaded hidden if it sleeps (never opened, shown or focused)
     // and sends it through Gem Space's own messaging service without opening the chat (shared/forward.js,
     // __hoviSendBg). A page that cannot ("E_NOBG") is opened and types it (shared/chats.js, __gemspaceSend).
@@ -2811,14 +2819,210 @@ class MainActivity : AppCompatActivity() {
         val late = HashMap<String, String>()
         /** accounts whose chats failed for the account's own sake (bcAccountTrouble), and how often */
         val down = HashMap<String, Int>()
+        /** accounts with no new chats left today (Gem Space's own limit) */
+        val full = HashSet<String>()
     }
     private var bc: Bc? = null
     private val bcHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var bcCard: LinearLayout
 
-    private fun bcPersonal(text: String, name: String): String {
-        val first = name.replace(Regex("[«»\"“”]"), "").trim().split(Regex("\\s+")).firstOrNull().orEmpty()
-        return text.replace(Regex("\\{имя\\}", RegexOption.IGNORE_CASE), Regex.escapeReplacement(first))
+    private fun bcPersonal(text: String, name: String): String = Numbers.personal(text, name)
+
+    // ---------- «По номерам»: which phone numbers have a Gem Space account (Numbers.kt) ----------
+
+    /** the check that runs: one number at a time through one account's page */
+    private class NumsRun(val account: String) { var x: PhoneNumber? = null; var token = ""; var waitedMs = 0; var fails = 0; var done = 0; var stop = false; var restUntil = 0L }
+    private var numsRun: NumsRun? = null
+    private var numsReason = ""
+    /** what waits for the number on its way before it goes on (a broadcast's start) */
+    private var numsThen: (() -> Unit)? = null
+    /** redraws «По номерам» while the form shows it */
+    private var numsDraw: (() -> Unit)? = null
+
+    /** The accounts that write to numbers: the chosen ones that still exist, else the first. */
+    private fun numsAccounts(): List<String> = store.accounts.map { it.id }.filter { it in store.numbers.accounts }.ifEmpty { store.accounts.take(1).map { it.id } }
+
+    private fun numsCheck() {
+        val n = store.numbers
+        numsReason = if (bc?.done == false) "Идёт рассылка: проверить номера можно после неё." else ""
+        val account = numsAccounts().firstOrNull()
+        if (numsRun != null || numsReason.isNotEmpty() || account == null) { numsDraw?.invoke(); return }
+        n.list.forEach { if (it.state == "err") { it.state = ""; it.error = "" } }
+        numsRun = NumsRun(account)
+        numsStep()
+    }
+
+    /** Ends the check; [then] once the number on its way has its answer. */
+    private fun numsHalt(then: (() -> Unit)? = null) {
+        val run = numsRun
+        if (run == null) { then?.invoke(); return }
+        run.stop = true
+        numsThen = then
+        if (run.token.isEmpty()) numsEnd(run) else numsDraw?.invoke()
+    }
+
+    private fun numsEnd(run: NumsRun) {
+        if (numsRun !== run) return
+        numsRun = null
+        store.save()
+        numsDraw?.invoke()
+        val then = numsThen
+        numsThen = null
+        then?.invoke()
+    }
+
+    private fun numsStep() {
+        val run = numsRun ?: return
+        run.restUntil = 0
+        val x = store.numbers.list.firstOrNull { it.state.isEmpty() }
+        if (run.stop || x == null || isDestroyed) { numsEnd(run); return }
+        run.x = x
+        numsDraw?.invoke()
+        val id = run.account
+        if (store.find(id) == null) { numsAnswer(run, false, "E_ACCOUNT: Аккаунт удалён"); return }
+        // woken hidden, as for a broadcast (bcStep)
+        if (!views.containsKey(id)) {
+            if (id in crashed || !canLoad(id)) { numsAnswer(run, false, "E_ACCOUNT: Аккаунт не загружается в фоне, откройте его"); return }
+            createWebView(id); enforceSleep(); render()
+        }
+        val wv = views[id]
+        if (wv == null || id !in pageReady || id !in chatsSeen) {
+            if (run.waitedMs >= 30_000) { run.waitedMs = 0; numsAnswer(run, false, "Страница аккаунта не загрузилась"); return }
+            run.waitedMs += 500
+            bcHandler.postDelayed({ if (numsRun === run) numsStep() }, 500)
+            return
+        }
+        run.waitedMs = 0
+        val token = store.newId()
+        run.token = token
+        wv.evaluateJavascript(
+            "if (window.__hoviPhone) window.__hoviPhone('${x.phone}', '$token'); " +
+                "else if (window.__gemspaceSent) window.__gemspaceSent({ token: '$token', ok: false, error: 'Страница ещё не загрузилась' });", null)
+        bcHandler.postDelayed({ if (numsRun === run && run.token == token) numsAnswer(run, false, "Страница не ответила") }, 90_000)
+    }
+
+    /** The page's answer for a number (bridge "sent"); false when the token is not its. */
+    private fun numsResult(token: String, ok: Boolean, error: String): Boolean {
+        val run = numsRun ?: return false
+        if (run.token.isEmpty() || run.token != token) return false
+        numsAnswer(run, ok, error)
+        return true
+    }
+
+    private fun numsAnswer(run: NumsRun, ok: Boolean, text: String) {
+        run.token = ""
+        val x = run.x ?: return
+        run.x = null
+        if (ok && store.numbers.answer(x, text)) { run.fails = 0; run.done++ } else {
+            val why = if (ok) "Непонятный ответ страницы" else text
+            x.state = "err"; x.error = why.replace(Regex("^[A-Z0-9_]+:\\s*"), "").take(160).ifEmpty { "Не проверено" }
+            // Gem Space's own limit or a changed page: asking on would only make it worse
+            if (why.startsWith("E_")) { numsReason = "${x.error}. Проверка остановлена."; run.stop = true }
+            else if (++run.fails >= 3) { numsReason = "Три ошибки подряд, проверка остановлена: ${x.error}."; run.stop = true }
+        }
+        store.save()
+        if (run.stop || store.numbers.list.none { it.state.isEmpty() }) { numsEnd(run); return }
+        val rest = run.done > 0 && run.done % Numbers.REST_EVERY == 0
+        val ms = ((if (rest) Numbers.REST_MIN + Math.random() * (Numbers.REST_MAX - Numbers.REST_MIN) else Numbers.GAP_MIN + Math.random() * (Numbers.GAP_MAX - Numbers.GAP_MIN)) * 1000).toLong()
+        if (rest) run.restUntil = System.currentTimeMillis() + ms
+        numsDraw?.invoke()
+        bcHandler.postDelayed({ if (numsRun === run) numsStep() }, ms)
+    }
+
+    /** whom the form sends to: 0 = chats, 1 = phone numbers */
+    private var bcSource = 0
+
+    /** «По номерам» of the form: the list, the accounts that write, the check. [changed]: what is picked did. */
+    private fun numbersPane(sheet: Sheet, box: LinearLayout, changed: () -> Unit) {
+        val n = store.numbers
+        val muted = ContextCompat.getColor(this, R.color.muted); val fg = ContextCompat.getColor(this, R.color.fg)
+        val wrap = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) } }
+        val field = styleField(EditText(this).apply {
+            hint = "+7 999 000-10-01; Анна\n89990001002, Пётр"; minLines = 3; maxLines = 7; gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        })
+        box.addView(field, wide(12))
+        val told = mutedText("В строке один человек: номер, потом имя. Номера России можно писать с 8, +7 или 9, другие страны с «+».")
+        fun add(t: String) {
+            if (t.isBlank()) { field.requestFocus(); return }
+            val r = n.add(t)
+            told.text = r.text()
+            if (r.added > 0) { field.setText(""); store.save(); numsDraw?.invoke() }
+        }
+        val clear = sheet.smallButton("Очистить") { numsHalt(); n.list.clear(); numsReason = ""; store.save(); numsDraw?.invoke() }
+        box.addView(chipScroll(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(sheet.smallButton("Добавить") { add(field.text.toString()) }, wrap())
+            addView(sheet.smallButton("Из файла") {
+                try { numsPick.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/octet-stream")) }
+                catch (e: ActivityNotFoundException) { Toast.makeText(this@MainActivity, "На телефоне нет приложения для выбора файлов", Toast.LENGTH_LONG).show() }
+            }, wrap())
+            addView(clear, wrap())
+        }), wide(8))
+        box.addView(told, wide(4))
+        numsPicked = { uri ->
+            Thread {
+                val got = try {
+                    contentResolver.openInputStream(uri)?.use { s ->
+                        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
+                        while (out.size() <= 2 * 1024 * 1024) { val k = s.read(buf); if (k < 0) break; out.write(buf, 0, k) }
+                        out.toByteArray()
+                    }
+                } catch (e: Exception) { null }
+                runOnUiThread {
+                    if (got == null) told.text = "Не удалось прочитать файл." else if (got.size > 2 * 1024 * 1024) told.text = "Файл больше 2 МБ."
+                    // Excel in Russian Windows saves CSV in Windows-1251
+                    else add(String(got).let { if ('\uFFFD' in it) String(got, java.nio.charset.Charset.forName("windows-1251")) else it })
+                }
+            }.start()
+        }
+        box.addView(sheet.fieldLabel("С каких аккаунтов писать").apply { setPadding(0, dp(14), 0, 0) })
+        val accs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        box.addView(chipScroll(accs), wide())
+        val line = mutedText("", 13f)
+        val why = mutedText("", 13f).apply { setTextColor(ContextCompat.getColor(context, R.color.accentText)) }
+        box.addView(line, wide(6)); box.addView(why, wide(4))
+        val go = sheet.smallButton("") { if (numsRun != null) numsHalt() else numsCheck() }
+        val all = sheet.smallButton("") {
+            val free = n.list.filter { n.free(it) }; val every = free.none { it.off }
+            free.forEach { it.off = every }
+            store.save(); numsDraw?.invoke()
+        }
+        box.addView(chipScroll(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(go, wrap()); addView(all, wrap()) }), wide(4))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(rows, wide())
+        box.addView(mutedText("Проверка идёт по одному номеру с паузами, пока Hivo Space работает. Gem Space находит человека, только добавив его в контакты, поэтому Hivo Space сразу убирает его оттуда. «Не найден» значит, что аккаунта нет или человек скрыл номер. У Gem Space есть дневной лимит на новые чаты: когда он кончится, остальные номера этого аккаунта будут пропущены."), wide(8, 12))
+        var limit = ROWS_STEP
+        numsDraw = {
+            val run = numsRun; val on = numsAccounts(); val free = n.list.filter { n.free(it) }; val left = n.left()
+            accs.removeAllViews()
+            for (a in store.accounts) accs.addView(chip(a.name, 0, a.color, a.id in on) {
+                val next = if (a.id in on) on - a.id else on + a.id
+                if (next.isNotEmpty()) { n.accounts.clear(); n.accounts += next; store.save(); numsDraw?.invoke() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(6) })
+            line.visibility = if (n.list.isEmpty()) View.GONE else View.VISIBLE
+            line.text = (if (run == null) "" else if (run.restUntil > 0) "Перерыв до ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(run.restUntil))}. " else "Проверяю… ") + n.line()
+            why.text = numsReason; why.visibility = if (numsReason.isEmpty()) View.GONE else View.VISIBLE
+            clear.visibility = if (n.list.isEmpty()) View.GONE else View.VISIBLE
+            go.text = if (run != null) "Остановить проверку" else "Проверить номера ($left)"
+            go.visibility = if (run != null || left > 0) View.VISIBLE else View.GONE
+            all.text = if (free.none { it.off }) "Снять отметки" else "Отметить всех (${free.size})"
+            all.visibility = if (free.isEmpty()) View.GONE else View.VISIBLE
+            rows.removeAllViews()
+            for (x in n.list.take(limit)) rows.addView(android.widget.CheckBox(this).apply {
+                val who = x.name.ifEmpty { x.found }; val ok = n.free(x)
+                val sb = android.text.SpannableStringBuilder(who.ifEmpty { Numbers.pretty(x.phone) }).append("\n")
+                val from = sb.length
+                sb.append((if (who.isEmpty()) "" else Numbers.pretty(x.phone) + " · ") + n.say(x, run?.x?.phone.orEmpty()))
+                sb.setSpan(android.text.style.ForegroundColorSpan(muted), from, sb.length, 0)
+                sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), from, sb.length, 0)
+                text = sb; textSize = 15f; minHeight = dp(52); setTextColor(if (ok) fg else muted)
+                isChecked = ok && !x.off; isEnabled = ok
+                setOnCheckedChangeListener { _, c -> x.off = !c; store.save(); changed() }
+            }, wide())
+            if (n.list.size > limit) rows.addView(sheet.smallButton("Показать ещё ${minOf(ROWS_STEP, n.list.size - limit)}") { limit += ROWS_STEP; numsDraw?.invoke() }, wide())
+            changed()
+        }
     }
 
     private fun numberField(v: Int) = styleField(EditText(this).apply {
@@ -2830,7 +3034,7 @@ class MainActivity : AppCompatActivity() {
         if (bc?.done == false) { Toast.makeText(this, "Рассылка уже идёт", Toast.LENGTH_SHORT).show(); return }
         val all = store.accounts.flatMap { a -> (chats[a.id] ?: emptyList()).mapIndexed { i, c -> Triple(a, c, i) } }
             .sortedWith(compareByDescending<Triple<Account, ChatRow, Int>> { it.second.at }.thenBy { it.third })
-        if (all.isEmpty()) { Toast.makeText(this, "Список чатов ещё не загрузился", Toast.LENGTH_LONG).show(); return }
+        if (store.accounts.isEmpty()) { Toast.makeText(this, "Сначала добавьте аккаунт", Toast.LENGTH_LONG).show(); return }
         val muted = ContextCompat.getColor(this, R.color.muted)
         val fg = ContextCompat.getColor(this, R.color.fg)
         val picked = LinkedHashSet<String>()
@@ -2838,7 +3042,7 @@ class MainActivity : AppCompatActivity() {
         // and "Начать · N чатов" fixed under the list, so the count stays in view while ticking
         val sheet = Sheet()
         val panes = sheet.page("Рассылка", emptyList(), 0)
-        panes[0].addView(mutedText("Одно сообщение уйдёт в выбранные чаты по очереди, с паузой между ними.", 13f).apply { setPadding(dp(4), dp(4), dp(4), 0) })
+        panes[0].addView(mutedText("Одно сообщение уйдёт по очереди, с паузой: в чаты ваших аккаунтов или новым людям по номеру телефона.", 13f).apply { setPadding(dp(4), dp(4), dp(4), 0) })
         // the order of the family: to whom, the text, the files, the pace; the first is filled in last
         val whoBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panes[0].addView(whoBox, wide())
@@ -2917,8 +3121,17 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.into = whoBox
         val who = sheet.section("1. Кому отправить")
-        val c2 = sheet.card()
+        val whoCard = sheet.card()
         sheet.into = panes[0]
+        val c2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var sourceChanged: () -> Unit = {}
+        fun showSource() { c2.visibility = if (bcSource == 0) View.VISIBLE else View.GONE; cn.visibility = if (bcSource == 1) View.VISIBLE else View.GONE }
+        whoCard.addView(segmented(listOf("Из чатов", "По номерам"), bcSource) { bcSource = it; showSource(); sourceChanged() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
+        whoCard.addView(c2, wide()); whoCard.addView(cn, wide())
+        showSource()
+        if (all.isEmpty()) c2.addView(mutedText("Список чатов ещё не загрузился.", 13f), wide(12))
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c2.addView(chipScroll(quick),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
@@ -2929,7 +3142,7 @@ class MainActivity : AppCompatActivity() {
         val allIn = TextView(this).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ContextCompat.getColor(context, R.color.accentText)); minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
         selRow.addView(shownText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         selRow.addView(allIn)
-        c2.addView(selRow, 1)
+        c2.addView(selRow, c2.indexOfChild(checks))
         lateinit var start: TextView
         var paintQuick: () -> Unit = {}
         var fillChecks: () -> Unit = {}
@@ -2942,10 +3155,13 @@ class MainActivity : AppCompatActivity() {
             else -> filter.drop(2) in labelIds(a.id, c.name)
         }
         fun count() {
-            who.text = if (picked.isEmpty()) "1. КОМУ ОТПРАВИТЬ" else "1. КОМУ ОТПРАВИТЬ · ВЫБРАНО ${picked.size}"
-            start.text = if (picked.isEmpty()) "Выберите чаты" else "Начать · ${picked.size} ${plural(picked.size, "чат", "чата", "чатов")}"
+            val byNum = bcSource == 1
+            val k = if (byNum) store.numbers.picked().size else picked.size
+            who.text = if (k == 0) "1. КОМУ ОТПРАВИТЬ" else "1. КОМУ ОТПРАВИТЬ · ВЫБРАНО $k"
+            start.text = if (byNum) { if (k == 0) "Проверьте номера" else "Начать · $k ${plural(k, "номер", "номера", "номеров")}" }
+                else if (k == 0) "Выберите чаты" else "Начать · $k ${plural(k, "чат", "чата", "чатов")}"
             // looks ready only when it is: at least one chat and some text
-            val ready = picked.isNotEmpty() && (textField.text.isNotBlank() || files.isNotEmpty())
+            val ready = k > 0 && (textField.text.isNotBlank() || files.isNotEmpty())
             start.isEnabled = ready
             start.alpha = if (ready) 1f else 0.45f
         }
@@ -3044,7 +3260,8 @@ class MainActivity : AppCompatActivity() {
         start = sheet.primary("Начать", sticky = true) {
             val body = textField.text.toString().trim()
             if (body.isEmpty() && files.isEmpty()) { textField.error = "Напишите текст или добавьте файл"; textField.requestFocus(); return@primary }
-            if (picked.isEmpty()) { Toast.makeText(this, "Выберите хотя бы один чат", Toast.LENGTH_SHORT).show(); return@primary }
+            val byNum = bcSource == 1
+            if (if (byNum) store.numbers.picked().isEmpty() else picked.isEmpty()) { Toast.makeText(this, if (byNum) "Проверьте и отметьте номера" else "Выберите хотя бы один чат", Toast.LENGTH_SHORT).show(); return@primary }
             s.bcPauseMin = pMin.text.toString().toIntOrNull() ?: 25
             s.bcPauseMax = pMax.text.toString().toIntOrNull() ?: 70
             s.bcLimit = lim.text.toString().toIntOrNull() ?: 50
@@ -3052,10 +3269,12 @@ class MainActivity : AppCompatActivity() {
             store.save()
             // one account after another (newest chats first within each), so each sleeping account is woken once
             val place = store.accounts.mapIndexed { k, a -> a.id to k }.toMap()
-            val order = all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
+            val order = if (byNum) store.numbers.items(numsAccounts()).map { (a, name) -> BcItem(a, name) }
+                else all.map { (a, c, _) -> BcItem(a.id, c.name) }.filter { "${it.account}|${it.name}" in picked }
                 .sortedBy { place[it.account] ?: Int.MAX_VALUE }
             sheet.dismiss()
-            val go = { bc = Bc(order, body, files.toList()); bcResume = null; BcFiles.keep(bcDir, files); bcPersist(); renderBc(); bcStep() }
+            // a number on its way keeps its page busy: the broadcast starts after its answer
+            val go = { numsHalt { if (bc?.done != false) { bc = Bc(order, body, files.toList()); bcResume = null; BcFiles.keep(bcDir, files); bcPersist(); renderBc(); bcStep() } } }
             if (s.bcWarned) go() else bcWarn(go)
         }
         textField.addTextChangedListener(object : android.text.TextWatcher {
@@ -3064,6 +3283,10 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(e: android.text.Editable?) { count() }
         })
         filesChanged = { count() }
+        sourceChanged = { count() }
+        numbersPane(sheet, cn) { count() }
+        sheet.dialog.setOnDismissListener { numsDraw = null; numsPicked = null }
+        numsDraw?.invoke()
         drawFiles()
         count()
         paintQuick()
@@ -3125,7 +3348,9 @@ class MainActivity : AppCompatActivity() {
         val it = run.items[run.i]
         if (store.find(it.account) == null) { bcSkip(run, it, "Аккаунт удалён"); return }
         if ((run.down[it.account] ?: 0) >= BC_DOWN_AFTER) { bcSkip(run, it, "Аккаунт недоступен: вышел из Gem Space, удалён или закрыт"); return }
-        if (chats[it.account]?.any { c -> c.name == it.name } != true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
+        val tel = Numbers.isTel(it.name)
+        if (tel && it.account in run.full) { bcSkip(run, it, "Дневной лимит Gem Space на новые чаты"); return }
+        if (!tel && chats[it.account]?.any { c -> c.name == it.name } != true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
         if (store.sentToday(it.account) >= store.settings.bcLimit) { bcSkip(run, it, "Дневной лимит аккаунта"); return }
         // the account's hourly limit, broadcasts and forwards together
         val wait = hourWait(sentAt[it.account].orEmpty(), System.currentTimeMillis())
@@ -3140,7 +3365,7 @@ class MainActivity : AppCompatActivity() {
         renderBc()
         // a page that may not be loaded hidden (it went down again and again, or an old WebView) is opened
         if (!it.visible && (it.account in crashed || !canLoad(it.account))) {
-            if (run.files.isNotEmpty()) { bcSkip(run, it, "Файлы уходят только в фоне, а этот аккаунт так не загружается"); return }
+            if (run.files.isNotEmpty() || tel) { bcSkip(run, it, (if (tel) "По номеру можно писать" else "Файлы уходят") + " только в фоне, а этот аккаунт так не загружается"); return }
             it.visible = true
         }
         if (it.visible) switchTo(it.account)
@@ -3230,7 +3455,8 @@ class MainActivity : AppCompatActivity() {
         run.token = ""
         if (!ok && !run.handed && error.startsWith("E_FILES")) { bcHand(run, it); return }
         // the page cannot send in the background: the same chat again, opened and typed (bcStep); nobody types a file
-        if (!ok && !it.visible && run.files.isEmpty() && error.startsWith("E_NOBG")) {
+        val tel = Numbers.isTel(it.name)
+        if (!ok && !tel && !it.visible && run.files.isEmpty() && error.startsWith("E_NOBG")) {
             it.visible = true
             bcHandler.post { if (bc === run) bcStep() }
             return
@@ -3242,14 +3468,21 @@ class MainActivity : AppCompatActivity() {
         // the account went away (signed out, removed, put to sleep...): skipped, the other accounts go on
         val gone = !ok && !dup && bcAccountTrouble(error)
         if (gone) run.down[account] = (run.down[account] ?: 0) + 1
-        val refused = !ok && !skip && !dup && !gone && Regex("^((E_[A-Z0-9_]+|TIMEOUT)\\b|Файл «)").containsMatchIn(error)
+        // a new person who takes no messages from strangers, or the account has no new chats left today
+        val one = !ok && Numbers.aboutOne(error)
+        if (Numbers.noNewChats(error)) run.full += account
+        // sent, or it may have gone out: never a second time to the same number
+        if (ok || error.startsWith("TIMEOUT") || error.startsWith("GONE") || error == "Страница не ответила") store.numbers.wrote(it.name, System.currentTimeMillis())
+        val refused = !ok && !one && !skip && !dup && !gone && Regex("^((E_[A-Z0-9_]+|TIMEOUT)\\b|Файл «)").containsMatchIn(error)
         if (ok) {
             it.status = "ok"; run.fails = 0; run.sent++
             // several files are several messages, and the limits count messages
             repeat(BcFiles.messages(run.text, run.files)) { countSent(account) }
-            if (run.text.isNotBlank()) store.repeatBook.sentByUs(store.repeat, account, it.name, bcPersonal(run.text, it.name), System.currentTimeMillis())
-        } else if (skip || dup || gone) {
-            it.status = "skip"; it.error = (if (dup) dupText(error) else error.removePrefix("GONE: ")).take(200)
+            // a number's chat has its own name in Gem Space, by which its answers come
+            val chat = if (tel) error else it.name
+            if (run.text.isNotBlank() && chat.isNotEmpty()) store.repeatBook.sentByUs(store.repeat, account, chat, bcPersonal(run.text, it.name), System.currentTimeMillis())
+        } else if (skip || dup || gone || one) {
+            it.status = "skip"; it.error = (if (dup) dupText(error) else error.replace(Regex("^(GONE|E_[A-Z]+): "), "")).take(200)
             // it may have gone out before the page went away
             if (error.startsWith("GONE")) countSent(account)
         } else if (refused) {
@@ -3317,7 +3550,7 @@ class MainActivity : AppCompatActivity() {
                 .filter { it.account.isNotEmpty() && it.name.isNotEmpty() }
         val left = LinkedHashSet<String>()
         for (it in items) when (it.status) {
-            "sending" -> { it.status = "skip"; it.error = "Приложение закрылось во время отправки, сообщение могло уйти" }
+            "sending" -> { store.numbers.wrote(it.name, System.currentTimeMillis()); it.status = "skip"; it.error = "Приложение закрылось во время отправки, сообщение могло уйти" }
             "wait" -> { it.status = "skip"; it.error = "Не отправлено"; left += "${it.account}|${it.name}" }
         }
         if (left.isEmpty()) { store.broadcast = ""; store.save(); return }
@@ -3326,6 +3559,8 @@ class MainActivity : AppCompatActivity() {
             reason = "Рассылка прервалась: приложение было закрыто. Не отправлено ${left.size}, эти чаты уже выбраны в «Рассылке», чтобы продолжить."
         }
         bcResume = Triple(text, left, files)
+        // the numbers not written to are ticked in their own list
+        if (left.all { Numbers.isTel(it.substringAfter('|')) }) bcSource = 1
         renderBc()
     }
 
@@ -3414,7 +3649,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bcLine(it: BcItem): String {
         val mark = when (it.status) { "ok" -> "✓"; "err" -> "!"; "skip" -> "–"; "sending" -> "…"; else -> "  " }
-        return "$mark  ${it.name}" + if (it.error.isNotEmpty()) ": ${it.error}" else ""
+        return "$mark  ${Numbers.title(it.name)}" + if (it.error.isNotEmpty()) ": ${it.error}" else ""
     }
 
     /** A row of choices with a sliding accent pill under the chosen one. */
@@ -5463,6 +5698,7 @@ class MainActivity : AppCompatActivity() {
             if (aiResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (repeatResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (tplResult(o.optString("token"), o.optBoolean("ok"), err)) return
+            if (numsResult(o.optString("token"), o.optBoolean("ok"), err)) return
             if (goneResult(o.optString("token"), o.optBoolean("ok"), o.optString("error"))) return
             bcResult(id, o.optString("token"), o.optBoolean("ok"), err)
             return
@@ -5493,7 +5729,7 @@ class MainActivity : AppCompatActivity() {
     /** Accounts that must stay loaded now: the open one, "Не усыплять", a forward in its page, the template or the
      *  broadcast message going into it. */
     private fun keepsAwake(id: String): Boolean {
-        if (id == store.active || store.find(id)?.pinned == true || isBusy(id) || id == tplAccount || answering(id)) return true
+        if (id == store.active || store.find(id)?.pinned == true || isBusy(id) || id == tplAccount || id == numsRun?.account || answering(id)) return true
         val run = bc
         return run != null && !run.done && run.items.getOrNull(run.i)?.account == id
     }
@@ -5633,7 +5869,7 @@ class MainActivity : AppCompatActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         for ((id, wv) in views.toList()) {
             // a forward, a template or a broadcast message in it: left alone (it ends with an answer or a timeout)
-            if (isBusy(id) || id == tplAccount || bc?.let { r -> !r.done && r.items.getOrNull(r.i)?.account == id } == true) continue
+            if (isBusy(id) || id == tplAccount || id == numsRun?.account || bc?.let { r -> !r.done && r.items.getOrNull(r.i)?.account == id } == true) continue
             val started = pageStart[id] ?: continue
             val url = wv.url.orEmpty()
             val blank = url.isEmpty() || url.startsWith("about:blank")

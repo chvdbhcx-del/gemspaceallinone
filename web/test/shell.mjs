@@ -257,6 +257,28 @@ try {
   same(await p.evaluate(() => new Promise((yes) => { const r = indexedDB.open('hv-bcast'); r.onsuccess = () => { const q = r.result.transaction('files').objectStore('files').count(); q.onsuccess = () => yes(q.result); }; })), 0, 'broadcast: no file is left when it is over');
   await p.context().close();
 
+  // «По номерам»: checked one by one through the page, then written to; nobody twice
+  p = await shell({ bc: { warned: true, min: 20, max: 20, limit: 50 } });
+  await p.say('a1', chats(1));
+  await p.evaluate(() => {
+    const t = window.setTimeout; window.setTimeout = (f, ms) => t(f, ms > 3000 && ms < 9000 ? 20 : ms);
+    document.querySelector('iframe').contentWindow.__hoviPhone = (n, cb) => cb(true, { 79990001001: '{"id":"501","name":"anna"}', 79990001002: '' }[n]);
+    window.__hoviShell.show('chats'); window.__hoviShell.broadcastSheet();
+  });
+  await p.click('#bsrc [data-v="nums"]');
+  await p.fill('#nin', '+7 999 000-10-01; Анна\n89990001002');
+  await p.click('#nadd');
+  await p.click('#ncheck');
+  await p.waitForFunction(() => document.querySelectorAll('#nlist .nst.yes, #nlist .nst.no').length === 2);
+  same([await p.$$eval('#nlist .nst', (l) => l.map((x) => x.textContent)), await p.textContent('#bgo')], [['есть аккаунт', 'не найден'], 'Начать рассылку · 1'], 'numbers: found and not found');
+  if (process.env.SHOTS) for (const c of ['light', 'dark']) { await p.emulateMedia({ colorScheme: c }); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/nums-ios-' + c + '.png', fullPage: true }); }
+  await p.fill('#bt', 'Привет, {имя}');
+  await p.click('#bgo');
+  await p.waitForTimeout(1500);
+  same(await p.sent('a1'), [['tel:79990001001#501#Анна', 'Привет, Анна']], 'numbers: only the found one is written to');
+  same(await p.st((S) => Object.keys(S.bcNums.sent)), ['79990001001'], 'numbers: remembered as written to');
+  await p.context().close();
+
   // a broadcast cut short by iOS: the message on its way is not sent twice, the rest can go on
   p = await shell({ bc: { warned: true, min: 20, max: 20, limit: 50 }, bcRun: { text: 'Привет, {имя}', i: 1, sent: 1, items: [
     { account: 'a1', name: 'Анна', status: 'ok' }, { account: 'a1', name: 'Борис', status: 'sending' }, { account: 'a1', name: 'Вера', status: 'wait' }] } });

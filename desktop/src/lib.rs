@@ -2236,8 +2236,8 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 }
 
 /// One message of a broadcast (рассылка) the user started in "Все чаты": the rail calls this for each chat
-/// it picked, with its own random pauses in between. Only a chat the account's page lists (never a new
-/// contact), only within the account's daily limit. It goes in the background: the account's page is woken
+/// it picked, with its own random pauses in between. Only a chat the account's page lists, or a phone number
+/// checked before (`phone_check`; its name is "tel:<digits>#<user id>#<name>"), only within the account's daily limit. It goes in the background: the account's page is woken
 /// hidden if it sleeps (never shown, focused or made the open account) and sends the text through Gem Space's
 /// own messaging service without opening the chat (shared/forward.js, `__hoviSendBg`). Only when that is not
 /// available in the page ("E_NOBG") is the account shown while its page opens the chat, types the text and
@@ -2246,9 +2246,11 @@ async fn chat_open(app: AppHandle, account: String, name: String) -> Result<(), 
 async fn broadcast_send(app: AppHandle, account: String, name: String, text: String, files: Option<Vec<bcfiles::File>>) -> Result<u32, String> {
     let files = files.unwrap_or_default();
     bcfiles::check(&files)?;
-    let n = send_text(app.clone(), account.clone(), name.clone(), text.clone(), &files, true, None).await?;
+    let (n, title) = send_titled(app.clone(), account.clone(), name.clone(), text.clone(), &files, true, None).await?;
+    // a number's chat has its own name in Gem Space, by which its answers come
+    let name = if by_number(&name) { title } else { name };
     // «Автоповтор»: the chat now waits for an answer (files alone have no text to repeat)
-    if !text.trim().is_empty() {
+    if !text.trim().is_empty() && !name.is_empty() {
         let st = app.state::<AppState>();
         let mut store = st.store.lock().unwrap();
         let c = store.repeat.clone();
@@ -2258,12 +2260,48 @@ async fn broadcast_send(app: AppHandle, account: String, name: String, text: Str
     Ok(n)
 }
 
+/// A chat of a broadcast by phone numbers: "tel:<digits>#<user id>#<name>" (shared/forward.js).
+fn by_number(chat: &str) -> bool {
+    chat.starts_with("tel:")
+}
+
+/// «По номерам»: whether this phone number has a Gem Space account, asked through `account`'s page
+/// (shared/forward.js, `__hoviPhone`). "" = none found, "me" = the account's own number, else JSON {id, name, kept}.
+#[tauri::command]
+async fn phone_check(app: AppHandle, account: String, phone: String) -> Result<String, String> {
+    if !(8..=15).contains(&phone.len()) || !phone.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Это не похоже на номер".into());
+    }
+    let (mut reserved, mut rx) = Reserved::take(&app, &account, None, "Аккаунт сейчас отправляет сообщение")?;
+    wake_hidden(&app, &account)?;
+    wait_loaded(&app, &account, true).await?;
+    let wv = loaded_page(&app, &account)?;
+    if rx.try_recv() != Err(tokio::sync::oneshot::error::TryRecvError::Empty) {
+        rx = reserved.renew();
+    }
+    let token = &reserved.token;
+    let _ = wv.eval(format!(
+        "if (window.__hoviPhone) window.__hoviPhone('{phone}', '{token}'); \
+         else if (window.__gemspaceSent) window.__gemspaceSent({{ token: '{token}', ok: false, error: 'Страница ещё не загрузилась' }});"
+    ));
+    match tokio::time::timeout(std::time::Duration::from_secs(90), rx).await {
+        Ok(Ok((true, found))) => Ok(found),
+        Ok(Ok((false, error))) => Err(error.chars().take(200).collect()),
+        _ => Err("Страница не ответила".into()),
+    }
+}
+
+async fn send_text(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool, since: Option<u64>) -> Result<u32, String> {
+    send_titled(app, account, name, text, files, visible, since).await.map(|(n, _)| n)
+}
+
 /// Sends one message as broadcast_send describes; `visible` = it may show the account when the page can not
 /// send in the background (a broadcast the user started may, «Автоответ в нерабочее время» never does).
 /// `since` (a repeat): refused with "E_ANSWERED" when somebody wrote in the chat after that time (ms).
 /// `files` (a broadcast's photos and files) go only in the background: nobody types a file.
-async fn send_text(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool, since: Option<u64>) -> Result<u32, String> {
-    let visible = visible && files.is_empty();
+/// Also answers the name of a number's chat ("" for the others).
+async fn send_titled(app: AppHandle, account: String, name: String, text: String, files: &[bcfiles::File], visible: bool, since: Option<u64>) -> Result<(u32, String), String> {
+    let visible = visible && files.is_empty() && !by_number(&name);
     let text = text.trim().to_string();
     if text.is_empty() && files.is_empty() {
         return Err("Пустой текст".into());
@@ -2287,7 +2325,7 @@ async fn send_text(app: AppHandle, account: String, name: String, text: String, 
     if hour_wait_of(&app, &account) > 0 {
         return Err(format!("Не больше {} сообщений в час с аккаунта", store::BC_HOUR_MAX));
     }
-    let (mut reserved, mut rx) = Reserved::take(&app, &account, Some(&name), "Аккаунт ещё отправляет предыдущее сообщение")?;
+    let (mut reserved, mut rx) = Reserved::take(&app, &account, (!by_number(&name)).then_some(name.as_str()), "Аккаунт ещё отправляет предыдущее сообщение")?;
     wake_hidden(&app, &account)?;
     // Gem Space's stores are filled once the page has shown its chat list
     wait_loaded(&app, &account, true).await?;
@@ -2356,12 +2394,12 @@ async fn send_text(app: AppHandle, account: String, name: String, text: String, 
         answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
     }
     match answer {
-        Ok(Ok((true, _))) => {
+        Ok(Ok((true, title))) => {
             // several files are several messages, and the limits count messages
             let n = (0..bcfiles::messages(&text, files)).fold(0, |_, _| count_sent(&app, &account));
             save(&app);
             publish(&app);
-            Ok(n)
+            Ok((n, title))
         }
         Ok(Ok((false, error))) => {
             // Gem Space did not confirm it in time, or the page went away meanwhile: it may still have gone
@@ -4188,6 +4226,7 @@ pub fn run() {
             backup_export,
             backup_import,
             broadcast_send,
+            phone_check,
             send_wait,
             bc_save,
             bc_saved,

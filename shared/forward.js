@@ -1171,6 +1171,116 @@
     } catch (e) { answer(false, 'Ошибка: ' + ((e && e.message) || e)); }
   };
 
+  // ---------- «По номерам»: is there a Gem Space account with this phone number, and a chat with it ----------
+  // Gem Space finds a person by number only through its window «Новый контакт» (bundle 7.3.1, 2026-12-25):
+  // relationships.updatePhoneBook adds the number to the contacts and answers with the accounts found. So the
+  // contacts are read first, and whoever was not among them is taken out again. That window says «ещё не
+  // присоединился» to any error too; here an error is an error.
+  // A chat to a number has the name "tel:<digits>#<user id>#<name>" in a broadcast: the id is the same for every
+  // account, so the sending account neither asks again nor touches its contacts.
+  var API = null, MAKE = null;
+  function moduleWith(re, take) {
+    var req = null;
+    try {
+      var key = Object.keys(window).filter(function (k) { return /^webpackChunk/.test(k); })[0];
+      window[key].push([['hovi-phone-' + Date.now()], {}, function (r) { req = r; }]);
+    } catch (e) {}
+    if (!req || !req.m) return null;
+    for (var id in req.m) {
+      var src = '';
+      try { src = Function.prototype.toString.call(req.m[id]); } catch (e) { continue; }
+      if (!re.every(function (r) { return r.test(src); })) continue;
+      var v = null;
+      try { v = take(req(id)); } catch (e) {}
+      if (v) return v;
+    }
+    return null;
+  }
+  function relations() {
+    return API || (API = moduleWith([/updatePhoneBook:\(\)=>/, /getFriendsData:\(\)=>/], function (m) {
+      var r = m.default && m.default.relationships;
+      return r && ['updatePhoneBook', 'getFriendsData', 'removeContact', 'updateContactName'].every(function (k) { return typeof r[k] === 'function'; }) ? r : null;
+    }));
+  }
+  function maker() {
+    return MAKE || (MAKE = moduleWith([/createGroupAndInvite:\(\)=>/], function (m) {
+      return typeof m.createGroupAndInvite === 'function' ? m.createGroupAndInvite : null;
+    }));
+  }
+  function codeOf(e) { return String((e && (e.message || e.code)) || e || 'ошибка').replace(/\s+/g, ' ').slice(0, 160); }
+  var friends = null; // { at, byId: { id: { name, phone } } }, the contacts as Gem Space's server has them
+  async function readFriends(rel) {
+    if (friends && Date.now() - friends.at < 600000) return friends.byId;
+    var r = await limited(Promise.resolve(rel.getFriendsData()), 20000, 'TIMEOUT');
+    if (!r || !Array.isArray(r.users)) throw new Error('список контактов не прочитан');
+    var byId = {};
+    r.users.forEach(function (u) { if (u && u.id) byId[u.id] = { name: String(u.contactName || ''), phone: String(u.phone || '').replace(/\D/g, ''), user: String(u.userName || '') }; });
+    friends = { at: Date.now(), byId: byId };
+    return byId;
+  }
+  var phoneBusy = false;
+  // answers ok + '' = no account (or it is hidden), ok + {"id","name","kept"} = found; "me" = the account's own number.
+  // kept: it could not be taken out of the contacts again.
+  window.__hoviPhone = function (phone, token) {
+    function answer(ok, error) {
+      phoneBusy = false;
+      try {
+        if (typeof token === 'function') token(ok, error || '');
+        else if (window.__gemspaceSent) window.__gemspaceSent({ token: token, ok: ok, error: error || '' });
+      } catch (e) {}
+    }
+    phone = String(phone || '').replace(/\D/g, '');
+    if (phoneBusy) { try { if (typeof token === 'function') token(false, 'Предыдущий номер ещё проверяется'); else window.__gemspaceSent({ token: token, ok: false, error: 'Предыдущий номер ещё проверяется' }); } catch (e) {} return; }
+    if (!/^\d{8,15}$/.test(phone)) return answer(false, 'Это не похоже на номер');
+    if (!internals(true) || !relations()) return answer(false, 'E_NOTEL: Gem Space изменился, проверка номеров сейчас недоступна');
+    phoneBusy = true;
+    (async function () {
+      var rel = relations();
+      var me = await until(function () { return get(ROOT.UsersStore, 'Me'); }, 10000);
+      if (String(get(me || {}, 'phone') || '').replace(/\D/g, '') === phone) return answer(true, 'me');
+      var known = await readFriends(rel);
+      for (var id in known) if (known[id].phone === phone) return answer(true, JSON.stringify({ id: id, name: known[id].name || known[id].user }));
+      var res = await limited(Promise.resolve(rel.updatePhoneBook({ added: [{ contactName: '+' + phone, contactPhone: phone, inAppContact: true }], last: true })), 30000, 'TIMEOUT');
+      if (!Array.isArray(res)) throw new Error('непонятный ответ');
+      var u = res[0];
+      if (!u || !u.id) return answer(true, '');
+      if (String(u.id) === String(get(me || {}, 'id') || '')) return answer(true, 'me');
+      var was = known[u.id], kept = false;
+      try {
+        // a contact whose number is hidden from us: the name the user gave it comes back
+        if (was) { if (was.name) await limited(Promise.resolve(rel.updateContactName({ contactUserId: u.id, contactName: was.name })), 20000, 'TIMEOUT'); }
+        else await limited(Promise.resolve(rel.removeContact({ contactUserId: u.id })), 20000, 'TIMEOUT');
+      } catch (e) { kept = true; }
+      var name = was && was.name ? was.name : norm(u.userName || (u.nickName ? '@' + u.nickName : ''));
+      answer(true, JSON.stringify({ id: String(u.id), name: name.replace(/#/g, '').slice(0, 60), kept: kept }));
+    })().catch(function (e) {
+      var c = codeOf(e);
+      answer(false, /LIMIT|TOO_MANY|ATTEMPTS|RISK|429/.test(c) ? 'E_STOP: ' + why(c) : c === 'TIMEOUT' ? 'Gem Space не ответил' : 'Ошибка Gem Space: ' + c);
+    });
+  };
+  // the personal chat with this person, made if there is none yet, without opening it on the page. The steps are
+  // Gem Space's own (group.createGroupAndInvite), which would only answer null where the server says why not.
+  async function chatWith(id) {
+    var g = ROOT.GroupsStore.findGroupByUserId && ROOT.GroupsStore.findGroupByUserId(id);
+    if (g) return g;
+    var make = maker(), me = get(get(ROOT.UsersStore, 'Me'), 'id');
+    if (!make || !me || typeof ROOT.GroupsStore.merge !== 'function' || !GD.group || typeof GD.group.addCounters !== 'function') throw new Error('E_NOTEL');
+    var r = await limited(Promise.resolve(make({ members: [me, id], type: 'group.private.single' })), 30000, 'TIMEOUT');
+    var who = r.group.opponent || r.group.botOpponent;
+    if (who) ROOT.UsersStore.add([who]);
+    ROOT.GroupsStore.merge([r.group]);
+    if (r.counter) await GD.group.addCounters([r.counter]);
+    g = ROOT.GroupsStore.getGroupById(r.group.groupResponse.id);
+    if (!g) throw new Error('E_NOTEL');
+    return g;
+  }
+  // why a chat with a new person was not made or its first message not taken: '' = nothing special about new people
+  function newChatError(code) {
+    if (/P2P_GROUP_LIMIT/.test(code)) return 'E_NEWCHATS: Дневной лимит Gem Space на новые чаты';
+    if (/NO_RIGHTS|PERMISSION|FORBIDDEN|BLOCKED|PRIVACY/.test(code)) return 'E_CLOSED: Человек не принимает сообщения от незнакомых';
+    return '';
+  }
+
   var bgBusy = false;
   // `files` (may be missing): [{ id, name, mime, size, blob? }]; "E_FILES" = this page has not got their bytes yet
   // `since` (a repeat, may be missing): when our first message went; "E_ANSWERED" = somebody wrote after it
@@ -1186,7 +1296,9 @@
     if (!name || !(body.trim() || files.length)) return answer(false, 'Пустой текст');
     if (bgBusy) return answer(false, 'Предыдущее сообщение ещё отправляется');
     if (run && !run.done) return answer(false, 'В этом аккаунте идёт пересылка без имени');
-    if (!internals(true)) return answer(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+    var tel = /^tel:\d{8,15}#([^#]+)#/.exec(name);
+    if (/^tel:/.test(name) && !tel) return answer(false, 'Номер не проверен');
+    if (!internals(true)) return answer(false, (tel ? 'E_NOTEL' : 'E_NOBG') + ': Gem Space изменился, отправка в фоне недоступна');
     if (files.length && !uploader()) return answer(false, 'E_NOFILES: Gem Space изменился, файлы сейчас не отправить');
     if (files.some(function (f) { return !f.blob && !(bcFiles[f.id] && bcFiles[f.id].ready); })) return answer(false, 'E_FILES');
     // files of an earlier broadcast are not kept
@@ -1195,17 +1307,26 @@
     bgBusy = true;
     (async function () {
       // a page that has just opened may still be loading its chats
-      var found = await until(function () {
+      var g = null;
+      if (tel) {
+        if (!await until(function () { return ROOT.GroupsStore.data && !ROOT.GroupsStore.isLoading && get(get(ROOT.UsersStore, 'Me'), 'id'); }, 15000)) return done(false, 'Чат не найден в списке');
+        try { g = await chatWith(tel[1]); } catch (e) {
+          var c = codeOf(e);
+          if (c === 'TIMEOUT') return done(false, 'Страница не ответила');
+          return done(false, newChatError(c) || (/^E_NOTEL/.test(c) ? 'E_NOTEL: Gem Space изменился, рассылка по номерам сейчас недоступна' : /^E_/.test(c) ? c + ': ' + why(c) : 'Чат не создан: ' + c));
+        }
+      }
+      var found = g ? [g] : await until(function () {
         var l = groupsNamed(name);
         return l.length && !ROOT.GroupsStore.isLoading ? l : null;
       }, 15000) || groupsNamed(name);
       if (!found.length) return done(false, 'Чат не найден в списке');
       if (found.length > 1) return done(false, 'E_DUP: Два чата с именем «' + name + '» — откройте нужный и вставьте вручную');
-      var g = found[0];
-      if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, 'Нельзя писать в этот чат');
+      g = found[0];
+      if (get(g, 'canSendMessages') === false || get(g, 'blockedByMe') || get(g, 'blockedMe')) return done(false, tel ? newChatError('BLOCKED') : 'Нельзя писать в этот чат');
       if (since > 0 && writtenSince(g, since)) return done(false, 'E_ANSWERED: В чате уже есть новое сообщение');
       if (ROOT.GroupsStore.activeGroupId === get(g, 'id') && draft()) return done(false, 'В поле уже есть черновик, чат пропущен');
-      if (!hooked()) return done(false, 'E_NOBG: Gem Space изменился, отправка в фоне недоступна');
+      if (!hooked()) return done(false, (tel ? 'E_NOTEL' : 'E_NOBG') + ': Gem Space изменился, отправка в фоне недоступна');
       var msgs = [textPayload(body)], went = 0;
       if (files.length) {
         var ups = [];
@@ -1222,10 +1343,12 @@
         res = await sendOne(get(g, 'id'), msgs[went]);
         if (!res.ok) break;
       }
-      if (res.ok) return done(true, '');
+      // a number's chat has a name now: «Автоповтор» goes by it
+      if (res.ok) return done(true, tel ? titleOf(g) : '');
       // some of it reached the chat: it is never sent there again, and the run stops
       if (went) return done(false, 'TIMEOUT: ушло не всё (' + went + ' из ' + msgs.length + '), проверьте чат');
       var code = String(res.code || '');
+      if (tel && newChatError(code)) return done(false, newChatError(code));
       if (code === 'TIMEOUT') return done(false, 'TIMEOUT: Gem Space не подтвердил отправку, сообщение могло уйти');
       if (/^NO_RIGHTS/.test(code) || CHAT_ONLY.test(code)) return done(false, 'Нельзя писать в этот чат (' + code + ')');
       if (/^E_/.test(code)) return done(false, code + ': ' + why(code));

@@ -217,6 +217,9 @@ jobs:
           npx --no-install playwright install --with-deps chromium
       - name: Rail UI
         run: node tests/ui/rail.spec.js
+      - name: Phone numbers of a broadcast
+        if: success() || failure()
+        run: node tests/ui/numbers.spec.js
       - name: Page scripts
         if: success() || failure()
         run: node tests/ui/shared.spec.js

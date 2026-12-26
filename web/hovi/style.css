@@ -567,3 +567,12 @@ body.paged .fmenu { z-index: 22; }
 .picks, .scard, .mgroup { --line: color-mix(in srgb, var(--fg) 11%, var(--group)); }
 .sheet.page .scard > .srow + .srow { border-top: 1px solid var(--line); }
 .sheet.page .scard.pad > .srow + .srow { border-top: 0; }
+/* «По номерам» of «Рассылка» */
+#bsrc { margin-top: 8px; }
+#nadd, #nfile, #nclear, #nall { min-height: 44px; }
+#nclear { margin-left: auto; }
+#bnums .bsel > span:first-child { flex: 1; }
+#nlist .gn small { display: block; color: var(--muted); font-size: 13px; }
+#nlist .nst { flex: none; max-width: 45%; color: var(--muted); font-size: 13px; text-align: right; }
+#nlist .nst.yes { color: var(--ok, #2fb171); } #nlist .nst.err { color: #e5484d; }
+#nlist .pk.off .gn { color: var(--muted); } #nlist .pk.off .box { opacity: .35; }

@@ -1323,7 +1323,7 @@
     var r = S.bcRun;
     if (!r || typeof r.text !== 'string' || !Array.isArray(r.items) || !r.items.length) { S.bcRun = null; bcKeepFiles([]); return; }
     bc = { text: r.text, files: Array.isArray(r.files) ? r.files : [], items: r.items, i: r.items.length, sent: +r.sent || 0, fails: 0, token: '', late: {}, nextAt: 0, note: '', done: true, reason: 'Рассылка прервана' };
-    r.items.forEach(function (it) { if (it.status === 'sending') { it.status = 'skip'; it.error = 'могло уйти, проверьте чат'; } });
+    r.items.forEach(function (it) { if (it.status === 'sending') { it.status = 'skip'; it.error = 'могло уйти, проверьте чат'; nums.wrote(it.name); } });
     bc.items.some(function (it, k) { if (it.status === 'wait') { bc.i = k; return true; } });
   }
   function bcResume() {
@@ -1331,14 +1331,42 @@
     bc.done = false; bc.stop = false; bc.reason = ''; bc.fails = 0; bc.token = '';
     bcStep(); renderStrip();
   }
-  function bcPersonal(text, name) {
-    var first = String(name).replace(/[«»"“”]/g, '').trim().split(/\s+/)[0] || '';
-    return text.replace(/\{имя\}/gi, function () { return first; });
+  function bcPersonal(text, name) { return window.hvNumbers.personal(text, name); }
+  // «По номерам» (numbers.js, the same as on Windows): the list, the check, who was written to already
+  var bcSrc = 'chats', numsDraw = null;
+  var nums = window.hvNumbers.create({
+    load: function () { return S.bcNums; },
+    save: function (d) { S.bcNums = d; save(); },
+    ask: askPhone,
+    may: function () { return bc && !bc.done ? 'Идёт рассылка: проверить номера можно после неё.' : ''; },
+    changed: function () { if (numsDraw) numsDraw(); },
+  });
+  function numAccs() {
+    var on = S.accounts.map(function (a) { return a.id; }).filter(function (id) { return nums.accs.indexOf(id) >= 0; });
+    return on.length ? on : S.accounts.slice(0, 1).map(function (a) { return a.id; });
+  }
+  /** Asks one account's page about one number (shared/forward.js, __hoviPhone); the page is woken if it sleeps. */
+  function askPhone(id, phone) {
+    return new Promise(function (yes, no) {
+      if (!acc(id)) return no('Аккаунт удалён');
+      if (!live[id] || !live[id].frame) { wake(id); enforce(); }
+      var t0 = Date.now(), over = false;
+      var end = function (ok, v) { if (over) return; over = true; if (ok) yes(String(v || '')); else no(String(v || 'Не проверено')); };
+      (function ready() {
+        var l = live[id] || {}, w = win(id);
+        if (!(l.ready && l.chatsSeen && w && typeof w.__hoviPhone === 'function')) {
+          if (Date.now() - t0 < 30000) return setTimeout(ready, 500);
+          return end(false, 'Страница аккаунта не загрузилась');
+        }
+        setTimeout(function () { end(false, 'Страница не ответила'); }, 90000);
+        try { w.__hoviPhone(phone, end); } catch (e) { end(false, e); }
+      })();
+    });
   }
   function broadcastSheet() {
     if (bc && !bc.done) return note('Рассылка уже идёт');
     var all = rowsAll().sort(function (x, y) { return tv(y[1].time) - tv(x[1].time) || x[2] - y[2]; });
-    if (!all.length) return note('Чаты появятся, когда аккаунты загрузятся');
+    if (!S.accounts.length) return note('Сначала добавьте аккаунт');
     var picked = {}, bf = 'all';
     var keyOf = function (r) { return metaKey(r[0].id, r[1].name); };
     // a chip shows the chats of a status, a label or an account; then tick them one by one or all at once
@@ -1353,8 +1381,8 @@
       var n = all.filter(function (r) { return inF(f, r); }).length;
       return n || f === 'all' ? '<button data-p="' + esc(f) + '"' + (f === 'all' ? ' class="on"' : '') + '>' + (dot ? '<i style="background:' + dot + '"></i>' : '') + '<span class="cn">' + esc(label) + '</span><b>' + n + '</b></button>' : '';
     };
-    var box = sheet(pageHead('Рассылка') + '<p class="hintx top">Одно сообщение уйдёт в выбранные чаты по очереди, с паузой между ними.</p>' +
-      '<div class="slbl">1. Кому отправить <span id="bn"></span></div><div class="chips flat noswipe">' + bchip('all', 'Все чаты') + bchip('unread', 'Непрочитанные') +
+    var box = sheet(pageHead('Рассылка') + '<p class="hintx top">Одно сообщение уйдёт по очереди, с паузой: в чаты ваших аккаунтов или новым людям по номеру телефона.</p>' +
+      '<div class="slbl">1. Кому отправить <span id="bn"></span></div>' + seg('bsrc', [['chats', 'Из чатов'], ['nums', 'По номерам']], bcSrc) + '<div id="bchats"><div class="chips flat noswipe" id="bfl">' + bchip('all', 'Все чаты') + bchip('unread', 'Непрочитанные') +
       M.statuses.map(function (x) { return bchip('s:' + x.id, x.name, x.color); }).join('') +
       S.labels.map(function (l) { return bchip('l:' + l.id, l.name, l.color); }).join('') +
       (S.accounts.length > 1 ? S.accounts.map(function (a) { return bchip('a:' + a.id, a.name, a.color); }).join('') : '') + '</div>' +
@@ -1363,7 +1391,13 @@
         var a = r[0], c = r[1];
         var st = statusOf(keyOf(r));
         return '<label class="pk"><input type="checkbox" data-i="' + i + '"><span class="box">' + ico('check') + '</span><span class="gw sm"><span class="c" style="background:' + chatColor(c.name) + '">' + esc(initials(c.name)) + '</span><i style="background:' + a.color + '">' + esc((a.name[0] || '').toUpperCase()) + '</i></span><span class="gn">' + esc(c.name) + '</span>' + (st ? '<span class="pill" style="--c:' + st.color + '"><i></i>' + esc(st.name) + '</span>' : '') + (c.unread ? '<b>' + c.unread + '</b>' : '') + '</label>';
-      }).join('') + '</div>' +
+      }).join('') + (all.length ? '' : '<p class="hintx">Чаты появятся, когда аккаунты загрузятся.</p>') + '</div></div>' +
+      '<div id="bnums" hidden><div class="scard pad"><textarea class="inp area" id="nin" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="+7 999 000-10-01; Анна&#10;89990001002, Пётр" aria-label="Номера телефонов"></textarea>' +
+      '<div class="bsel"><button class="lnk" id="nadd">Добавить</button><button class="lnk" id="nfile">Из файла</button><button class="lnk" id="nclear">Очистить</button></div>' +
+      '<p class="hintx" id="ntold">В строке один человек: номер, потом имя. Номера России можно писать с 8, +7 или 9, другие страны с «+».</p></div>' +
+      '<div class="slbl">С каких аккаунтов писать</div><div class="chips flat noswipe" id="naccs"></div>' +
+      '<p class="hintx" id="nline"></p><p class="hintx red" id="nwhy"></p><button class="gbtn" id="ncheck"></button><div class="bsel"><span></span><button class="lnk" id="nall"></button></div><div class="picks" id="nlist"></div>' +
+      '<p class="hintx">Проверка идёт по одному номеру с паузами, пока Hivo Space открыт. Gem Space находит человека, только добавив его в контакты, поэтому Hivo Space сразу убирает его оттуда. «Не найден» значит, что аккаунта нет или человек скрыл номер. У Gem Space есть дневной лимит на новые чаты: когда он кончится, остальные номера этого аккаунта будут пропущены.</p></div>' +
       '<div class="slbl">2. Текст сообщения</div><div class="scard pad"><div class="fld fldrow">Текст' + (M.templates.length ? '<button class="lnk" id="btpl">Шаблоны</button>' : '') + '</div>' +
       (M.templates.length ? '<div class="mgroup tpls" id="btpls" hidden>' + M.templates.slice(0, 30).map(function (t, i) { return '<button class="mi tpl" data-t="' + i + '">' + ico('bolt') + '<span><b>' + esc(t.title) + '</b><small>' + esc(t.text) + '</small></span></button>'; }).join('') + '</div>' : '') +
       '<textarea class="inp area" id="bt" maxlength="4000" placeholder="Здравствуйте, {имя}! …">' + esc(S.bcDraft) + '</textarea><p class="hintx">{имя} заменится на имя из чата, например «Ирина».</p></div>' +
@@ -1373,19 +1407,19 @@
       '<button class="pbtn sticky" id="bgo" disabled>Выберите чаты</button>', { page: 'feats' });
     var shownIdx = function () { var out = []; all.forEach(function (r, i) { if (inF(bf, r)) out.push(i); }); return out; };
     var count = function () {
-      var n = Object.keys(picked).length; box.querySelector('#bn').textContent = n ? '· ' + n : ''; var go = box.querySelector('#bgo'); go.disabled = !n; go.textContent = n ? 'Начать рассылку · ' + n : 'Выберите чаты';
+      var chatsN = Object.keys(picked).length, n = bcSrc === 'nums' ? nums.picked().length : chatsN; box.querySelector('#bn').textContent = n ? '· ' + n : ''; var go = box.querySelector('#bgo'); go.disabled = !n; go.textContent = n ? 'Начать рассылку · ' + n : bcSrc === 'nums' ? 'Проверьте номера' : 'Выберите чаты';
       var sh = shownIdx(), sel = sh.filter(function (i) { return picked[i]; }).length, every = sh.length && sel === sh.length;
       box.querySelector('#bshown').textContent = 'Показано ' + sh.length + (sel ? ', отмечено ' + sel : '');
       var ba = box.querySelector('#ball'); ba.textContent = every ? 'Снять отметки' : 'Отметить всех (' + sh.length + ')'; ba.dataset.all = every ? '1' : ''; ba.hidden = !sh.length;
-      box.querySelector('#bnone').hidden = !n;
+      box.querySelector('#bnone').hidden = !chatsN;
     };
     var sync = function () {
-      Array.prototype.forEach.call(box.querySelectorAll('.pk input'), function (x) { x.checked = !!picked[x.dataset.i]; x.closest('.pk').hidden = !inF(bf, all[+x.dataset.i]); });
-      Array.prototype.forEach.call(box.querySelectorAll('.chips [data-p]'), function (b) { b.classList.toggle('on', b.dataset.p === bf); });
+      Array.prototype.forEach.call(box.querySelectorAll('#bchats .pk input'), function (x) { x.checked = !!picked[x.dataset.i]; x.closest('.pk').hidden = !inF(bf, all[+x.dataset.i]); });
+      Array.prototype.forEach.call(box.querySelectorAll('#bfl [data-p]'), function (b) { b.classList.toggle('on', b.dataset.p === bf); });
       count();
     };
     box.querySelector('.picks').addEventListener('change', function (e) { var i = e.target.dataset.i; if (e.target.checked) picked[i] = 1; else delete picked[i]; tap(); count(); });
-    box.querySelector('.chips').addEventListener('click', function (e) {
+    box.querySelector('#bfl').addEventListener('click', function (e) {
       var b = e.target.closest('[data-p]'); if (!b) return; tap();
       bf = b.dataset.p;
       sync();
@@ -1439,18 +1473,63 @@
         box.querySelector('#bt').value = S.bcDraft = M.templates[+b.dataset.t].text; save(); box.querySelector('#btpls').hidden = true;
       });
     }
-    sync();
+    // «По номерам»
+    var q = function (s) { return box.querySelector(s); };
+    var draw = numsDraw = function () {
+      if (!document.contains(q('#nlist'))) { if (numsDraw === draw) numsDraw = null; return; }
+      var on = numAccs(), free = nums.list.filter(nums.free), every = free.length && free.every(function (x) { return !x.off; }), left = nums.left();
+      q('#naccs').innerHTML = S.accounts.map(function (a) { var y = on.indexOf(a.id) >= 0; return '<button data-a="' + a.id + '" aria-pressed="' + y + '"' + (y ? ' class="on"' : '') + '><i style="background:' + a.color + '"></i><span class="cn">' + esc(a.name) + '</span></button>'; }).join('');
+      q('#nline').textContent = nums.line(); q('#nwhy').textContent = nums.reason; q('#nwhy').hidden = !nums.reason;
+      q('#nclear').hidden = !nums.list.length;
+      q('#ncheck').hidden = !left && !nums.running; q('#ncheck').textContent = nums.running ? 'Остановить проверку' : 'Проверить номера (' + left + ')';
+      q('#nall').hidden = !free.length; q('#nall').textContent = every ? 'Снять отметки' : 'Отметить всех (' + free.length + ')'; q('#nall').dataset.on = every ? '' : '1';
+      q('#nlist').innerHTML = nums.list.slice(0, 300).map(function (x) {
+        var ok = nums.free(x), who = x.n || x.g, tel = window.hvNumbers.pretty(x.p);
+        return '<label class="pk' + (ok ? '' : ' off') + '"><input type="checkbox" data-n="' + x.p + '"' + (ok && !x.off ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="box">' + ico('check') + '</span><span class="gn">' + esc(who || tel) + (who ? '<small>' + esc(tel) + '</small>' : '') + '</span><small class="nst ' + (nums.sent[x.p] ? '' : x.st || '') + '">' + esc(nums.say(x)) + '</small></label>';
+      }).join('') + (nums.list.length > 300 ? '<p class="hintx">И ещё ' + (nums.list.length - 300) + '</p>' : '');
+      count();
+    };
+    var source = function () { q('#bchats').hidden = bcSrc !== 'chats'; q('#bnums').hidden = bcSrc !== 'nums'; count(); };
+    segBind(q('#bsrc'), function (v) { bcSrc = v; source(); });
+    var addNums = function (t) { if (!t.trim()) return q('#nin').focus(); var r = nums.add(t); q('#ntold').textContent = window.hvNumbers.told(r); if (r.added) q('#nin').value = ''; };
+    q('#nadd').addEventListener('click', function () { tap(); addNums(q('#nin').value); });
+    q('#nclear').addEventListener('click', function () { tap(); nums.clear(); });
+    q('#nfile').addEventListener('click', function () {
+      tap();
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.csv,.txt,text/plain,text/csv';
+      inp.addEventListener('change', async function () {
+        var f = inp.files && inp.files[0]; if (!f) return;
+        if (f.size > 2 * 1024 * 1024) return note('Файл больше 2 МБ');
+        var buf = await f.arrayBuffer(), t = new TextDecoder('utf-8').decode(buf);
+        if (t.indexOf('\ufffd') >= 0) t = new TextDecoder('windows-1251').decode(buf);
+        addNums(t);
+      });
+      inp.click();
+    });
+    q('#naccs').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-a]'); if (!b) return; tap();
+      var on = numAccs(), id = b.dataset.a, next = on.indexOf(id) >= 0 ? on.filter(function (x) { return x !== id; }) : on.concat(id);
+      if (next.length) nums.setAccs(next);
+    });
+    q('#ncheck').addEventListener('click', function () { tap(); if (nums.running) nums.halt(); else nums.check(numAccs()[0]); });
+    q('#nall').addEventListener('click', function () { tap(); nums.tick(null, !!this.dataset.on); });
+    q('#nlist').addEventListener('change', function (e) { tap(); nums.tick(e.target.dataset.n, e.target.checked); });
+    sync(); draw(); source();
     box.querySelector('#bgo').addEventListener('click', function () {
       var text = box.querySelector('#bt').value.trim();
       if (!text && !bcFiles.length) { box.querySelector('#bt').focus(); return note('Напишите текст или добавьте файл'); }
       var idx = Object.keys(picked).map(Number).sort(function (a, b) { return a - b; });
-      if (!idx.length) return note('Выберите чаты');
+      var byNum = bcSrc === 'nums';
+      if (byNum ? !nums.picked().length : !idx.length) return note(byNum ? 'Проверьте и отметьте номера' : 'Выберите чаты');
       var mn = Math.max(PAUSE_FLOOR, Math.min(600, parseInt(box.querySelector('#bmin').value, 10) || 25));
       S.bc.min = mn; S.bc.max = Math.max(mn, Math.min(900, parseInt(box.querySelector('#bmax').value, 10) || 70));
       S.bc.limit = Math.max(1, Math.min(LIMIT_MAX, parseInt(box.querySelector('#blim').value, 10) || 50));
       save(); pushMeta();
-      var go = function () {
-        bc = { text: text, files: bcFiles, items: idx.map(function (i) { return { account: all[i][0].id, name: all[i][1].name, status: 'wait' }; }), i: 0, sent: 0, fails: 0, token: '', late: {}, nextAt: 0, note: '' };
+      var go = async function () {
+        if (byNum) await nums.halt(); // the number on its way keeps its page busy
+        if (bc && !bc.done) return;
+        bc = { text: text, files: bcFiles, items: byNum ? nums.items(numAccs()).map(function (x) { return { account: x.account, name: x.name, status: 'wait' }; }) : idx.map(function (i) { return { account: all[i][0].id, name: all[i][1].name, status: 'wait' }; }), i: 0, sent: 0, fails: 0, token: '', late: {}, nextAt: 0, note: '' };
         S.bcDraft = ''; bcFiles = [];
         bcKeepFiles(bc.files);
         closeSheet(); openTab('chats'); bcStep();
@@ -1474,6 +1553,7 @@
     if (!it) return bcFinish(run);
     if (!acc(it.account)) return bcSkip(run, it, 'Аккаунт удалён');
     if (sentToday(it.account) >= S.bc.limit) return bcSkip(run, it, 'Дневной лимит аккаунта (' + S.bc.limit + ')');
+    if (run.full && run.full[it.account] && window.hvNumbers.isTel(it.name)) return bcSkip(run, it, 'Дневной лимит Gem Space на новые чаты');
     var wait = hourWait(it.account);
     if (wait > 0) { run.note = 'лимит ' + HOUR_MAX + ' в час, продолжу в ' + hm(Date.now() + wait); run.nextAt = Date.now() + wait; renderBc(); setTimeout(function () { if (bc === run) { run.nextAt = 0; run.note = ''; bcStep(); } }, wait); return; }
     it.status = 'sending'; renderBc(); bcKeep(true); // on disk before it goes, or a crash would send it twice
@@ -1509,12 +1589,17 @@
     if (!run.token || run.token !== token) return;
     var it = run.items[run.i]; if (!it || it.account !== id) return;
     run.token = '';
-    if (!ok && !it.visible && !(run.files || []).length && /^E_NOBG/.test(error)) { it.visible = true; setTimeout(function () { if (bc === run) bcStep(); }, 0); return; }
+    if (!ok && !it.visible && !window.hvNumbers.isTel(it.name) && !(run.files || []).length && /^E_NOBG/.test(error)) { it.visible = true; setTimeout(function () { if (bc === run) bcStep(); }, 0); return; }
     var dup = !ok && /^(E_DUP|Два чата с именем)/.test(error);
     var gone = !ok && !dup && bcTrouble(error);
-    var refused = !ok && !skip && !dup && !gone && /^((E_[A-Z0-9_]+|TIMEOUT)\b|Файл «)/.test(error);
-    if (ok) { it.status = 'ok'; run.fails = 0; run.sent++; for (var m = bcMessages(run); m > 0; m--) countSent(id); if (run.text) rpTrack(id, it.name, bcPersonal(run.text, it.name)); }
-    else if (skip || dup || gone) { it.status = 'skip'; it.error = (dup ? 'два чата с таким именем' : error.replace(/^GONE: /, '')).slice(0, 200); if (/^GONE/.test(error)) countSent(id); }
+    // a new person who takes no messages from strangers, or the account has no new chats left today
+    var one = !ok && window.hvNumbers.ONE.test(error), tel = window.hvNumbers.isTel(it.name);
+    if (window.hvNumbers.FULL.test(error)) (run.full = run.full || {})[id] = 1;
+    // sent, or it may have gone out: never a second time to the same number
+    if (ok || /^(TIMEOUT|GONE)|Страница не ответила/.test(error)) nums.wrote(it.name);
+    var refused = !ok && !one && !skip && !dup && !gone && /^((E_[A-Z0-9_]+|TIMEOUT)\b|Файл «)/.test(error);
+    if (ok) { it.status = 'ok'; run.fails = 0; run.sent++; for (var m = bcMessages(run); m > 0; m--) countSent(id); if (run.text && (!tel || error)) rpTrack(id, tel ? error : it.name, bcPersonal(run.text, it.name)); }
+    else if (skip || dup || gone || one) { it.status = 'skip'; it.error = (dup ? 'два чата с таким именем' : error.replace(/^(GONE|E_[A-Z]+): /, '')).slice(0, 200); if (/^GONE/.test(error)) countSent(id); }
     else if (refused) { it.status = 'err'; it.error = error.replace(/^[A-Z0-9_]+:\s*/, '').slice(0, 200); if (/^TIMEOUT/.test(error)) countSent(id); run.stop = true; run.reason = it.error + '. Рассылка остановлена' + (/^Файл «/.test(error) ? '.' : ', чтобы не рисковать аккаунтом.'); }
     else { it.status = 'err'; it.error = (error || 'Не отправлено').slice(0, 200); if (++run.fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; } }
     run.i++;
@@ -1554,7 +1639,7 @@
       '<p class="bcs">Отправлено ' + cnt('ok') + ' · ошибок ' + cnt('err') + ' · пропущено ' + cnt('skip') + (cnt('wait') ? ' · осталось ' + cnt('wait') : '') + '</p>' +
       '<details' + (open ? ' open' : '') + '><summary>Чаты рассылки</summary>' + run.items.map(function (it) {
         var a = acc(it.account) || { name: '?', color: '#999' };
-        return '<p class="bci ' + it.status + '"><i style="background:' + a.color + '"></i><span>' + esc(it.name) + '</span><small>' + ({ ok: 'отправлено', err: esc(it.error || 'ошибка'), skip: esc(it.error || 'пропущено'), sending: 'отправляю…', wait: '' })[it.status] + '</small></p>';
+        return '<p class="bci ' + it.status + '"><i style="background:' + a.color + '"></i><span>' + esc(window.hvNumbers.title(it.name)) + '</span><small>' + ({ ok: 'отправлено', err: esc(it.error || 'ошибка'), skip: esc(it.error || 'пропущено'), sending: 'отправляю…', wait: '' })[it.status] + '</small></p>';
       }).join('') + '</details>';
     if (run.nextAt) bcTick = setTimeout(renderBc, 1000);
   }

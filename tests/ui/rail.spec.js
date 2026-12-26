@@ -478,6 +478,48 @@ async function main() {
     await p.evaluate(() => { bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' }; closeOverlay(); });
   });
 
+  await step('broadcast by phone number: the list, the check, the messages, nobody twice', async () => {
+    const shot = async (n) => { if (process.env.SHOTS) for (const c of ['light', 'dark']) { await p.emulateMedia({ colorScheme: c }); await p.waitForTimeout(400); await p.screenshot({ path: `${process.env.SHOTS}/${n}-${c}.png` }); } };
+    await p.evaluate(() => {
+      window.__sent = [];
+      window.__answer = (cmd, args) => {
+        if (cmd === 'phone_check') return Promise.resolve({ 79990001001: '{"id":"501","name":"anna"}', 79990001002: '{"id":"502","name":"petr"}', 79990001003: '', 79990001004: '{"id":"504","name":"olga"}' }[args.phone]);
+        if (cmd === 'send_wait') return Promise.resolve(0);
+        if (cmd !== 'broadcast_send') return null;
+        window.__sent.push([args.account, args.name, args.text]);
+        return /#502#/.test(args.name) ? Promise.reject('E_CLOSED: Человек не принимает сообщения от незнакомых') : Promise.resolve(1);
+      };
+      window.__rnd = Math.random; Math.random = () => -0.97; // the pauses of the check are too long for a test
+      openOverlay('broadcast');
+    });
+    await p.click('#bc-src button[data-v="nums"]');
+    assert.ok(await p.isHidden('#bc-chats') && await p.isDisabled('#f-ok'));
+    await shot('nums-empty');
+    await p.fill('#bc-nin', '+7 999 000-10-01; Анна\n89990001002, Пётр\n9990001003\n9990001004\n9990001001\n123');
+    await p.click('#bc-nadd');
+    assert.strictEqual(await p.textContent('#bc-ntold'), 'Добавлено: 4. Повторы пропущены: 1. Не похожи на номер: 1 (например «123»).');
+    assert.strictEqual(await p.textContent('#bc-ncheck'), 'Проверить номера (4)');
+    await p.evaluate(() => { Math.random = window.__rnd; const t = window.setTimeout; window.__st = t; window.setTimeout = (f, ms) => t(f, ms > 3000 && ms < 9000 ? 20 : ms); });
+    await p.click('#bc-ncheck');
+    await p.waitForFunction(() => !bcNums.running && !bcNums.left(), null, { timeout: 15000 });
+    await p.evaluate(() => { window.setTimeout = window.__st; });
+    assert.deepStrictEqual(await p.$$eval('#bc-nlist .bc-nst', (l) => l.map((x) => x.textContent)), ['есть аккаунт', 'есть аккаунт', 'не найден', 'есть аккаунт']);
+    assert.strictEqual(await p.textContent('#bc-n'), 'выбрано 3');
+    await p.click('#bc-nlist .bc-row:nth-child(4) input');
+    await p.fill('#bc-text', 'Привет, {имя}!');
+    assert.strictEqual(await p.textContent('#f-ok'), 'Начать рассылку (2)');
+    await shot('nums');
+    if (process.env.SHOTS) { await p.locator('#bc-nlist').scrollIntoViewIfNeeded(); await shot('nums-list'); }
+    await p.evaluate(async () => {
+      state.settings.bc_pause_min = 0; state.settings.bc_pause_max = 0; state.settings.bc_limit = 150;
+      bc = { items: bcNums.items(['a1', 'a2']).map((x) => ({ ...x, status: 'wait', error: '' })), text: 'Привет, {имя}!', i: 0, stop: false, done: false, open: true };
+      await runBroadcast();
+    });
+    assert.deepStrictEqual(await p.evaluate(() => [window.__sent, bc.items.map((x) => x.status), bc.reason || '']), [[['a1', 'tel:79990001001#501#Анна', 'Привет, Анна!'], ['a2', 'tel:79990001002#502#Пётр', 'Привет, Пётр!']], ['ok', 'skip'], '']);
+    assert.strictEqual(await p.textContent('#bc-nlist .bc-row:first-child .bc-nst'), 'уже писали');
+    await p.evaluate(() => { window.__answer = null; bc = null; renderBc(); bcNums.clear(); bcSrc = 'chats'; bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' }; closeOverlay(); });
+  });
+
   await step('a broadcast goes on when one account signs out, sleeps or is removed', async () => {
     const res = await p.evaluate(async () => {
       const sent = [];

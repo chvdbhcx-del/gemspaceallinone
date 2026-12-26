@@ -2,7 +2,7 @@
 // one) and starts it; Hivo Space then sends the text to those chats one by one, with a random pause between
 // two messages and a daily limit per account (Rust checks both the chat and the limit again, lib.rs
 // broadcast_send). Each goes in the background: the screen, the open account and the keyboard stay as they are.
-// Only chats the accounts already have; nothing is sent to new contacts. The user can stop it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
+// «Из чатов»: the chats the accounts already have. «По номерам» (numbers.js): people found by phone number. The user can stop it at any moment. Uses app.js globals (state, invoke, openOverlay, setPanel...).
 'use strict';
 
 const MEGA_PATH = 'M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z';
@@ -20,12 +20,29 @@ const bcSize = (n) => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' КБ'
 const bcWord = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
 
 let bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' }; // what the form shows, kept while the rail lives
+let bcSrc = 'chats'; // whom the form sends to: 'chats' or 'nums'
 let bc = null; // the running or finished broadcast: { items, i, stop, done, nextAt, reason, open, visible }
 let bcStarting = false; // between «Начать» and the run: a double click must not start two broadcasts at once
 
 const bcKey = (account, name) => account + '|' + name;
 const bcSplit = (key) => { const i = key.indexOf('|'); return { account: key.slice(0, i), name: key.slice(i + 1) }; };
 const bcRunning = () => !!(bc && !bc.done);
+
+const BC_NUMS = 'gs-bc-numbers';
+let bcNumsDraw = null; // redraws «По номерам» while the form shows it
+const bcNums = hvNumbers.create({
+  load: () => { try { return JSON.parse(localStorage.getItem(BC_NUMS)); } catch (e) { return null; } },
+  save: (d) => { try { localStorage.setItem(BC_NUMS, JSON.stringify(d)); } catch (e) {} },
+  ask: (account, phone) => invoke('phone_check', { account, phone }),
+  may: () => (bcRunning() ? 'Идёт рассылка: проверить номера можно после неё.' : ''),
+  changed: () => { if (bcNumsDraw && $('#bc-nlist')) bcNumsDraw(); },
+});
+// the accounts that write to numbers: the ticked ones that still exist, else the first
+function bcNumAccs() {
+  const on = state.accounts.map((a) => a.id).filter((id) => bcNums.accs.includes(id));
+  return on.length ? on : state.accounts.slice(0, 1).map((a) => a.id);
+}
+const bcPicked = () => (bcSrc === 'nums' ? bcNums.picked().length : bcDraft.picked.size);
 
 // The broadcast's progress is kept in Hivo Space's state file before and after every message (lib.rs bc_save): a restart of
 // Hivo Space or of the rail cuts a broadcast short, and it then comes back stopped (bcRestore), its chats not yet
@@ -48,14 +65,17 @@ async function bcRestore() {
   const left = [];
   items.forEach((x) => {
     // the one on its way may have gone out: never sent twice
-    if (x.status === 'sending') { x.status = 'skip'; x.error = BC_CUT; }
+    if (x.status === 'sending') { x.status = 'skip'; x.error = BC_CUT; bcNums.wrote(x.name); }
     else if (x.status === 'wait') { x.status = 'skip'; x.error = 'Не отправлено'; left.push(bcKey(x.account, x.name)); }
   });
   if (!left.length) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
   const files = (Array.isArray(p.files) ? p.files : []).filter((x) => x && typeof x.path === 'string' && typeof x.name === 'string');
   bc = { items, text: p.text, files, i: items.length, stop: true, done: true, open: false,
     reason: `Рассылка прервалась: Hivo Space был закрыт. Не отправлено ${left.length}, эти чаты уже выбраны в «Рассылке», чтобы продолжить.` };
-  if (!bcDraft.text && !bcDraft.picked.size) bcDraft = { text: p.text, files, picked: new Set(left), q: '', f: 'all' };
+  if (!bcDraft.text && !bcDraft.picked.size) {
+    bcDraft = { text: p.text, files, picked: new Set(left.filter((k) => !hvNumbers.isTel(bcSplit(k).name))), q: '', f: 'all' };
+    if (!bcDraft.picked.size) bcSrc = 'nums'; // the numbers not written to are ticked in their own list
+  }
   renderBc();
 }
 
@@ -78,8 +98,7 @@ function bcChats() {
 
 // "{имя}" becomes the chat's first word ("Ирина Морозова" -> "Ирина")
 function bcPersonal(text, name) {
-  const first = String(name).replace(/[«»"“”]/g, '').trim().split(/\s+/)[0] || '';
-  return text.replace(/\{имя\}/gi, first);
+  return hvNumbers.personal(text, name);
 }
 
 // a card's heading, as in Hivo WA and Hivo Max: a round number, the name, what is chosen on the right
@@ -94,7 +113,7 @@ function bcTop(line) {
   const pill = $('#bc-state');
   pill.className = 'bc-state ' + cls; pill.lastElementChild.textContent = text;
   if (!$('#bc-tiles')) return;
-  const vals = [run ? has(['wait', 'sending']) : bcDraft.picked.size, has(['ok']), has(['skip']), has(['err'])];
+  const vals = [run ? has(['wait', 'sending']) : bcPicked(), has(['ok']), has(['skip']), has(['err'])];
   [...$('#bc-tiles').children].forEach((el, i) => {
     const b = el.querySelector('b'), v = String(vals[i]);
     if (b.textContent === v) return;
@@ -104,7 +123,7 @@ function bcTop(line) {
   const st = $('#bc-status'), say = bc ? [line, bc.done ? bc.reason : ''].filter(Boolean).join('. ') : '';
   st.textContent = say; st.hidden = !say; st.classList.toggle('warn', !!(bc && bc.done && bc.reason));
   $('#bc-halt').hidden = !run; $('#bc-halt').disabled = !!(bc && bc.stop);
-  const done = [bcDraft.picked.size > 0, !!bcDraft.text.trim(), bcDraft.files.length > 0, true];
+  const done = [bcPicked() > 0, !!bcDraft.text.trim(), bcDraft.files.length > 0, true];
   [...$('#bc-steps').children].forEach((li, i) => li.classList.toggle('on', done[i]));
 }
 
@@ -114,8 +133,8 @@ function bcPreview() {
   const text = bcDraft.text.trim(), files = bcDraft.files;
   box.hidden = !text && !files.length;
   if (box.hidden) return;
-  const first = [...bcDraft.picked][0], name = first ? bcSplit(first).name : 'Анна';
-  box.innerHTML = `<small>Так увидит ${esc(name)}</small><div class="msg">${files.slice(0, 3).map((x) => `<div class="pdoc"><span class="bc-ext" aria-hidden="true">${bcExt(x)}</span><span><b>${esc(x.name)}</b><small>${bcSize(x.size)}</small></span></div>`).join('')}${files.length > 3 ? `<small>и ещё ${files.length - 3}</small>` : ''}<div class="txt"></div><time>${bcClock(0)}</time></div>`;
+  const first = bcSrc === 'nums' ? bcNums.items(bcNumAccs()).map((x) => x.name)[0] : [...bcDraft.picked].map((k) => bcSplit(k).name)[0], name = first || 'Анна';
+  box.innerHTML = `<small>Так увидит ${esc(hvNumbers.title(name))}</small><div class="msg">${files.slice(0, 3).map((x) => `<div class="pdoc"><span class="bc-ext" aria-hidden="true">${bcExt(x)}</span><span><b>${esc(x.name)}</b><small>${bcSize(x.size)}</small></span></div>`).join('')}${files.length > 3 ? `<small>и ещё ${files.length - 3}</small>` : ''}<div class="txt"></div><time>${bcClock(0)}</time></div>`;
   box.querySelector('.txt').textContent = bcPersonal(text, name);
 }
 const bcExt = (x) => esc((/\.([^.]{1,4})$/.exec(x.name) || [0, 'файл'])[1]);
@@ -133,13 +152,15 @@ function bcForm(body) {
   const used = state.accounts.filter((a) => today[a.id]).map((a) => `${esc(a.name)} ${today[a.id]} из ${s.bc_limit}`).join(', ');
   body.innerHTML = `<div class="acc-form settings-form mod-form bc-form bc-page">
     ${mCard('', '', `
-      <div class="bc-intro"><span class="bc-plane">${icon(MEGA_PATH)}</span><span><b>Одно сообщение каждому из списка</b><small>Только в чаты, которые уже есть в ваших аккаунтах. Сообщения уходят по очереди, с паузой между ними.</small></span></div>
+      <div class="bc-intro"><span class="bc-plane">${icon(MEGA_PATH)}</span><span><b>Одно сообщение каждому из списка</b><small>В чаты ваших аккаунтов или новым людям по номеру телефона. Сообщения уходят по очереди, с паузой между ними.</small></span></div>
       <div class="bc-tiles" id="bc-tiles">${[['в очереди', 'var(--muted)'], ['отправлено', 'var(--ok)'], ['пропущено', '#e09f3e'], ['не отправлено', 'var(--danger)']].map(([t, c]) => `<div class="bc-cnt" style="--c:${c}"><b></b><span>${t}</span></div>`).join('')}</div>
       <div class="bc-status" id="bc-status" role="status" hidden></div>
       <button type="button" class="btn bc-big" id="bc-halt" hidden>Остановить</button>
       <ol class="bc-steps" id="bc-steps">${['Кому', 'Текст', 'Фото', 'Пауза'].map((t, i) => `<li><button type="button" data-go="${i + 1}"><i>${i + 1}</i>${t}</button></li>`).join('')}</ol>`, ' data-bc="0"')}
     <div class="bc-cols"><div class="bc-col">
     ${mCard('', '', `${bcH(1, 'Кому отправить', '<b id="bc-n" class="bc-n"></b>')}
+        ${mSeg('bc-src', 'Откуда взять людей', [['chats', 'Из чатов'], ['nums', 'По номерам']], bcSrc)}
+        <div id="bc-chats">
         <div class="chips bc-chips" role="tablist" aria-label="Показать чаты">
           <button type="button" class="chip" data-f="all">Все чаты <b></b></button>
           ${(state.statuses || []).map((x) => `<button type="button" class="chip" data-f="s:${esc(x.id)}"><i style="background:${esc(x.color)}"></i>${esc(x.name)} <b></b></button>`).join('')}
@@ -148,6 +169,18 @@ function bcForm(body) {
         <label class="bc-search"><input type="text" id="bc-q" placeholder="Найти чат" aria-label="Найти чат" value="${esc(bcDraft.q)}" autocomplete="off" spellcheck="false"></label>
         <div class="bc-sel"><span class="hint" id="bc-shown"></span><button type="button" class="link-btn" id="bc-allin"></button><button type="button" class="link-btn" id="bc-none" hidden>Снять все</button></div>
         <div class="bc-list" id="bc-list"></div>
+        </div>
+        <div id="bc-nums" hidden>
+          <textarea id="bc-nin" rows="4" spellcheck="false" placeholder="+7 999 000-10-01; Анна&#10;89990001002, Пётр&#10;9990001003" aria-label="Номера телефонов"></textarea>
+          <div class="bc-tools"><button type="button" class="bc-chip accent" id="bc-nadd">Добавить</button><label class="bc-chip">Из файла<input type="file" id="bc-nfile" accept=".csv,.txt,text/plain,text/csv" hidden></label></div>
+          <p class="set-note" id="bc-ntold" role="status">В строке один человек: номер, потом имя. Номера России можно писать с 8, +7 или 9, другие страны с «+».</p>
+          <div class="bc-nacc"><b>С каких аккаунтов писать</b><div class="chips bc-chips" id="bc-naccs" role="group" aria-label="С каких аккаунтов писать"></div></div>
+          <div class="bc-sel"><span class="hint" id="bc-nline" role="status"></span><button type="button" class="link-btn" id="bc-nall"></button><button type="button" class="link-btn" id="bc-nclear">Очистить</button></div>
+          <div class="hint bad" id="bc-nwhy" role="alert"></div>
+          <button type="button" class="btn bc-big" id="bc-ncheck"></button>
+          <div class="bc-list" id="bc-nlist"></div>
+          <p class="set-note">Проверка идёт по одному номеру с паузами. Gem Space находит человека, только добавив его в контакты, поэтому Hivo Space сразу убирает его оттуда. «Не найден» значит, что аккаунта нет или человек скрыл номер. У Gem Space есть дневной лимит на новые чаты: когда он кончится, остальные номера этого аккаунта будут пропущены.</p>
+        </div>
         <div class="hint bad" id="bc-list-err" role="alert"></div>`, ' data-bc="1"')}
     </div><div class="bc-col">
     ${mCard('', '', `${bcH(2, 'Текст сообщения')}
@@ -195,11 +228,11 @@ function bcForm(body) {
     count();
   };
   const count = () => {
-    const n = bcDraft.picked.size;
+    const n = bcPicked();
     $('#bc-n').textContent = n ? `выбрано ${n}` : '';
     bcTop(bcLine()); bcPreview();
-    $('#bc-none').hidden = !n;
-    $('#f-ok').textContent = n ? `Начать рассылку (${n})` : 'Выберите чаты';
+    $('#bc-none').hidden = !bcDraft.picked.size;
+    $('#f-ok').textContent = n ? `Начать рассылку (${n})` : bcSrc === 'nums' ? 'Проверьте номера' : 'Выберите чаты';
     $('#f-ok').disabled = !n;
     if (n) $('#bc-list-err').textContent = '';
     const keys = shown.map((x) => bcKey(x.account, x.name));
@@ -211,6 +244,55 @@ function bcForm(body) {
     b.textContent = all ? 'Снять отметки' : `Отметить всех (${keys.length})`;
     b.dataset.all = all ? '1' : '';
   };
+  // «По номерам»
+  const NROWS = 300; // drawn at once
+  bcNumsDraw = () => {
+    const nl = bcNums.list, on = bcNumAccs();
+    $('#bc-naccs').innerHTML = state.accounts.map((a) => `<button type="button" class="chip${on.includes(a.id) ? ' on' : ''}" data-a="${esc(a.id)}" aria-pressed="${on.includes(a.id)}"><i style="background:${esc(a.color)}"></i>${esc(a.name)}</button>`).join('');
+    $('#bc-nline').textContent = bcNums.line();
+    $('#bc-nwhy').textContent = bcNums.reason;
+    const left = bcNums.left(), free = nl.filter(bcNums.free), every = free.length > 0 && free.every((x) => !x.off);
+    $('#bc-nclear').hidden = !nl.length;
+    $('#bc-nall').hidden = !free.length; $('#bc-nall').textContent = every ? 'Снять отметки' : `Отметить всех (${free.length})`; $('#bc-nall').dataset.on = every ? '' : '1';
+    $('#bc-ncheck').hidden = !left && !bcNums.running;
+    $('#bc-ncheck').textContent = bcNums.running ? 'Остановить проверку' : `Проверить номера (${left})`;
+    const html = nl.slice(0, NROWS).map((x) => { const ok = bcNums.free(x);
+      return `<label class="bc-row${ok ? '' : ' off'}"><input type="checkbox" data-p="${x.p}"${ok && !x.off ? ' checked' : ''}${ok ? '' : ' disabled'}>
+        <span class="bc-who"><b class="bc-name">${esc(x.n || x.g || hvNumbers.pretty(x.p))}</b><small>${esc(x.n || x.g ? hvNumbers.pretty(x.p) : '')}${x.n && x.g && x.g !== x.n ? ` · ${esc(x.g)}` : ''}</small></span><span class="bc-nst ${bcNums.sent[x.p] ? 'was' : x.st || ''}">${esc(bcNums.say(x))}</span></label>`; }).join('')
+      + (nl.length > NROWS ? `<div class="hint bc-empty">И ещё ${nl.length - NROWS}</div>` : '');
+    const box = $('#bc-nlist');
+    if (box._html !== html) { const top = box.scrollTop, f = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.p : ''; box.innerHTML = html; box._html = html; box.scrollTop = top; if (f) { const el = box.querySelector(`[data-p="${f}"]`); if (el) el.focus(); } }
+    count();
+  };
+  const source = () => { $('#bc-chats').hidden = bcSrc !== 'chats'; $('#bc-nums').hidden = bcSrc !== 'nums'; };
+  mSegOn($('#bc-src'), (v) => { bcSrc = v; source(); $('#bc-list-err').textContent = ''; count(); });
+  source();
+  const addNums = (t) => {
+    if (!t.trim()) { $('#bc-nin').focus(); return; }
+    const r = bcNums.add(t);
+    $('#bc-ntold').textContent = hvNumbers.told(r);
+    if (r.added) $('#bc-nin').value = '';
+  };
+  $('#bc-nadd').onclick = () => addNums($('#bc-nin').value);
+  $('#bc-nfile').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) { $('#bc-ntold').textContent = 'Файл больше 2 МБ.'; return; }
+    const buf = await f.arrayBuffer();
+    let t = new TextDecoder('utf-8').decode(buf);
+    if (t.includes('\ufffd')) t = new TextDecoder('windows-1251').decode(buf); // Excel in Russian Windows
+    if ($('#bc-nin')) addNums(t);
+  };
+  $('#bc-naccs').onclick = (e) => {
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    const on = bcNumAccs(), id = b.dataset.a, next = on.includes(id) ? on.filter((x) => x !== id) : [...on, id];
+    if (next.length) bcNums.setAccs(next); // at least one stays
+  };
+  $('#bc-ncheck').onclick = () => { if (bcNums.running) bcNums.halt(); else bcNums.check(bcNumAccs()[0]); };
+  $('#bc-nall').onclick = (e) => bcNums.tick(null, !!e.currentTarget.dataset.on);
+  $('#bc-nclear').onclick = () => bcNums.clear();
+  $('#bc-nlist').onchange = (e) => bcNums.tick(e.target.dataset.p, e.target.checked);
+
   chipEls.forEach((c) => { c.onclick = () => { bcDraft.f = c.dataset.f; draw(); }; });
   $('#bc-allin').onclick = (e) => {
     const keys = shown.map((x) => bcKey(x.account, x.name));
@@ -239,7 +321,7 @@ function bcForm(body) {
   $('#bc-steps').onclick = (e) => {
     const b = e.target.closest('[data-go]'); if (!b) return;
     body.querySelector(`[data-bc="${b.dataset.go}"]`).scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
-    const f = $({ 1: '#bc-q', 2: '#bc-text', 3: '#bc-attach', 4: '#bc-min' }[b.dataset.go]); f.focus({ preventScroll: true });
+    const f = $({ 1: bcSrc === 'nums' ? '#bc-nin' : '#bc-q', 2: '#bc-text', 3: '#bc-attach', 4: '#bc-min' }[b.dataset.go]); f.focus({ preventScroll: true });
   };
   $('#bc-halt').onclick = () => { if (bcRunning()) $('#bc-stop').click(); };
   const drawFiles = () => {
@@ -272,14 +354,14 @@ function bcForm(body) {
   $('#bc-q').oninput = (e) => { bcDraft.q = e.target.value; draw(); };
   const textErr = (m) => { $('#bc-text-err').textContent = m; $('#bc-text').setAttribute('aria-invalid', m ? 'true' : 'false'); };
   $('#bc-text').oninput = (e) => { bcDraft.text = e.target.value; if (e.target.value.trim()) textErr(''); changed(); };
-  draw();
+  draw(); bcNumsDraw();
 
   $('#f-ok').onclick = async () => {
     const text = $('#bc-text').value.trim();
     const err = (m) => { const el = body.querySelector('.err'); el.textContent = m; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
     err('');
     if (!text && !bcDraft.files.length) { textErr('Напишите текст или добавьте файл'); $('#bc-text').focus(); return; }
-    if (!bcDraft.picked.size) { $('#bc-list-err').textContent = 'Выберите хотя бы один чат'; list.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+    if (!bcPicked()) { $('#bc-list-err').textContent = 'Выберите хотя бы один чат'; list.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     if (bcRunning()) { err('Предыдущая рассылка ещё идёт'); return; }
     let min = parseInt($('#bc-min').value, 10) || 25;
     let max = parseInt($('#bc-max').value, 10) || 70;
@@ -293,8 +375,10 @@ function bcForm(body) {
       settings.bc_warned = true;
       state.settings = settings;
       try { await invoke('set_settings', { settings }); } catch (e) { bcStarting = false; err(String(e)); return; }
-      const order = bcChats().map((c) => bcKey(c.account, c.name)).filter((k) => bcDraft.picked.has(k));
-      bc = { items: order.map((k) => ({ ...bcSplit(k), status: 'wait', error: '' })), text, files: bcDraft.files || [], i: 0, stop: false, done: false, open: true };
+      const nums = bcSrc === 'nums';
+      if (nums) await bcNums.halt(); // the number on its way keeps its account busy
+      const order = nums ? bcNums.items(bcNumAccs()) : bcChats().map((c) => bcKey(c.account, c.name)).filter((k) => bcDraft.picked.has(k)).map(bcSplit);
+      bc = { items: order.map((x) => ({ ...x, status: 'wait', error: '' })), text, files: bcDraft.files || [], i: 0, stop: false, done: false, open: true };
       bcStarting = false;
       bcDraft = { text: '', files: [], picked: new Set(), q: '', f: 'all' };
       bcPersist();
@@ -340,6 +424,7 @@ const bcSleep = (run, ms) => new Promise((resolve) => {
 async function runBroadcast() {
   const run = bc;
   let fails = 0, sent = 0;
+  const full = new Set(); // accounts with no new chats left today
   const down = new Map(); // account -> how many of its chats failed for the account's own sake (BC_ACCOUNT_DOWN)
   for (; run.i < run.items.length && !run.stop; run.i++) {
     const it = run.items[run.i];
@@ -353,6 +438,7 @@ async function runBroadcast() {
     if (run.stop) break;
     if (!state.accounts.some((a) => a.id === it.account)) { it.status = 'skip'; it.error = 'Аккаунт удалён'; renderBc(); continue; }
     if ((down.get(it.account) || 0) >= BC_DOWN_AFTER) { it.status = 'skip'; it.error = bcDownText; renderBc(); continue; }
+    if (full.has(it.account) && hvNumbers.isTel(it.name)) { it.status = 'skip'; it.error = 'Дневной лимит Gem Space на новые чаты'; renderBc(); continue; }
     if (((state.sent_today || {})[it.account] || 0) >= state.settings.bc_limit) { it.status = 'skip'; it.error = 'Дневной лимит аккаунта'; renderBc(); continue; }
     // the account's hourly limit (Rust counts broadcasts and forwards together)
     let wait = 0;
@@ -369,7 +455,7 @@ async function runBroadcast() {
     if (bc === run) await bcPersist();
     try {
       await invoke('broadcast_send', { account: it.account, name: it.name, text: bcPersonal(run.text, it.name), files: run.files || [] });
-      it.status = 'ok'; fails = 0; sent++;
+      it.status = 'ok'; fails = 0; sent++; bcNums.wrote(it.name);
     } catch (e) {
       const msg = typeof e === 'string' ? e : (e && e.message) || String(e);
       // this account sends only on screen and a window of the rail covers it: the same chat once it is closed
@@ -382,6 +468,8 @@ async function runBroadcast() {
       // two chats with this name (shared/chats.js E_DUP) or a page that did not load in time: this chat is
       // skipped, it says nothing about the next ones
       if (/E_DUP|Два чата с именем/.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^\s*E_DUP\s*[:\-—]?\s*/, ''); }
+      // a new person who takes no messages from strangers, or the account has no new chats left today
+      else if (hvNumbers.ONE.test(msg)) { it.status = 'skip'; it.error = msg.replace(/^[A-Z_]+:\s*/, ''); if (hvNumbers.FULL.test(msg)) full.add(it.account); }
       // the account went away (signed out, removed, put to sleep...): skipped, the others go on
       else if (bcAccountTrouble(msg)) {
         it.status = 'skip'; it.error = msg.replace(/^GONE:\s*/, '');
@@ -398,6 +486,8 @@ async function runBroadcast() {
         if (++fails >= 3) { run.stop = true; run.reason = 'Три ошибки подряд, рассылка остановлена. Похоже, Gem Space поменял страницу или аккаунт недоступен.'; }
       }
     }
+    // it may have gone out: never a second time to the same number
+    if (it.status !== 'ok' && /подтвердил отправку|могло уйти|Страница не ответила|ушло не всё/.test(it.error)) bcNums.wrote(it.name);
     renderBc();
     if (bc === run) bcPersist();
     if (run.stop || run.i === run.items.length - 1) break;
@@ -489,7 +579,7 @@ function renderBc() {
     const icon_ = { ok: DONE_SVG, err: '!', skip: '–', sending: '…', wait: '' };
     const html = bc.items.map((x) => {
       const a = accounts.get(x.account);
-      return `<div class="bc-item ${x.status}" title="${esc(x.error || '')}"><i class="bc-st">${icon_[x.status]}</i><span class="bc-dot" style="background:${esc(a ? a.color : '#888')}"></span><span class="bc-name">${esc(x.name)}</span>${x.error ? `<small>${esc(x.error)}</small>` : ''}</div>`;
+      return `<div class="bc-item ${x.status}" title="${esc(x.error || '')}"><i class="bc-st">${icon_[x.status]}</i><span class="bc-dot" style="background:${esc(a ? a.color : '#888')}"></span><span class="bc-name">${esc(hvNumbers.title(x.name))}</span>${x.error ? `<small>${esc(x.error)}</small>` : ''}</div>`;
     }).join('');
     if (items._html !== html) { const top = items.scrollTop; items.innerHTML = html; items._html = html; items.scrollTop = top; }
   }

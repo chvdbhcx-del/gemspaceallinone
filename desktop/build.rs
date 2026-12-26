@@ -28,6 +28,7 @@ fn main() {
         "backup_export",
         "backup_import",
         "broadcast_send",
+        "phone_check",
         "send_wait",
         "bc_save",
         "bc_saved",
