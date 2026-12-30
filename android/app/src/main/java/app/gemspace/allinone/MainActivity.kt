@@ -3350,7 +3350,8 @@ class MainActivity : AppCompatActivity() {
         if ((run.down[it.account] ?: 0) >= BC_DOWN_AFTER) { bcSkip(run, it, "Аккаунт недоступен: вышел из Gem Space, удалён или закрыт"); return }
         val tel = Numbers.isTel(it.name)
         if (tel && it.account in run.full) { bcSkip(run, it, "Дневной лимит Gem Space на новые чаты"); return }
-        if (!tel && chats[it.account]?.any { c -> c.name == it.name } != true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
+        // a list not known yet (the app just started, the page still loading) is no reason to skip: the page checks it
+        if (!tel && chats[it.account]?.let { list -> list.none { c -> c.name == it.name } } == true) { bcSkip(run, it, "Чата нет в списке аккаунта"); return }
         if (store.sentToday(it.account) >= store.settings.bcLimit) { bcSkip(run, it, "Дневной лимит аккаунта"); return }
         // the account's hourly limit, broadcasts and forwards together
         val wait = hourWait(sentAt[it.account].orEmpty(), System.currentTimeMillis())
@@ -3520,8 +3521,8 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Рассылка закончена: отправлено $ok из ${run.items.size}", Toast.LENGTH_LONG).show()
     }
 
-    /** The broadcast as it is, kept in Store after each message (none once it is over or closed): an app that
-     *  ends (killed, crashed, updated) cuts a broadcast short, and it then comes back stopped (bcRestore). */
+    /** The broadcast as it is, kept in Store after each message (none once it is over, stopped or closed): an app
+     *  that ends (killed, crashed, updated, the phone restarted) picks it up where it stopped (bcRestore). */
     private fun bcPersist() {
         val run = bc
         val v = if (run == null || run.done) "" else JSONObject().put("v", 1).put("text", run.text).put("files", BcFiles.toJson(run.files)).put("items", JSONArray().apply {
@@ -3535,8 +3536,9 @@ class MainActivity : AppCompatActivity() {
     /** the text and the chats not yet sent of a broadcast cut short, picked in the form until one starts */
     private var bcResume: Triple<String, Set<String>, List<BcFile>>? = null
 
-    /** A broadcast cut short by the app ending comes back stopped: the one on its way may have gone out (never
-     *  sent twice), the chats not yet sent are picked in the form, ready to start again. */
+    /** A broadcast cut short by the app ending goes on by itself, after the usual pause (the last message may have
+     *  gone out just before) and once the pages had time to load. The chats already done are not written to again,
+     *  and the one on its way when the app ended is skipped, as it may have gone out (never sent twice). */
     private fun bcRestore() {
         val raw = store.broadcast.takeIf { it.isNotEmpty() } ?: run { BcFiles.keep(bcDir, emptyList()); return }
         val o = try { JSONObject(raw) } catch (e: Exception) { null }
@@ -3548,20 +3550,22 @@ class MainActivity : AppCompatActivity() {
             else (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i) }
                 .map { j -> BcItem(j.optString("account"), j.optString("name")).apply { status = j.optString("status", "wait"); error = j.optString("error") } }
                 .filter { it.account.isNotEmpty() && it.name.isNotEmpty() }
-        val left = LinkedHashSet<String>()
-        for (it in items) when (it.status) {
-            "sending" -> { store.numbers.wrote(it.name, System.currentTimeMillis()); it.status = "skip"; it.error = "Приложение закрылось во время отправки, сообщение могло уйти" }
-            "wait" -> { it.status = "skip"; it.error = "Не отправлено"; left += "${it.account}|${it.name}" }
+        for (it in items) if (it.status == "sending") {
+            store.numbers.wrote(it.name, System.currentTimeMillis()); it.status = "skip"; it.error = "Приложение закрылось во время отправки, сообщение могло уйти"
         }
-        if (left.isEmpty()) { store.broadcast = ""; store.save(); return }
-        bc = Bc(items, text, files).apply {
-            i = items.size; stop = true; done = true
-            reason = "Рассылка прервалась: приложение было закрыто. Не отправлено ${left.size}, эти чаты уже выбраны в «Рассылке», чтобы продолжить."
-        }
-        bcResume = Triple(text, left, files)
-        // the numbers not written to are ticked in their own list
-        if (left.all { Numbers.isTel(it.substringAfter('|')) }) bcSource = 1
+        val first = items.indexOfFirst { it.status == "wait" }
+        if (first < 0) { store.broadcast = ""; store.save(); return }
+        val run = Bc(items, text, files).apply { i = first }
+        bc = run
+        bcPersist()
+        val wait = maxOf(30, store.settings.bcPauseMin) * 1000L
+        run.note = "продолжаю после перезапуска"
+        run.nextAt = System.currentTimeMillis() + wait
+        updateKeepAlive()
         renderBc()
+        bcHandler.postDelayed({
+            if (bc === run) { run.nextAt = 0; run.note = ""; if (run.stop) bcFinish(run) else bcStep() }
+        }, wait)
     }
 
     private val bcTick = object : Runnable {

@@ -1312,8 +1312,8 @@
   function word(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
   /** How many messages a chat gets: the text is the caption of a single file, and goes first before several. */
   function bcMessages(run) { var n = (run.files || []).length; return n < 2 ? 1 : n + (run.text ? 1 : 0); }
-  // The run is kept after every step, so one cut short by iOS closing the app comes back stopped, with the chats
-  // not yet reached ready to go on. A message that was on its way then counts as sent: twice is worse than once less.
+  // The run is kept after every step, so one cut short by iOS closing the app goes on by itself when Hivo Space opens
+  // again, after the usual pause. A message that was on its way then counts as sent: twice is worse than once less.
   function bcKeep(now) {
     S.bcRun = bc && !bc.done ? { text: bc.text, files: bc.files || [], i: bc.i, sent: bc.sent, items: bc.items.map(function (it) { return { account: it.account, name: it.name, status: it.status, error: it.error || '' }; }) } : null;
     if (now) return saveNow();
@@ -1324,7 +1324,16 @@
     if (!r || typeof r.text !== 'string' || !Array.isArray(r.items) || !r.items.length) { S.bcRun = null; bcKeepFiles([]); return; }
     bc = { text: r.text, files: Array.isArray(r.files) ? r.files : [], items: r.items, i: r.items.length, sent: +r.sent || 0, fails: 0, token: '', late: {}, nextAt: 0, note: '', done: true, reason: 'Рассылка прервана' };
     r.items.forEach(function (it) { if (it.status === 'sending') { it.status = 'skip'; it.error = 'могло уйти, проверьте чат'; nums.wrote(it.name); } });
-    bc.items.some(function (it, k) { if (it.status === 'wait') { bc.i = k; return true; } });
+    var left = bc.items.some(function (it, k) { if (it.status === 'wait') { bc.i = k; return true; } });
+    if (!left) { bc = null; S.bcRun = null; bcKeepFiles([]); save(); return; }
+    var run = bc, ms = Math.max(30, S.bc.min) * 1000;
+    run.done = false; run.reason = ''; run.note = 'продолжаю после перезапуска'; run.nextAt = Date.now() + ms;
+    bcKeep();
+    setTimeout(function () {
+      if (bc !== run || run.done) return;
+      run.nextAt = 0; run.note = '';
+      bcStep(); renderStrip(); renderBc();
+    }, ms);
   }
   function bcResume() {
     if (!bc || !bc.done || !bc.items.some(function (it) { return it.status === 'wait'; })) return;

@@ -45,14 +45,18 @@ function bcNumAccs() {
 const bcPicked = () => (bcSrc === 'nums' ? bcNums.picked().length : bcDraft.picked.size);
 
 // The broadcast's progress is kept in Hivo Space's state file before and after every message (lib.rs bc_save): a restart of
-// Hivo Space or of the rail cuts a broadcast short, and it then comes back stopped (bcRestore), its chats not yet
-// sent picked in the form, ready to start again. Nothing is kept once it is over or closed.
+// Hivo Space or of the rail (an update, a crash, the PC turned off) then picks it up where it stopped (bcRestore).
+// Nothing is kept once it is over, stopped or closed.
 function bcPersist() {
   const progress = bc && !bc.done ? { v: 1, text: bc.text, files: bc.files || [], items: bc.items.map((x) => ({ account: x.account, name: x.name, status: x.status, error: x.error })) } : null;
   return invoke('bc_save', { progress }).catch(() => {});
 }
 
+let bcResumeAfter = 30; // seconds at least between a restart and the next message (tests set 0)
 const BC_CUT = 'Hivo Space закрылся во время отправки, сообщение могло уйти';
+// The broadcast a restart cut short goes on by itself, after the usual pause (the last message may have gone out
+// just before) and once the accounts' pages had time to load: the chats already done are not written to again,
+// and the one that was on its way when Hivo Space closed is skipped, as it may have gone out (never twice).
 async function bcRestore() {
   let p = null;
   try { p = await invoke('bc_saved'); } catch (e) { return; }
@@ -62,21 +66,23 @@ async function bcRestore() {
   if (bc) return;
   const items = p.items.filter((x) => x && typeof x.account === 'string' && typeof x.name === 'string')
     .map((x) => ({ account: x.account, name: x.name, status: String(x.status || 'wait'), error: String(x.error || '') }));
-  const left = [];
-  items.forEach((x) => {
-    // the one on its way may have gone out: never sent twice
-    if (x.status === 'sending') { x.status = 'skip'; x.error = BC_CUT; bcNums.wrote(x.name); }
-    else if (x.status === 'wait') { x.status = 'skip'; x.error = 'Не отправлено'; left.push(bcKey(x.account, x.name)); }
-  });
-  if (!left.length) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
+  items.forEach((x) => { if (x.status === 'sending') { x.status = 'skip'; x.error = BC_CUT; bcNums.wrote(x.name); } });
+  const first = items.findIndex((x) => x.status === 'wait');
+  if (first < 0) { invoke('bc_save', { progress: null }).catch(() => {}); return; }
   const files = (Array.isArray(p.files) ? p.files : []).filter((x) => x && typeof x.path === 'string' && typeof x.name === 'string');
-  bc = { items, text: p.text, files, i: items.length, stop: true, done: true, open: false,
-    reason: `Рассылка прервалась: Hivo Space был закрыт. Не отправлено ${left.length}, эти чаты уже выбраны в «Рассылке», чтобы продолжить.` };
-  if (!bcDraft.text && !bcDraft.picked.size) {
-    bcDraft = { text: p.text, files, picked: new Set(left.filter((k) => !hvNumbers.isTel(bcSplit(k).name))), q: '', f: 'all' };
-    if (!bcDraft.picked.size) bcSrc = 'nums'; // the numbers not written to are ticked in their own list
-  }
+  const run = { items, text: p.text, files, i: first, stop: false, done: false, open: false, resumed: true };
+  bc = run;
+  bcPersist();
+  const s = (state.settings && state.settings.bc_pause_min) || 25;
+  const ms = Math.max(bcResumeAfter, bcResumeAfter && s) * 1000;
+  run.note = 'продолжаю после перезапуска';
+  run.nextAt = Date.now() + ms;
   renderBc();
+  await bcSleep(run, ms);
+  run.nextAt = 0; run.note = '';
+  if (bc !== run) return;
+  if (run.stop) { bcEnd(run); return; }
+  await runBroadcast();
 }
 
 // The account, not the chat, is the trouble: it was removed, signed out of Gem Space (its chat list is gone),
@@ -501,6 +507,10 @@ async function runBroadcast() {
     await bcSleep(run, ms);
     run.nextAt = 0; run.note = '';
   }
+  bcEnd(run);
+}
+
+function bcEnd(run) {
   run.items.forEach((x) => { if (x.status === 'wait' || x.status === 'sending') { x.status = 'skip'; x.error = x.error || 'Остановлено'; } });
   run.done = true;
   if (bc === run) bcPersist();

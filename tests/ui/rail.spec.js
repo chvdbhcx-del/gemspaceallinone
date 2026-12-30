@@ -548,13 +548,13 @@ async function main() {
     assert.deepStrictEqual(res.sent, ['X1', 'Y1', 'X2', 'Y2']);
   });
 
-  await step('a broadcast is saved after each message and comes back stopped after a restart', async () => {
+  await step('a broadcast is saved after each message and goes on by itself after a restart, never twice', async () => {
     const res = await p.evaluate(async () => {
-      const saves = [];
+      const saves = [], sent = [];
       window.__answer = (cmd, args) => {
         if (cmd === 'send_wait') return Promise.resolve(0);
         if (cmd === 'bc_save') { saves.push(args.progress); return Promise.resolve(null); }
-        if (cmd === 'broadcast_send') return Promise.resolve(1);
+        if (cmd === 'broadcast_send') { sent.push(args.name); return Promise.resolve(1); }
         return null;
       };
       state.settings.bc_pause_min = 0; state.settings.bc_pause_max = 0; state.settings.bc_limit = 150;
@@ -562,24 +562,27 @@ async function main() {
       bc = { items: [item('a1', 'P1'), item('a2', 'P2')], text: 'Привет', i: 0, stop: false, done: false, open: true };
       await runBroadcast();
       const kept = saves.map((x) => (x ? x.items.map((i) => i.status).join(',') : null));
-      bc = null;
+      bc = null; sent.length = 0; saves.length = 0;
       // what a restart finds: one sent, one on its way, two waiting
       const saved = { v: 1, text: 'Привет', items: [{ account: 'a1', name: 'R1', status: 'ok', error: '' }, { account: 'a1', name: 'R2', status: 'sending', error: '' },
         { account: 'a2', name: 'R3', status: 'wait', error: '' }, { account: 'a2', name: 'R4', status: 'wait', error: '' }] };
-      window.__answer = (cmd) => (cmd === 'bc_saved' ? Promise.resolve(saved) : null);
+      const answer = window.__answer;
+      window.__answer = (cmd, args) => (cmd === 'bc_saved' ? Promise.resolve(saved) : answer(cmd, args));
+      bcResumeAfter = 0;
       await bcRestore();
+      bcResumeAfter = 30;
       window.__answer = null;
-      const r = { kept, done: bc.done, st: bc.items.map((x) => x.name + ':' + x.status), draft: [...bcDraft.picked].sort(), text: bcDraft.text, reason: bc.reason };
-      bc = null; renderBc(); bcDraft = { text: '', picked: new Set(), q: '' };
+      const r = { kept, done: bc.done, stop: bc.stop, st: bc.items.map((x) => x.name + ':' + x.status), sent: sent.slice(), last: saves[saves.length - 1] };
+      bc = null; renderBc();
       return r;
     });
     // saved before and after each message, cleared once it is over
     assert.deepStrictEqual(res.kept, ['sending,wait', 'ok,wait', 'ok,sending', 'ok,ok', null]);
-    assert.ok(res.done && /Не отправлено 2/.test(res.reason), res.reason);
-    // the one on its way is never sent twice; the waiting ones are picked again
-    assert.deepStrictEqual(res.st, ['R1:ok', 'R2:skip', 'R3:skip', 'R4:skip']);
-    assert.deepStrictEqual(res.draft, ['a2|R3', 'a2|R4']);
-    assert.strictEqual(res.text, 'Привет');
+    // the one on its way when Hivo Space closed is never sent twice; the waiting ones go out on their own
+    assert.deepStrictEqual(res.st, ['R1:ok', 'R2:skip', 'R3:ok', 'R4:ok']);
+    assert.deepStrictEqual(res.sent, ['R3', 'R4']);
+    assert.ok(res.done && !res.stop);
+    assert.strictEqual(res.last, null);
   });
 
   await step('a text typed right before «Рассылка» is clicked is saved, sections keep clear of the title bar', async () => {
