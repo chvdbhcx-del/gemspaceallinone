@@ -53,8 +53,9 @@ const HOUR = 3600e3;
 const accounts = () => [{ id: 'a1', name: 'Продажи', color: '#e53935', signed: true }, { id: 'a2', name: 'Поддержка', color: '#1e88e5', signed: true }];
 const b = await chromium.launch();
 /** The shell with a saved state; returns the page, its state `S` through `st(fn)` and the bridge `say`. */
-async function shell(seed) {
+async function shell(seed, init) {
   const ctx = await b.newContext({ ...devices['iPhone 14'], locale: 'ru-RU' });
+  if (init) await ctx.addInitScript(init);
   await ctx.addInitScript((s) => { if (self === top && !localStorage.getItem('hovi-shell')) localStorage.setItem('hovi-shell', s); }, JSON.stringify({ accounts: accounts(), active: 'a1', ...seed }));
   const p = await ctx.newPage();
   p.setDefaultTimeout(5000);
@@ -279,14 +280,16 @@ try {
   same(await p.st((S) => Object.keys(S.bcNums.sent)), ['79990001001'], 'numbers: remembered as written to');
   await p.context().close();
 
-  // a broadcast cut short by iOS: the message on its way is not sent twice, the rest can go on
+  // a broadcast cut short by iOS goes on by itself when the app opens again: the message on its way is not sent
+  // twice. The pause after the restart (30 s) is shortened here.
   p = await shell({ bc: { warned: true, min: 20, max: 20, limit: 50 }, bcRun: { text: 'Привет, {имя}', i: 1, sent: 1, items: [
-    { account: 'a1', name: 'Анна', status: 'ok' }, { account: 'a1', name: 'Борис', status: 'sending' }, { account: 'a1', name: 'Вера', status: 'wait' }] } });
-  await p.say('a1', chats(3));
+    { account: 'a1', name: 'Анна', status: 'ok' }, { account: 'a1', name: 'Борис', status: 'sending' }, { account: 'a1', name: 'Вера', status: 'wait' }] } },
+  () => { if (self === top) { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms === 30000 ? 1500 : ms, ...a); } });
   await p.evaluate(() => window.__hoviShell.show('chats'));
-  await p.click('[data-act="bc-go"]');
-  await p.waitForTimeout(1500);
-  same(await p.sent('a1'), [['Вера', 'Привет, Вера']], 'broadcast: goes on after a restart without repeating anyone');
+  same(await p.textContent('#bccard').then((x) => /после перезапуска/.test(x)), true, 'broadcast: after a restart it says it goes on');
+  await p.say('a1', chats(3));
+  await p.waitForTimeout(3500);
+  same(await p.sent('a1'), [['Вера', 'Привет, Вера']], 'broadcast: goes on by itself after a restart without repeating anyone');
   same(await p.st(() => JSON.parse(localStorage.getItem('hovi-shell')).bcRun), null, 'broadcast: nothing is left to restore when it is over');
   await p.context().close();
 
